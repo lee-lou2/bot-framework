@@ -214,6 +214,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "credentials",
         include_str!("../migrations/0030_credentials.sql"),
     ),
+    (
+        31,
+        "wake depth",
+        include_str!("../migrations/0031_wake_depth.sql"),
+    ),
 ];
 
 fn migrator() -> Migrator {

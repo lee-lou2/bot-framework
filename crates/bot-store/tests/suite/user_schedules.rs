@@ -231,7 +231,8 @@ async fn the_list_is_mine_only_in_id_order_and_needs_the_current_claim_and_revis
 }
 
 #[tokio::test]
-async fn a_wake_keeps_the_tool_result_with_one_follow_up_per_call_and_the_chain_stops_at_eight() {
+async fn a_wake_keeps_the_tool_result_with_one_follow_up_per_call_and_the_chain_stops_at_max_depth()
+{
     let Some(db) = TestDb::new().await else {
         return;
     };
@@ -310,7 +311,10 @@ async fn a_wake_keeps_the_tool_result_with_one_follow_up_per_call_and_the_chain_
             .await,
         Err(Error::Stale)
     ));
-    db.sql("update bot_runs set wake_depth = 8").await;
+    db.sql(&format!(
+        "update bot_runs set wake_depth = {MAX_WAKE_DEPTH}"
+    ))
+    .await;
     assert!(matches!(
         users(&db)
             .finish_with_wake(
@@ -328,4 +332,103 @@ async fn a_wake_keeps_the_tool_result_with_one_follow_up_per_call_and_the_chain_
             .await,
         1
     );
+}
+
+#[tokio::test]
+async fn a_duplicate_active_wake_for_the_same_conversation_and_instruction_supersedes_the_prior_one()
+ {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let run = run_in(&db, "r1", OWNER, ConversationKind::Direct).await;
+    let now = db.now_ms().await;
+    let mk_wake = |offset_ms: i64, instruction: &str| Wake {
+        at: at(now + offset_ms),
+        instruction: instruction.into(),
+        quiet: true,
+    };
+
+    for cid in ["t1", "t2", "t3"] {
+        begin_call(&db, &run.attempt, cid).await;
+        calls(&db)
+            .start(start_call(&run.attempt, cid, None))
+            .await
+            .unwrap();
+    }
+
+    let first = users(&db)
+        .finish_with_wake(
+            run.attempt.clone(),
+            call("t1"),
+            Revision("r1".into()),
+            JsonPayload(r#"{"step":1}"#.into()),
+            mk_wake(60_000, "check task s1"),
+        )
+        .await
+        .unwrap();
+    let second = users(&db)
+        .finish_with_wake(
+            run.attempt.clone(),
+            call("t2"),
+            Revision("r1".into()),
+            JsonPayload(r#"{"step":2}"#.into()),
+            mk_wake(120_000, "check task s1"),
+        )
+        .await
+        .unwrap();
+    let distinct = users(&db)
+        .finish_with_wake(
+            run.attempt.clone(),
+            call("t3"),
+            Revision("r1".into()),
+            JsonPayload(r#"{"step":3}"#.into()),
+            mk_wake(180_000, "check task s2"),
+        )
+        .await
+        .unwrap();
+
+    assert_ne!(first, second);
+    assert_eq!(column::<String>(&db, &first, "state").await, "closed");
+    assert_eq!(
+        column::<Option<String>>(&db, &first, "close_reason").await,
+        Some("superseded".into())
+    );
+    assert_eq!(column::<String>(&db, &second, "state").await, "active");
+    assert_eq!(column::<String>(&db, &distinct, "state").await, "active");
+    assert_eq!(
+        db.scalar::<i64>("select count(*) from bot_user_schedules where state = 'active'")
+            .await,
+        2
+    );
+    // Replaying the superseded call still returns its original schedule id idempotently.
+    let replayed = users(&db)
+        .finish_with_wake(
+            run.attempt.clone(),
+            call("t1"),
+            Revision("r1".into()),
+            JsonPayload(r#"{"step":1}"#.into()),
+            mk_wake(60_000, "check task s1"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replayed, first);
+    // Depths beyond the legacy cap of 8 succeed up to MAX_WAKE_DEPTH.
+    db.sql("update bot_runs set wake_depth = 20").await;
+    begin_call(&db, &run.attempt, "t4").await;
+    calls(&db)
+        .start(start_call(&run.attempt, "t4", None))
+        .await
+        .unwrap();
+    let deep = users(&db)
+        .finish_with_wake(
+            run.attempt.clone(),
+            call("t4"),
+            Revision("r1".into()),
+            JsonPayload(r#"{"step":4}"#.into()),
+            mk_wake(240_000, "check task s1"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(column::<i16>(&db, &deep, "wake_depth").await, 21);
+    assert_eq!(column::<String>(&db, &second, "state").await, "closed");
 }

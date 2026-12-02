@@ -6,7 +6,8 @@ use crate::{
     codec::*,
     db::{R, Store},
     user_schedule::{
-        New, done_entry, insert, instruction_ok, origin_of, summary_of, timed, within_limit,
+        New, done_entry, insert, instruction_ok, lock_owner, origin_of, summary_of, timed,
+        within_limit,
     },
 };
 use bot_core::{command::JsonPayload, id::*, ledger::CallPhase, port::Error, schedule::*};
@@ -83,6 +84,28 @@ impl Store {
             .fetch_one(&mut *tx)
             .await?;
         let timed = timed(&Timing::At(wake.at), now)?;
+        lock_owner(&mut tx, &at.profile.0, &origin.principal).await?;
+        // Close any active follow-up wake with identical target and instruction so repeated checks do not fork parallel chains.
+        sqlx::query(
+            "update bot_user_schedules
+             set state = 'closed', close_reason = 'superseded', next_ms = null, updated_ms = $9
+             where profile = $1 and owner = $2 and agent = $3
+               and origin_binding = $4 and origin_kind = $5 and origin_id = $6
+               and origin_thread is not distinct from $7
+               and fire_origin = 'wake' and state = 'active'
+               and instruction = $8",
+        )
+        .bind(&at.profile.0)
+        .bind(&origin.principal)
+        .bind(&origin.agent)
+        .bind(&origin.binding)
+        .bind(&origin.kind)
+        .bind(&origin.conv_id)
+        .bind(origin.thread.as_deref())
+        .bind(&wake.instruction)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
         within_limit(&mut tx, &at.profile.0, &origin.principal).await?;
         let id = insert(
             &mut tx,

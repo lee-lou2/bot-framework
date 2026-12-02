@@ -26,7 +26,7 @@ pub use unsent::{DeliveryFence, UNROUTED_NOTICE, UnsentReason};
 pub const MAX_ACTIVE_PER_OWNER: usize = 32;
 pub const MAX_INSTRUCTION_BYTES: usize = 8192;
 /// Caps chained automatic wake-ups to prevent unbounded self-scheduling.
-pub const MAX_WAKE_DEPTH: u8 = 8;
+pub const MAX_WAKE_DEPTH: u8 = 48;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Timing {

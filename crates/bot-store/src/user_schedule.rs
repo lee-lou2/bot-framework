@@ -248,8 +248,8 @@ pub(crate) fn done_entry(profile: &str, actor: &str, call: &str, hash: [u8; 32])
     done
 }
 
-/// Serializes per-owner quota checks via advisory lock and enforces `MAX_ACTIVE_PER_OWNER`.
-pub(crate) async fn within_limit(tx: &mut Tx<'_>, profile: &str, owner: &str) -> R<()> {
+/// Serializes per-owner schedule mutations via a transaction-scoped advisory lock.
+pub(crate) async fn lock_owner(tx: &mut Tx<'_>, profile: &str, owner: &str) -> R<()> {
     sqlx::query(
         "select pg_advisory_xact_lock(hashtextextended('bot.userschedule:' || $1 || ':' || $2, 0))",
     )
@@ -257,6 +257,12 @@ pub(crate) async fn within_limit(tx: &mut Tx<'_>, profile: &str, owner: &str) ->
     .bind(owner)
     .execute(&mut **tx)
     .await?;
+    Ok(())
+}
+
+/// Serializes per-owner quota checks via advisory lock and enforces `MAX_ACTIVE_PER_OWNER`.
+pub(crate) async fn within_limit(tx: &mut Tx<'_>, profile: &str, owner: &str) -> R<()> {
+    lock_owner(tx, profile, owner).await?;
     let active: i64 = sqlx::query_scalar(
         "select count(*) from bot_user_schedules where profile = $1 and owner = $2 and state = 'active'",
     )
