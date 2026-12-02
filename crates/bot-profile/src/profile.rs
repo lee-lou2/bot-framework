@@ -290,33 +290,39 @@ fn parse_bindings(
         let kind = match (
             text(obj, "adapter"),
             obj.contains_key("dm"),
+            obj.contains_key("channels"),
             obj.contains_key("groups"),
             obj.contains_key("model"),
         ) {
             ("cli", ..) => Adapter::Cli {
                 account: text(obj, "account").to_owned(),
             },
-            ("slack", true, ..) => Adapter::SlackDm {
+            ("slack", true, false, ..) => Adapter::SlackDm {
                 workspace: text(obj, "workspace").to_owned(),
             },
-            ("slack", false, ..) => Adapter::SlackChannel {
+            ("slack", false, true, ..) => Adapter::SlackChannel {
                 workspace: text(obj, "workspace").to_owned(),
-                channel: text(obj, "channel").to_owned(),
+                channel: None,
+                events: default_channel_events(),
+            },
+            ("slack", false, false, ..) => Adapter::SlackChannel {
+                workspace: text(obj, "workspace").to_owned(),
+                channel: Some(text(obj, "channel").to_owned()),
                 events: channel_events(obj),
             },
-            ("telegram", true, false, _) => Adapter::TelegramDm {
+            ("telegram", true, _, false, _) => Adapter::TelegramDm {
                 bot: text(obj, "bot").to_owned(),
             },
-            ("telegram", false, true, _) => Adapter::TelegramGroups {
+            ("telegram", false, _, true, _) => Adapter::TelegramGroups {
                 bot: text(obj, "bot").to_owned(),
             },
             // `http` with `model` is an OpenAI-compatible binding; without `model` it is a JWT webhook.
-            ("http", _, _, true) => Adapter::OpenAi {
+            ("http", _, _, _, true) => Adapter::OpenAi {
                 endpoint: text(obj, "endpoint").to_owned(),
                 model: text(obj, "model").to_owned(),
                 approvers: parse_approvers(obj.get("approvers")),
             },
-            ("http", _, _, false) => Adapter::Http {
+            ("http", _, _, _, false) => Adapter::Http {
                 endpoint: text(obj, "endpoint").to_owned(),
             },
             // Guard against schema/parser drift instead of silently falling back to webhook.

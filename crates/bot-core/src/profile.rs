@@ -156,8 +156,9 @@ pub enum Adapter {
     },
     SlackChannel {
         workspace: String,
-        channel: String,
-        /// Non-empty set of accepted channel events (defaults to mentions only).
+        /// Explicit channel alias, or `None` for workspace-wide invited channels (`channels: true`).
+        channel: Option<String>,
+        /// Non-empty set of accepted channel events (defaults to mentions only; mention-only when `channel` is `None`).
         events: std::collections::BTreeSet<crate::slack::SlackEvent>,
     },
     SlackDm {
@@ -246,9 +247,11 @@ impl Snapshot {
                     .split_once('/')
                     .map(|(workspace, _)| workspace)?;
                 match &self.bindings.get(delivery)?.source {
-                    Adapter::SlackChannel { workspace: w, .. } if w == workspace => {
-                        Some(route.clone())
-                    }
+                    Adapter::SlackChannel {
+                        workspace: w,
+                        channel: Some(_),
+                        ..
+                    } if w == workspace => Some(route.clone()),
                     _ => None,
                 }
             }

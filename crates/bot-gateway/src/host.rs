@@ -76,6 +76,9 @@ pub struct SlackWorkspace {
     pub signing_secret: Option<String>,
     #[serde(default)]
     pub channels: BTreeMap<String, String>,
+    /// Explicit opt-in enabling workspace-wide invited channel mention bindings (`channels: true`).
+    #[serde(default)]
+    pub all_channels: bool,
     /// Explicit opt-in enabling 1:1 DM bindings (`dm: true`) for this workspace.
     #[serde(default)]
     pub dm: bool,

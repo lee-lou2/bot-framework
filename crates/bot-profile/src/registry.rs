@@ -246,6 +246,43 @@ fn cross_profile(snapshots: &BTreeMap<ProfileId, Arc<Snapshot>>, issues: &mut Is
             );
         }
     }
+    // Reject cross-profile coexistence between a workspace-wide `channels: true` binding and any explicit channel binding on the same workspace.
+    let mut catchall: HashMap<&str, (&str, &str)> = HashMap::new();
+    for (id, snap) in snapshots {
+        for (binding_id, binding) in &snap.bindings {
+            if let Adapter::SlackChannel {
+                workspace,
+                channel: None,
+                ..
+            } = &binding.source
+            {
+                catchall
+                    .entry(workspace.as_str())
+                    .or_insert((&id.0, &binding_id.0));
+            }
+        }
+    }
+    for (id, snap) in snapshots {
+        for (binding_id, binding) in &snap.bindings {
+            if let Adapter::SlackChannel {
+                workspace,
+                channel: Some(_),
+                ..
+            } = &binding.source
+                && let Some(&(owner, owner_binding)) = catchall.get(workspace.as_str())
+                && owner != id.0
+            {
+                issues.error_at(
+                    "duplicate-entrance",
+                    &format!("{}/profile.yaml", id.0),
+                    format!("binding {}", binding_id.0),
+                    format!(
+                        "workspace `{workspace}` already has an all-channels binding in profile {owner} binding {owner_binding}. Keep all Slack channel bindings for a workspace in one profile."
+                    ),
+                );
+            }
+        }
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {

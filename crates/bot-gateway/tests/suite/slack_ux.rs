@@ -52,7 +52,7 @@ async fn revoked_requester_cannot_stop_their_own_run_but_active_admin_can() {
             "team",
             Adapter::SlackChannel {
                 workspace: "home".into(),
-                channel: "planning".into(),
+                channel: Some("planning".into()),
                 events: bot_core::slack::default_channel_events(),
             },
             "main",

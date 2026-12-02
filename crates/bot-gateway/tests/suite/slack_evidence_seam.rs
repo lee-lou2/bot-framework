@@ -38,7 +38,7 @@ async fn direct_tool_events_carry_the_authenticated_source_and_a_chain_whose_fir
                 "team",
                 Adapter::SlackChannel {
                     workspace: "home".into(),
-                    channel: "planning".into(),
+                    channel: Some("planning".into()),
                     events: [SlackEvent::Mention, SlackEvent::Reaction]
                         .into_iter()
                         .collect(),

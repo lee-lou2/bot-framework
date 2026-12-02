@@ -96,6 +96,7 @@ impl Routes {
         }
         let table = Table::build(resolved)?;
         one_profile_per_openai_entrance(&table)?;
+        one_profile_per_slack_catchall_workspace(&table)?;
         let triggers = collect_triggers(&source)?;
         Ok(Self {
             source,
@@ -195,6 +196,27 @@ fn one_profile_per_openai_entrance(table: &Table<Real>) -> Result<(), RoutesErro
     Ok(())
 }
 
+/// A workspace-wide Slack `channels: true` binding cannot coexist with another profile's Slack channel binding on the same team.
+fn one_profile_per_slack_catchall_workspace(table: &Table<Real>) -> Result<(), RoutesError> {
+    let mut catchall: BTreeMap<&str, &Owner> = BTreeMap::new();
+    for (real, owner) in table.iter() {
+        if let Real::SlackChannels { team } = real {
+            catchall.insert(team.as_str(), owner);
+        }
+    }
+    for (real, owner) in table.iter() {
+        if let Real::SlackChannel { team, .. } = real
+            && let Some(&wide) = catchall.get(team.as_str())
+            && wide.profile != owner.profile
+        {
+            return Err(RoutesError(format!(
+                "Entrance conflict: {wide} and {owner} both handle Slack channels in the same workspace. Keep all Slack channel bindings for a workspace in one profile."
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn unknown(owner: &Owner, what: &str, alias: &str) -> RoutesError {
     RoutesError(format!(
         "{owner}: unregistered {what} alias {alias} in host config"
@@ -232,6 +254,21 @@ fn resolve(
             Ok(Real::SlackChannel {
                 team: ws.team_id.clone(),
                 channel: id.clone(),
+            })
+        }
+        Entrance::SlackChannels { workspace } => {
+            let ws = host
+                .slack
+                .workspaces
+                .get(workspace)
+                .ok_or_else(|| unknown(owner, "slack workspace", workspace))?;
+            if !ws.all_channels {
+                return Err(RoutesError(format!(
+                    "{owner}: host has not enabled all-channel entrance for slack workspace {workspace} (all_channels: true)"
+                )));
+            }
+            Ok(Real::SlackChannels {
+                team: ws.team_id.clone(),
             })
         }
         Entrance::SlackDm { workspace } => {

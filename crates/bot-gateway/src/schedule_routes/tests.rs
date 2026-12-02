@@ -16,7 +16,7 @@ fn routes_for(host: &str) -> HostRoutes {
             "team",
             Adapter::SlackChannel {
                 workspace: "home".into(),
-                channel: "planning".into(),
+                channel: Some("planning".into()),
                 events: bot_core::slack::default_channel_events(),
             },
             "main",
@@ -25,7 +25,7 @@ fn routes_for(host: &str) -> HostRoutes {
             "abroad",
             Adapter::SlackChannel {
                 workspace: "other".into(),
-                channel: "planning".into(),
+                channel: Some("planning".into()),
                 events: bot_core::slack::default_channel_events(),
             },
             "main",
@@ -66,7 +66,7 @@ fn routes_for(host: &str) -> HostRoutes {
             "team",
             Adapter::SlackChannel {
                 workspace: "home".into(),
-                channel: "ops".into(),
+                channel: Some("ops".into()),
                 events: bot_core::slack::default_channel_events(),
             },
             "main",
@@ -256,7 +256,7 @@ fn the_route_helpers_only_accept_slack_shaped_paths_and_thread_timestamps() {
 fn explicit_destination_guard_only_accepts_slack_channels_with_slack_transport() {
     let channel = Adapter::SlackChannel {
         workspace: "home".into(),
-        channel: "planning".into(),
+        channel: Some("planning".into()),
         events: bot_core::slack::default_channel_events(),
     };
     assert_eq!(
@@ -264,6 +264,11 @@ fn explicit_destination_guard_only_accepts_slack_channels_with_slack_transport()
         ("home", "planning", PushTransportId::SLACK)
     );
     for other in [
+        Adapter::SlackChannel {
+            workspace: "home".into(),
+            channel: None,
+            events: bot_core::slack::default_channel_events(),
+        },
         Adapter::SlackDm {
             workspace: "home".into(),
         },

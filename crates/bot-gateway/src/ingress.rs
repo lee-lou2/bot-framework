@@ -253,7 +253,9 @@ impl Ingress {
         let event = inbound.event.clone();
         let adapter = match inbound.real {
             Real::Cli { .. } => "cli",
-            Real::SlackChannel { .. } | Real::SlackDm { .. } => "slack",
+            Real::SlackChannel { .. } | Real::SlackChannels { .. } | Real::SlackDm { .. } => {
+                "slack"
+            }
             Real::TelegramDm { .. } | Real::TelegramGroups { .. } => "telegram",
             Real::Http { .. } | Real::HttpModel { .. } => "http",
         };

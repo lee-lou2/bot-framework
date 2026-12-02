@@ -252,6 +252,54 @@
               "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
               "maxLength": 63
             },
+            "channels": {
+              "const": true
+            },
+            "events": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "mention"
+                ]
+              }
+            }
+          },
+          "required": [
+            "id",
+            "adapter",
+            "agent",
+            "workspace",
+            "channels"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "maxLength": 63
+            },
+            "adapter": {
+              "const": "slack"
+            },
+            "agent": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:/[a-z][a-z0-9]*(?:-[a-z0-9]+)*)*$",
+              "allOf": [
+                {
+                  "pattern": "^[a-z0-9-]{1,63}(?:/[a-z0-9-]{1,63})*$"
+                }
+              ]
+            },
+            "workspace": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "maxLength": 63
+            },
             "dm": {
               "const": true
             },

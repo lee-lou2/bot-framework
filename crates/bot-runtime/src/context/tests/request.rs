@@ -26,7 +26,7 @@ fn slack_channel_renders_workspace_channel_thread_message_requester_and_attachme
         "team-room",
         Adapter::SlackChannel {
             workspace: "work".into(),
-            channel: "team-room".into(),
+            channel: Some("team-room".into()),
             events: default_channel_events(),
         },
     );
@@ -81,6 +81,41 @@ fn slack_channel_renders_workspace_channel_thread_message_requester_and_attachme
         ),
         "{}",
         child_out.system
+    );
+}
+
+#[test]
+fn slack_all_channels_binding_renders_workspace_and_channel_id() {
+    let mut snap = snapshot();
+    with_binding(
+        &mut snap,
+        "all-ch",
+        Adapter::SlackChannel {
+            workspace: "work".into(),
+            channel: None,
+            events: default_channel_events(),
+        },
+    );
+    let mut run = run_context("main", &FULL, "Check status");
+    run.principal = PrincipalId("service:wake".into());
+    run.binding = BindingId("all-ch".into());
+    run.conversation = Conversation {
+        kind: ConversationKind::Channel,
+        id: "C99999999".into(),
+        thread: Some("1700000000.000100".into()),
+    };
+    let out = build(&snap, &run, &[], &[]);
+    assert!(
+        out.system.contains(
+            "- channel: slack-channel\n\
+             - origin: message\n\
+             - workspace: work\n\
+             - binding: all-ch\n\
+             - channel_id: C99999999\n\
+             - thread_ts: 1700000000.000100"
+        ),
+        "{}",
+        out.system
     );
 }
 

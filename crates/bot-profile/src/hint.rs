@@ -147,6 +147,11 @@ pub fn entrance_fix(key: &str, across: bool) -> String {
         ("Telegram DM entrance (one per bot)", "`bot`")
     } else if key.ends_with(":dm") {
         ("Slack DM entrance (one per workspace)", "`workspace`")
+    } else if key.starts_with("slack:") && key.ends_with(":channels") {
+        (
+            "Slack all-channels entrance (one per workspace)",
+            "`workspace`",
+        )
     } else if key.starts_with("slack:") {
         ("Slack channel alias", "`channel` (or `workspace`)")
     } else {

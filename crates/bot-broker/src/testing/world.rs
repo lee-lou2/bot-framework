@@ -189,7 +189,7 @@ impl SnapshotBuilder {
                 agent: AgentId(agent.into()),
                 source: Adapter::SlackChannel {
                     workspace: "home".into(),
-                    channel: "planning".into(),
+                    channel: Some("planning".into()),
                     events: bot_core::slack::default_channel_events(),
                 },
             },

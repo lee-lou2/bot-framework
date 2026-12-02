@@ -351,7 +351,7 @@ async fn a_message_is_admitted_under_the_table_that_proved_its_owner() {
             "team",
             Adapter::SlackChannel {
                 workspace: "home".into(),
-                channel: "planning".into(),
+                channel: Some("planning".into()),
                 events: bot_core::slack::default_channel_events(),
             },
             "main",

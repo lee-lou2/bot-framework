@@ -182,7 +182,9 @@ pub fn check_host(snap: &Snapshot, host: &HostCatalog, issues: &mut Issues) {
                 );
             }
             Adapter::SlackChannel {
-                workspace, channel, ..
+                workspace,
+                channel: Some(channel),
+                ..
             } => match host.slack.get(workspace) {
                 None => issues.error_at(
                     "unknown-workspace",
@@ -196,6 +198,29 @@ pub fn check_host(snap: &Snapshot, host: &HostCatalog, issues: &mut Issues) {
                         "profile.yaml",
                         &at,
                         format!("Channel is not registered in workspace {workspace}: {channel}"),
+                    );
+                }
+                Some(_) => {}
+            },
+            Adapter::SlackChannel {
+                workspace,
+                channel: None,
+                ..
+            } => match host.slack.get(workspace) {
+                None => issues.error_at(
+                    "unknown-workspace",
+                    "profile.yaml",
+                    &at,
+                    format!("Slack workspace is not registered on this host: {workspace}"),
+                ),
+                Some(ws) if !ws.all_channels => {
+                    issues.error_at(
+                        "channels-not-allowed",
+                        "profile.yaml",
+                        &at,
+                        format!(
+                            "Workspace {workspace} does not allow all-channel ingress (all_channels: true)"
+                        ),
                     );
                 }
                 Some(_) => {}

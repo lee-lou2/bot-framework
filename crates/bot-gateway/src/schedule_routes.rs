@@ -47,7 +47,9 @@ impl HostRoutes {
 fn slack_destination(adapter: &Adapter) -> Result<(&str, &str, PushTransportId), Error> {
     match adapter {
         Adapter::SlackChannel {
-            workspace, channel, ..
+            workspace,
+            channel: Some(channel),
+            ..
         } => {
             let transport = crate::routes::reply_transport(adapter).ok_or(Error::Denied)?;
             if transport != PushTransportId::SLACK {
@@ -55,7 +57,8 @@ fn slack_destination(adapter: &Adapter) -> Result<(&str, &str, PushTransportId),
             }
             Ok((workspace.as_str(), channel.as_str(), transport))
         }
-        Adapter::SlackDm { .. }
+        Adapter::SlackChannel { channel: None, .. }
+        | Adapter::SlackDm { .. }
         | Adapter::TelegramDm { .. }
         | Adapter::TelegramGroups { .. }
         | Adapter::Cli { .. }

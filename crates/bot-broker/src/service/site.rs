@@ -23,8 +23,10 @@ impl BrokerService {
         binding: &BindingId,
         posted: &str,
     ) -> Route {
-        let Some(Adapter::SlackChannel { channel, .. }) =
-            snapshot.bindings.get(binding).map(|b| &b.source)
+        let Some(Adapter::SlackChannel {
+            channel: Some(channel),
+            ..
+        }) = snapshot.bindings.get(binding).map(|b| &b.source)
         else {
             return Route::Gone;
         };

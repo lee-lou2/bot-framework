@@ -53,6 +53,8 @@ mod retry;
 mod slack;
 #[path = "suite/slack_approval.rs"]
 mod slack_approval;
+#[path = "suite/slack_channels.rs"]
+mod slack_channels;
 #[path = "suite/slack_events.rs"]
 mod slack_events;
 #[path = "suite/slack_evidence_seam.rs"]

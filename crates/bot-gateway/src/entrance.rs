@@ -13,6 +13,7 @@ use std::fmt;
 pub enum Entrance {
     Cli { account: String },
     SlackChannel { workspace: String, channel: String },
+    SlackChannels { workspace: String },
     SlackDm { workspace: String },
     TelegramDm { bot: String },
     TelegramGroups { bot: String },
@@ -27,10 +28,19 @@ impl From<&Adapter> for Entrance {
                 account: account.clone(),
             },
             Adapter::SlackChannel {
-                workspace, channel, ..
+                workspace,
+                channel: Some(channel),
+                ..
             } => Entrance::SlackChannel {
                 workspace: workspace.clone(),
                 channel: channel.clone(),
+            },
+            Adapter::SlackChannel {
+                workspace,
+                channel: None,
+                ..
+            } => Entrance::SlackChannels {
+                workspace: workspace.clone(),
             },
             Adapter::SlackDm { workspace } => Entrance::SlackDm {
                 workspace: workspace.clone(),
@@ -57,6 +67,7 @@ impl fmt::Display for Entrance {
             Entrance::SlackChannel { workspace, channel } => {
                 write!(f, "slack {workspace} channel {channel}")
             }
+            Entrance::SlackChannels { workspace } => write!(f, "slack {workspace} channels"),
             Entrance::SlackDm { workspace } => write!(f, "slack {workspace} DM"),
             Entrance::TelegramDm { bot } => write!(f, "telegram {bot} DM"),
             Entrance::TelegramGroups { bot } => write!(f, "telegram {bot} groups"),
@@ -73,6 +84,7 @@ impl fmt::Display for Entrance {
 pub enum Real {
     Cli { uid: u32, profile: ProfileId },
     SlackChannel { team: String, channel: String },
+    SlackChannels { team: String },
     SlackDm { team: String },
     TelegramDm { bot_id: u64 },
     TelegramGroups { bot_id: u64 },
@@ -111,10 +123,20 @@ impl Conflict {
             (Entrance::Cli { .. }, false) => {
                 "A profile allows only one CLI entrance per OS user. Two account aliases resolve to the same OS user in `gateway.cli.accounts` — map each alias to a different OS user or remove one binding."
             }
-            (Entrance::SlackChannel { .. } | Entrance::SlackDm { .. }, true) => {
+            (
+                Entrance::SlackChannel { .. }
+                | Entrance::SlackChannels { .. }
+                | Entrance::SlackDm { .. },
+                true,
+            ) => {
                 "Each entrance can only belong to one binding. Change the channel (or workspace) alias on one binding or remove one binding."
             }
-            (Entrance::SlackChannel { .. } | Entrance::SlackDm { .. }, false) => {
+            (
+                Entrance::SlackChannel { .. }
+                | Entrance::SlackChannels { .. }
+                | Entrance::SlackDm { .. },
+                false,
+            ) => {
                 "Two aliases resolve to the same Slack channel (or team) in `gateway.slack.workspaces` — point one alias to a different channel or remove one binding."
             }
             (Entrance::TelegramDm { .. } | Entrance::TelegramGroups { .. }, true) => {

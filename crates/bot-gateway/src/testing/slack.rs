@@ -75,6 +75,7 @@ struct Shared {
     bot_user: Mutex<String>,
     url: Mutex<Option<String>>,
     users: Mutex<HashMap<String, Value>>,
+    channels: Mutex<HashMap<String, Value>>,
     counter: AtomicU64,
     base: Mutex<String>,
     ws_url: Mutex<String>,
@@ -205,6 +206,24 @@ fn default_reply(shared: &Shared, method: &str, request: &Value) -> Value {
             Some(users) => json!({"ok": true, "channel": {"id": format!("D{}", &users[1..])}}),
             None => json!({"ok": false, "error": "users_list_not_supplied"}),
         },
+        "conversations.info" => {
+            let id = request["channel"].as_str().unwrap_or_default();
+            let mut ch = json!({
+                "id": id,
+                "is_im": false,
+                "is_mpim": false,
+                "is_shared": false,
+                "is_ext_shared": false,
+                "is_pending_ext_shared": false,
+                "context_team_id": shared.team.lock().unwrap().clone(),
+            });
+            if let (Some(base), Some(Value::Object(over))) =
+                (ch.as_object_mut(), shared.channels.lock().unwrap().get(id))
+            {
+                base.extend(over.clone());
+            }
+            json!({"ok": true, "channel": ch})
+        }
         "chat.postMessage" | "chat.startStream" => {
             json!({"ok": true, "channel": request["channel"],
             "ts": format!("1700000000.{n:06}")})
@@ -308,6 +327,7 @@ impl FakeSlack {
             bot_user: Mutex::new("UBOT".into()),
             url: Mutex::new(None),
             users: Mutex::default(),
+            channels: Mutex::default(),
             counter: AtomicU64::new(0),
             base: Mutex::default(),
             ws_url: Mutex::default(),
@@ -384,6 +404,14 @@ impl FakeSlack {
     pub fn set_user(&self, id: &str, fields: Value) {
         self.shared
             .users
+            .lock()
+            .unwrap()
+            .insert(id.to_owned(), fields);
+    }
+
+    pub fn set_channel(&self, id: &str, fields: Value) {
+        self.shared
+            .channels
             .lock()
             .unwrap()
             .insert(id.to_owned(), fields);

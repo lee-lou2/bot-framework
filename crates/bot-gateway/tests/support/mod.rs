@@ -34,7 +34,7 @@ pub fn personal() -> Fixture {
             "team",
             Adapter::SlackChannel {
                 workspace: "home".into(),
-                channel: "planning".into(),
+                channel: Some("planning".into()),
                 events: bot_core::slack::default_channel_events(),
             },
             "main",
@@ -57,7 +57,7 @@ pub fn work() -> Fixture {
             "ops",
             Adapter::SlackChannel {
                 workspace: "home".into(),
-                channel: "ops".into(),
+                channel: Some("ops".into()),
                 events: bot_core::slack::default_channel_events(),
             },
             "main",

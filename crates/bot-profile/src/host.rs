@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Default)]
 pub struct SlackWorkspace {
     pub channels: BTreeSet<String>,
+    pub all_channels: bool,
     pub dm: bool,
 }
 
