@@ -2,6 +2,7 @@
 use super::{
     api::{Body, Raw, SlackApi},
     blocks::{PLAIN_LIMIT, card_blocks, card_fits, card_text, neutralize, text_blocks},
+    channel::{ChannelSendCheck, check_channel_for_send, is_channel_id},
     creds::{BotCheck, Credentials},
 };
 use crate::{
@@ -416,7 +417,9 @@ impl Sender for SlackSender {
         let place = match (&binding.source, &destination.kind) {
             (
                 Adapter::SlackChannel {
-                    workspace, channel, ..
+                    workspace,
+                    channel: Some(channel),
+                    ..
                 },
                 ConversationKind::Channel,
             ) => {
@@ -428,6 +431,24 @@ impl Sender for SlackSender {
                     .is_some_and(|(ws, id)| match split_route(&destination.id) {
                         Some((team, chosen)) => team == ws.team_id && chosen == id,
                         None => *id == destination.id,
+                    })
+            }
+            (
+                Adapter::SlackChannel {
+                    workspace,
+                    channel: None,
+                    ..
+                },
+                ConversationKind::Channel,
+            ) => {
+                let host = self.creds.host();
+                host.slack
+                    .workspaces
+                    .get(workspace)
+                    .filter(|ws| ws.all_channels)
+                    .is_some_and(|ws| match split_route(&destination.id) {
+                        Some((team, chosen)) => team == ws.team_id && is_channel_id(chosen),
+                        None => is_channel_id(&destination.id),
                     })
             }
             (Adapter::SlackDm { .. }, ConversationKind::Direct) => destination.id.starts_with('D'),
@@ -454,8 +475,9 @@ impl Sender for SlackSender {
             if !sendable(&effective, note_prefix) {
                 return Delivery::Rejected;
             }
-            let (token, bot) = match self.creds.check_bot(&item.key.profile, workspace).await {
-                BotCheck::Verified(token, auth) => (token, auth.user_id),
+            let (token, bot, team) = match self.creds.check_bot(&item.key.profile, workspace).await
+            {
+                BotCheck::Verified(token, auth) => (token, auth.user_id, auth.team_id),
                 _ => {
                     return Delivery::NotSent {
                         reason: NotSentReason::BeforeWrite,
@@ -466,6 +488,35 @@ impl Sender for SlackSender {
             // Strip canonical `TEAM/CHANNEL` prefix after `allows` verified the team.
             let channel = split_route(&item.destination.id)
                 .map_or(item.destination.id.as_str(), |(_, channel)| channel);
+            let catch_all = matches!(
+                snapshot.bindings.get(&item.binding).map(|b| &b.source),
+                Some(Adapter::SlackChannel { channel: None, .. })
+            );
+            if catch_all {
+                match check_channel_for_send(&self.creds, &token, channel, &team).await {
+                    ChannelSendCheck::Allowed => {}
+                    ChannelSendCheck::Rejected(reason) => {
+                        tracing::warn!(
+                            workspace,
+                            reason,
+                            "refusing Slack reply to disallowed or unverified channel"
+                        );
+                        return Delivery::Rejected;
+                    }
+                    ChannelSendCheck::RateLimited(retry_after) => {
+                        return Delivery::NotSent {
+                            reason: NotSentReason::RateLimited,
+                            retry_after,
+                        };
+                    }
+                    ChannelSendCheck::Retryable => {
+                        return Delivery::NotSent {
+                            reason: NotSentReason::BeforeWrite,
+                            retry_after: None,
+                        };
+                    }
+                }
+            }
             let thread = item.destination.thread.as_deref();
             let reply_guard = match (&self.ux, thread) {
                 (Some(ux), Some(thread)) => Some(

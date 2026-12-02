@@ -29,7 +29,7 @@ fn cli(account: &str) -> Adapter {
 fn channel(channel: &str) -> Adapter {
     Adapter::SlackChannel {
         workspace: "home".into(),
-        channel: channel.into(),
+        channel: Some(channel.into()),
         events: bot_core::slack::default_channel_events(),
     }
 }
@@ -534,4 +534,66 @@ fn an_openai_model_on_an_alias_the_host_did_not_open_is_refused_by_name() {
         .binding("assistant", model("inbox", "assistant"), "main")
         .build();
     assert!(build(vec![wrong_kind]).is_err());
+}
+
+#[test]
+fn slack_all_channels_requires_host_opt_in_coexists_within_one_profile_and_blocks_cross_profile_split()
+ {
+    let all_ch = || Adapter::SlackChannel {
+        workspace: "home".into(),
+        channel: None,
+        events: bot_core::slack::default_channel_events(),
+    };
+    let p = profile("personal")
+        .binding("all-ch", all_ch(), "main")
+        .build();
+    assert!(
+        build(vec![p.clone()]).is_err(),
+        "must fail without host all_channels: true"
+    );
+
+    let mut allowed = host();
+    allowed
+        .slack
+        .workspaces
+        .get_mut("home")
+        .unwrap()
+        .all_channels = true;
+    let combined = profile("personal")
+        .binding("team", channel("planning"), "main")
+        .binding("all-ch", all_ch(), "main")
+        .build();
+    let routes = Routes::build(catalog(vec![combined]), &allowed, &uid).unwrap();
+    assert_eq!(
+        routes
+            .find(&Real::SlackChannel {
+                team: "T1".into(),
+                channel: "C1".into(),
+            })
+            .unwrap()
+            .binding_id
+            .0,
+        "team"
+    );
+    assert_eq!(
+        routes
+            .find(&Real::SlackChannels { team: "T1".into() })
+            .unwrap()
+            .binding_id
+            .0,
+        "all-ch"
+    );
+
+    let other = profile("work")
+        .binding("ops", channel("ops"), "main")
+        .build();
+    let err = Routes::build(catalog(vec![p, other]), &allowed, &uid)
+        .err()
+        .expect("cross-profile split with all_channels must fail")
+        .0;
+    assert!(
+        err.contains("personal/all-ch") && err.contains("work/ops"),
+        "{err}"
+    );
+    assert!(!err.contains("T1"), "must not leak real team_id: {err}");
 }

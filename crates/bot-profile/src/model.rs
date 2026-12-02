@@ -34,9 +34,18 @@ pub fn entrance(kind: &Adapter) -> String {
     match kind {
         Adapter::Cli { account } => format!("cli:{account}"),
         Adapter::SlackChannel {
-            workspace, channel, ..
+            workspace,
+            channel: Some(channel),
+            ..
         } => {
             format!("slack:{workspace}:channel:{channel}")
+        }
+        Adapter::SlackChannel {
+            workspace,
+            channel: None,
+            ..
+        } => {
+            format!("slack:{workspace}:channels")
         }
         Adapter::SlackDm { workspace } => format!("slack:{workspace}:dm"),
         Adapter::TelegramDm { bot } => format!("telegram:{bot}:dm"),

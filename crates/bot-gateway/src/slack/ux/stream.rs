@@ -4,7 +4,10 @@
 //! or posts a reply, while other concurrent runs record their latest status in arrival order and take over once
 //! the owner retires. Lock order: `ThreadStream` slot mutex → `SlackUx::active` leaf mutex.
 use super::{SlackUx, TrackedRun};
-use crate::slack::api::{Body, Raw};
+use crate::slack::{
+    api::{Body, Raw},
+    channel::check_channel_passive,
+};
 use bot_core::id::{ProfileId, RunId};
 use serde_json::json;
 use std::{
@@ -21,6 +24,8 @@ struct OpenStream {
     title: String,
     profile: ProfileId,
     workspace: String,
+    team_id: String,
+    catch_all: bool,
 }
 
 struct QueuedRun {
@@ -30,6 +35,7 @@ struct QueuedRun {
     workspace: String,
     team_id: String,
     user_id: String,
+    catch_all: bool,
     status: Option<String>,
 }
 
@@ -142,6 +148,7 @@ impl SlackUx {
                     workspace: info.workspace.clone(),
                     team_id: info.team.clone(),
                     user_id: info.user.clone(),
+                    catch_all: info.catch_all,
                     status,
                 },
             );
@@ -259,6 +266,14 @@ impl SlackUx {
                     else {
                         return;
                     };
+                    if open.catch_all
+                        && !check_channel_passive(&self.creds, &token, channel, &open.team_id).await
+                    {
+                        if let Some(open) = guard.open.take() {
+                            self.close_and_delete_stream(&open, channel, false).await;
+                        }
+                        return;
+                    }
                     let ts = open.ts.clone();
                     let body = json!({
                         "channel": channel,
@@ -310,7 +325,7 @@ impl SlackUx {
         if !allow_open || guard.posting.load(Ordering::Acquire) > 0 {
             return;
         }
-        let Some((run, profile, workspace, team_id, user_id, title)) =
+        let Some((run, profile, workspace, team_id, user_id, catch_all, title)) =
             guard.queue.iter().find_map(|q| {
                 q.status.as_ref().map(|title| {
                     (
@@ -319,6 +334,7 @@ impl SlackUx {
                         q.workspace.clone(),
                         q.team_id.clone(),
                         q.user_id.clone(),
+                        q.catch_all,
                         title.clone(),
                     )
                 })
@@ -329,6 +345,9 @@ impl SlackUx {
         let Some(token) = self.creds.bot_token(&profile, &workspace).await else {
             return;
         };
+        if catch_all && !check_channel_passive(&self.creds, &token, channel, &team_id).await {
+            return;
+        }
         let mut body = json!({
             "channel": channel,
             "thread_ts": thread_ts,
@@ -353,6 +372,8 @@ impl SlackUx {
                         title,
                         profile,
                         workspace,
+                        team_id,
+                        catch_all,
                     });
                 }
             }

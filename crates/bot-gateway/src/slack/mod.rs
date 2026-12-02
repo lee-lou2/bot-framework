@@ -5,6 +5,7 @@
 pub mod api;
 pub(crate) mod blocks;
 pub mod cards;
+mod channel;
 pub mod creds;
 mod events;
 pub mod frame;

@@ -315,7 +315,7 @@ fn snapshot() -> Arc<Snapshot> {
             "team",
             Adapter::SlackChannel {
                 workspace: "home".into(),
-                channel: "planning".into(),
+                channel: Some("planning".into()),
                 events: bot_core::slack::default_channel_events(),
             },
             "main",
@@ -331,7 +331,7 @@ fn snapshot() -> Arc<Snapshot> {
             "elsewhere",
             Adapter::SlackChannel {
                 workspace: "other".into(),
-                channel: "general".into(),
+                channel: Some("general".into()),
                 events: bot_core::slack::default_channel_events(),
             },
             "main",

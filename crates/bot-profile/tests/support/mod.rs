@@ -208,6 +208,7 @@ pub fn host() -> HostCatalog {
         "home".into(),
         SlackWorkspace {
             channels: set(&["planning", "ops"]),
+            all_channels: false,
             dm: true,
         },
     );

@@ -20,6 +20,7 @@ pub fn host_openai() -> HostCatalog {
         "other".into(),
         SlackWorkspace {
             channels: set(&["lobby"]),
+            all_channels: false,
             dm: true,
         },
     );

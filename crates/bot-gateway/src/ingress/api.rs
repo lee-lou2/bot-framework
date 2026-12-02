@@ -220,7 +220,11 @@ impl Ingress {
         else {
             return None;
         };
-        let Adapter::SlackChannel { workspace, .. } = &snapshot.bindings.get(&delivery)?.source
+        let Adapter::SlackChannel {
+            workspace,
+            channel: Some(_),
+            ..
+        } = &snapshot.bindings.get(&delivery)?.source
         else {
             return None;
         };

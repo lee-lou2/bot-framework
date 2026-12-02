@@ -321,8 +321,15 @@ pub fn cards(s: &Snapshot) -> Vec<Card> {
         let (adapter, detail) = match &b.source {
             Adapter::Cli { account } => ("cli", format!("account {account}")),
             Adapter::SlackChannel {
-                workspace, channel, ..
+                workspace,
+                channel: Some(channel),
+                ..
             } => ("slack", format!("{workspace} #{channel}")),
+            Adapter::SlackChannel {
+                workspace,
+                channel: None,
+                ..
+            } => ("slack", format!("{workspace} channels")),
             Adapter::SlackDm { workspace } => ("slack", format!("{workspace} dm")),
             Adapter::TelegramDm { bot } => ("telegram", format!("{bot} dm")),
             Adapter::TelegramGroups { bot } => ("telegram", format!("{bot} groups")),

@@ -23,7 +23,7 @@ fn channel_only() -> bot_gateway::testing::Fixture {
             "team",
             Adapter::SlackChannel {
                 workspace: "home".into(),
-                channel: "planning".into(),
+                channel: Some("planning".into()),
                 events: bot_core::slack::default_channel_events(),
             },
             "main",
@@ -376,7 +376,7 @@ fn channel_only_without_owner() -> bot_gateway::testing::Fixture {
             "team",
             Adapter::SlackChannel {
                 workspace: "home".into(),
-                channel: "planning".into(),
+                channel: Some("planning".into()),
                 events: bot_core::slack::default_channel_events(),
             },
             "main",

@@ -116,6 +116,21 @@ pub fn fingerprint_with(
             }
         }
     }
+    // Append separately only when any Slack workspace enables all_channels so existing configs keep identical bytes.
+    let all_channel_workspaces: Vec<&String> = config
+        .slack
+        .workspaces
+        .iter()
+        .filter(|(_, ws)| ws.all_channels)
+        .map(|(alias, _)| alias)
+        .collect();
+    if !all_channel_workspaces.is_empty() {
+        hash.update(b"slack_all_channels");
+        count(&mut hash, all_channel_workspaces.len());
+        for alias in all_channel_workspaces {
+            field(&mut hash, alias.as_bytes());
+        }
+    }
     Ok(hash.finalize().into())
 }
 
@@ -464,5 +479,21 @@ mod tests {
         let mut with_groups_false = with_bot;
         with_groups_false["telegram"]["bots"]["ops"]["groups"] = json!(false);
         assert_eq!(print(with_groups_false), original);
+    }
+
+    #[test]
+    fn slack_all_channels_changes_fingerprint_only_when_enabled() {
+        let original = print(base());
+        let with_false =
+            changed(|v| v["slack"]["workspaces"]["home"]["all_channels"] = json!(false));
+        assert_eq!(
+            with_false, original,
+            "all_channels: false must preserve existing Slack fingerprint bytes"
+        );
+        let with_true = changed(|v| v["slack"]["workspaces"]["home"]["all_channels"] = json!(true));
+        assert_ne!(
+            with_true, original,
+            "enabling all_channels must change the activation fingerprint"
+        );
     }
 }

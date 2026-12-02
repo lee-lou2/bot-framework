@@ -1,6 +1,7 @@
 //! Slack channel event routing for mentions, verified thread replies, and human reactions.
 use super::{
     SlackGateway,
+    channel::{self, ChannelVerdict, EXTERNAL_SHARED, NOT_CHANNEL},
     frame::{Message, Post, Reaction},
     handle::mentions_bot,
     human::{Actor, NOT_HUMAN},
@@ -77,6 +78,14 @@ enum Pick {
     Reply(String),
 }
 
+struct ChannelRoute<'a> {
+    real: Real,
+    binding: &'a BindingId,
+    events: &'a BTreeSet<SlackEvent>,
+    snapshot: &'a std::sync::Arc<bot_core::profile::Snapshot>,
+    catch_all: bool,
+}
+
 impl SlackGateway {
     pub(super) async fn try_stop_mention(
         &self,
@@ -107,6 +116,7 @@ impl SlackGateway {
         msg: SlackAdmission,
         stop: &CancellationToken,
     ) -> bool {
+        let catch_all = matches!(msg.real, Real::SlackChannels { .. });
         let inbound = Inbound {
             real: msg.real,
             principal: msg.principal.clone(),
@@ -152,6 +162,7 @@ impl SlackGateway {
                     user: msg.user,
                     principal: msg.principal,
                     run: run.clone(),
+                    catch_all,
                 },
                 stop.clone(),
             );
@@ -159,22 +170,59 @@ impl SlackGateway {
         admission.settled()
     }
 
+    /// Explicit channel bindings take precedence over workspace-wide `channels: true` bindings.
     fn channel_route<'a>(
         &self,
         install: &Installation,
         routes: &'a Routes,
         team: &str,
         channel: &str,
-    ) -> Option<(&'a BindingId, &'a BTreeSet<SlackEvent>)> {
-        let route = routes.find(&Real::SlackChannel {
+    ) -> Option<ChannelRoute<'a>> {
+        let explicit = Real::SlackChannel {
             team: team.to_owned(),
             channel: channel.to_owned(),
-        })?;
+        };
+        if let Some(route) = routes.find(&explicit) {
+            if route.snapshot.id != install.profile {
+                return None;
+            }
+            return match &route.binding.source {
+                Adapter::SlackChannel {
+                    channel: Some(_),
+                    events,
+                    ..
+                } => Some(ChannelRoute {
+                    real: explicit,
+                    binding: route.binding_id,
+                    events,
+                    snapshot: route.snapshot,
+                    catch_all: false,
+                }),
+                _ => None,
+            };
+        }
+        if !channel::is_channel_id(channel) {
+            return None;
+        }
+        let wide = Real::SlackChannels {
+            team: team.to_owned(),
+        };
+        let route = routes.find(&wide)?;
         if route.snapshot.id != install.profile {
             return None;
         }
         match &route.binding.source {
-            Adapter::SlackChannel { events, .. } => Some((route.binding_id, events)),
+            Adapter::SlackChannel {
+                channel: None,
+                events,
+                ..
+            } => Some(ChannelRoute {
+                real: wide,
+                binding: route.binding_id,
+                events,
+                snapshot: route.snapshot,
+                catch_all: true,
+            }),
             _ => None,
         }
     }
@@ -210,17 +258,17 @@ impl SlackGateway {
         let Ok(routes) = self.ingress.routes() else {
             return false;
         };
-        let Some((binding, events)) = self.channel_route(install, &routes, &msg.team, &msg.channel)
-        else {
+        let Some(matched) = self.channel_route(install, &routes, &msg.team, &msg.channel) else {
             return true;
         };
         let mentioned = msg.mention_event || mentions_bot(&msg.text, &install.bot_user);
         let root = msg.thread_ts.as_deref().filter(|root| *root != msg.ts);
-        let pick = if mentioned && events.contains(&SlackEvent::Mention) {
+        let pick = if mentioned && matched.events.contains(&SlackEvent::Mention) {
             Pick::Mention
-        } else if let (Some(root), true) = (root, events.contains(&SlackEvent::ThreadReply)) {
+        } else if let (Some(root), true) = (root, matched.events.contains(&SlackEvent::ThreadReply))
+        {
             match self
-                .thread_known(install, binding, &msg.channel, root)
+                .thread_known(install, matched.binding, &msg.channel, root)
                 .await
             {
                 Some(true) => Pick::Reply(root.to_owned()),
@@ -237,6 +285,29 @@ impl SlackGateway {
         let request = format!("{}.{}", msg.channel, msg.ts);
         if !valid_request_id(&request) {
             return true;
+        }
+        if matched.catch_all {
+            // Skip `conversations.info` lookup for non-members.
+            if !matched.snapshot.members.contains_key(&principal) {
+                return true;
+            }
+            if let ChannelVerdict::Refused(reason) = self.check_channel(install, &msg.channel).await
+            {
+                if reason == EXTERNAL_SHARED || reason == NOT_CHANNEL {
+                    tracing::debug!(
+                        workspace = %install.alias,
+                        reason,
+                        "ignoring mention in disallowed Slack channel"
+                    );
+                } else {
+                    tracing::warn!(
+                        workspace = %install.alias,
+                        reason,
+                        "could not verify Slack channel — check bot scopes `channels:read`/`groups:read` and Slack connectivity"
+                    );
+                }
+                return true;
+            }
         }
         let text = super::handle::strip_mention(&msg.text, &install.bot_user);
         let thread_ts = msg.thread_ts.clone().unwrap_or_else(|| msg.ts.clone());
@@ -263,10 +334,7 @@ impl SlackGateway {
             install,
             &routes,
             SlackAdmission {
-                real: Real::SlackChannel {
-                    team: msg.team.clone(),
-                    channel: msg.channel.clone(),
-                },
+                real: matched.real,
                 principal,
                 request,
                 kind: ConversationKind::Channel,
@@ -326,17 +394,15 @@ impl SlackGateway {
         let (Some(threads), Ok(routes)) = (&self.threads, self.ingress.routes()) else {
             return self.threads.is_none() || self.ingress.routes().is_ok();
         };
-        let Some((binding, events)) =
-            self.channel_route(install, &routes, &post.team, &post.channel)
-        else {
+        let Some(matched) = self.channel_route(install, &routes, &post.team, &post.channel) else {
             return true;
         };
-        if !events.contains(&SlackEvent::ThreadReply) {
+        if !matched.events.contains(&SlackEvent::ThreadReply) {
             return true;
         }
         let root = post.thread_ts.as_deref().unwrap_or(&post.ts);
         threads
-            .note(thread_key(install, binding, &post.channel, root))
+            .note(thread_key(install, matched.binding, &post.channel, root))
             .await
             .is_ok()
     }
@@ -349,23 +415,19 @@ impl SlackGateway {
         let Ok(routes) = self.ingress.routes() else {
             return false;
         };
-        let Some((binding, events)) =
-            self.channel_route(install, &routes, &reaction.team, &reaction.channel)
+        let Some(matched) = self.channel_route(install, &routes, &reaction.team, &reaction.channel)
         else {
             return true;
         };
-        if !events.contains(&SlackEvent::Reaction) {
+        if !matched.events.contains(&SlackEvent::Reaction) {
             return true;
         }
-        let route = routes.find(&Real::SlackChannel {
-            team: reaction.team.clone(),
-            channel: reaction.channel.clone(),
-        });
+        let route = routes.find(&matched.real);
         let wanted = route.as_ref().is_some_and(|route| {
             route
                 .triggers
                 .iter()
-                .any(|bound| trigger::applies(&bound.trigger, binding, &Event::Reaction))
+                .any(|bound| trigger::applies(&bound.trigger, matched.binding, &Event::Reaction))
         });
         let Some(principal) = identity::slack(&install.alias, &reaction.user) else {
             return true;
@@ -387,7 +449,12 @@ impl SlackGateway {
         }
         // Only reply in-thread when `item_ts` is a verified bot thread root; otherwise post top-level.
         let thread = match self
-            .thread_known(install, binding, &reaction.channel, &reaction.item_ts)
+            .thread_known(
+                install,
+                matched.binding,
+                &reaction.channel,
+                &reaction.item_ts,
+            )
             .await
         {
             Some(true) => Some(reaction.item_ts.clone()),
@@ -395,10 +462,7 @@ impl SlackGateway {
             None => return false,
         };
         let inbound = Inbound {
-            real: Real::SlackChannel {
-                team: reaction.team.clone(),
-                channel: reaction.channel.clone(),
-            },
+            real: matched.real,
             principal,
             request: RequestId(reaction.event_id.clone()),
             conversation: Conversation {

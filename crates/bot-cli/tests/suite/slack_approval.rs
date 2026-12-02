@@ -74,7 +74,7 @@ async fn rig() -> Option<Rig> {
                 agent: AgentId("main".into()),
                 source: Adapter::SlackChannel {
                     workspace: "home".into(),
-                    channel: "planning".into(),
+                    channel: Some("planning".into()),
                     events: [SlackEvent::Reaction].into(),
                 },
             },

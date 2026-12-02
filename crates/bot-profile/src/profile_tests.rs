@@ -15,6 +15,7 @@ fn parsed(bindings: Value) -> (Option<ProfileParts>, Issues) {
 #[test]
 fn every_known_adapter_becomes_its_own_entrance() {
     let (parts, issues) = parsed(json!([
+        {"id": "all-ch", "adapter": "slack", "workspace": "home", "channels": true, "agent": "main"},
         {"id": "desk", "adapter": "cli", "account": "owner", "agent": "main"},
         {"id": "team", "adapter": "slack", "workspace": "home", "channel": "planning", "agent": "main"},
         {"id": "direct", "adapter": "slack", "workspace": "home", "dm": true, "agent": "main"},
@@ -30,7 +31,10 @@ fn every_known_adapter_becomes_its_own_entrance() {
         .values()
         .map(|binding| match &binding.kind {
             Adapter::Cli { .. } => "cli",
-            Adapter::SlackChannel { .. } => "slack-channel",
+            Adapter::SlackChannel {
+                channel: Some(_), ..
+            } => "slack-channel",
+            Adapter::SlackChannel { channel: None, .. } => "slack-channels",
             Adapter::SlackDm { .. } => "slack-dm",
             Adapter::TelegramDm { .. } => "telegram-dm",
             Adapter::TelegramGroups { .. } => "telegram-groups",
@@ -38,10 +42,11 @@ fn every_known_adapter_becomes_its_own_entrance() {
             Adapter::OpenAi { .. } => "openai",
         })
         .collect();
-    // Ordered by binding id: desk, direct, gpt, inbox, team, tg, tg-groups.
+    // Ordered by binding id: all-ch, desk, direct, gpt, inbox, team, tg, tg-groups.
     assert_eq!(
         kinds,
         [
+            "slack-channels",
             "cli",
             "slack-dm",
             "openai",

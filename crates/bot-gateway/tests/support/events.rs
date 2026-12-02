@@ -21,7 +21,7 @@ pub fn channel_profile(events: &[SlackEvent]) -> Fixture {
             "team",
             Adapter::SlackChannel {
                 workspace: "home".into(),
-                channel: "planning".into(),
+                channel: Some("planning".into()),
                 events: events.iter().copied().collect(),
             },
             "main",

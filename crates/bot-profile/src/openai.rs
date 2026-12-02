@@ -118,8 +118,16 @@ fn approver(
                 delivery.0, binding.0
             ),
         ),
-        Some(Adapter::SlackChannel { workspace: w, .. }) if Some(w.as_str()) == workspace => {}
-        Some(Adapter::SlackChannel { workspace: w, .. }) => fail(
+        Some(Adapter::SlackChannel {
+            workspace: w,
+            channel: Some(_),
+            ..
+        }) if Some(w.as_str()) == workspace => {}
+        Some(Adapter::SlackChannel {
+            workspace: w,
+            channel: Some(_),
+            ..
+        }) => fail(
             "approver-workspace-mismatch",
             format!(
                 "binding `{}` workspace `{w}` does not match approver `{}` workspace; must use a channel binding in the same installation",

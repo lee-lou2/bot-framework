@@ -46,6 +46,7 @@ pub struct TrackedRun {
     pub user: String,
     pub principal: PrincipalId,
     pub run: RunId,
+    pub catch_all: bool,
 }
 
 pub(super) struct RunUxState {

@@ -144,3 +144,175 @@ fn changing_the_declared_events_changes_the_activation_revision() {
         "identical declaration yields identical revision"
     );
 }
+
+#[test]
+fn all_channels_binding_validates_activation_coexistence_and_cross_profile_conflicts() {
+    use crate::support::{Temp, host, write_profile};
+    use bot_profile::{HostCatalog, Limits, ProfileSet, Report, load};
+
+    let load_with = |files: &Files, catalog: &HostCatalog| -> Result<ProfileSet, Report> {
+        let root = Temp::new("slack-all-ch");
+        write_profile(root.path(), "personal", files);
+        load(root.path(), catalog, &Limits::default())
+    };
+
+    let all_ch = edit(
+        base(),
+        "profile.yaml",
+        DIRECT,
+        &format!(
+            "{DIRECT}\n  - {{id: all-ch, adapter: slack, workspace: home, channels: true, agent: main}}"
+        ),
+    );
+    // Refused when host has not opted in (`all_channels: false`).
+    let err = load_with(&all_ch, &host()).unwrap_err();
+    assert_eq!(
+        err.issues
+            .iter()
+            .filter(|i| i.is_error())
+            .map(|i| i.code)
+            .collect::<Vec<_>>(),
+        ["channels-not-allowed"]
+    );
+    // Accepted when host enables `all_channels: true` — and coexists with explicit `team`.
+    let mut allowed = host();
+    allowed.slack.get_mut("home").unwrap().all_channels = true;
+    let set = load_with(&all_ch, &allowed).unwrap();
+    let snap = set
+        .profile(&bot_core::id::ProfileId("personal".into()))
+        .unwrap();
+    assert!(matches!(
+        snap.bindings[&BindingId("all-ch".into())].source,
+        Adapter::SlackChannel {
+            channel: None,
+            ref events,
+            ..
+        } if *events == BTreeSet::from([SlackEvent::Mention])
+    ));
+
+    // Explicit `events: [mention]` is allowed; `thread_reply`/`reaction`/`dm` and mixing `channel` are refused.
+    let mention_only = edit(
+        base(),
+        "profile.yaml",
+        DIRECT,
+        &format!(
+            "{DIRECT}\n  - {{id: all-ch, adapter: slack, workspace: home, channels: true, agent: main, events: [mention]}}"
+        ),
+    );
+    assert!(load_with(&mention_only, &allowed).is_ok());
+    for (case, decl) in [
+        (
+            "thread_reply on channels:true",
+            "{id: all-ch, adapter: slack, workspace: home, channels: true, agent: main, events: [thread_reply]}",
+        ),
+        (
+            "reaction on channels:true",
+            "{id: all-ch, adapter: slack, workspace: home, channels: true, agent: main, events: [reaction]}",
+        ),
+        (
+            "channel + channels:true",
+            "{id: all-ch, adapter: slack, workspace: home, channel: planning, channels: true, agent: main}",
+        ),
+        (
+            "dm + channels:true",
+            "{id: all-ch, adapter: slack, workspace: home, dm: true, channels: true, agent: main}",
+        ),
+    ] {
+        let f = edit(
+            base(),
+            "profile.yaml",
+            DIRECT,
+            &format!("{DIRECT}\n  - {decl}"),
+        );
+        let err = load_with(&f, &allowed).unwrap_err();
+        assert!(
+            err.issues.iter().any(|i| i.code == "schema"),
+            "{case}: {:?}",
+            err.issues
+        );
+    }
+
+    // `message` trigger is allowed on `channels: true`; `thread-reply` / `reaction` fail with `binding-kind-mismatch`.
+    let msg_trig = append(
+        all_ch.clone(),
+        TRIGGERS,
+        &trigger("{event: message, binding: all-ch}"),
+    );
+    assert!(load_with(&msg_trig, &allowed).is_ok());
+    for ev in ["thread-reply", "reaction"] {
+        let f = append(
+            all_ch.clone(),
+            TRIGGERS,
+            &trigger(&format!("{{event: {ev}, binding: all-ch}}")),
+        );
+        let err = load_with(&f, &allowed).unwrap_err();
+        assert_eq!(
+            err.issues
+                .iter()
+                .filter(|i| i.is_error())
+                .map(|i| i.code)
+                .collect::<Vec<_>>(),
+            ["binding-kind-mismatch"],
+            "{ev}"
+        );
+    }
+
+    // Cross-profile conflict: Profile A owns `channels: true`, Profile B binds explicit `channel: ops` on same workspace.
+    let second = edit(
+        edit(
+            edit(
+                edit(base(), "profile.yaml", "id: personal", "id: second"),
+                "profile.yaml",
+                "{id: desk, adapter: cli, account: owner, agent: main}",
+                "{id: desk, adapter: cli, account: other, agent: main}",
+            ),
+            "profile.yaml",
+            TEAM,
+            "{id: ops, adapter: slack, workspace: home, channel: ops, agent: main}",
+        ),
+        "profile.yaml",
+        &format!("  - {DIRECT}\n"),
+        "",
+    );
+    let second = edit(
+        second,
+        "profile.yaml",
+        "{id: inbox, adapter: http, endpoint: reminders, agent: main}",
+        "{id: inbox, adapter: http, endpoint: alerts, agent: main}",
+    );
+    let root = Temp::new("slack-all-ch-conflict");
+    write_profile(root.path(), "personal", &all_ch);
+    write_profile(root.path(), "second", &second);
+    let err = load(root.path(), &allowed, &Limits::default()).unwrap_err();
+    assert!(
+        err.issues.iter().any(|i| i.code == "duplicate-entrance"),
+        "{:?}",
+        err.issues
+    );
+
+    // OpenAI `approvers` cannot reference a `channels: true` binding (requires an explicit channel binding).
+    let mut with_openai_host = allowed.clone();
+    with_openai_host
+        .openai_endpoints
+        .insert("openai".into(), ["build".to_owned()].into());
+    let with_openai = edit(
+        all_ch,
+        "profile.yaml",
+        "members:\n",
+        "members:\n  - {identity: http:openai/build, roles: [owner]}\n",
+    );
+    let with_openai = edit(
+        with_openai,
+        "profile.yaml",
+        DIRECT,
+        &format!(
+            "{DIRECT}\n  - {{id: api, adapter: http, endpoint: openai, model: bot, agent: main, approvers: {{\"http:openai/build\": {{principal: \"slack:home/U1\", binding: all-ch}}}}}}"
+        ),
+    );
+    let err = load_with(&with_openai, &with_openai_host).unwrap_err();
+    assert!(
+        err.issues.iter().any(|i| i.code == "approver-binding-kind"),
+        "{:?}",
+        err.issues
+    );
+}

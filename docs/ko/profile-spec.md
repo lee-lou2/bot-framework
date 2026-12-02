@@ -129,7 +129,7 @@ policy:
   approve: []
 ```
 
-- **바인딩(`bindings`):** 외부 입구 하나를 에이전트 하나에 연결합니다. CLI(`adapter: cli`, `account`), Slack 채널(`adapter: slack`, `workspace`, `channel`, 선택적 `events`), Slack DM(`adapter: slack`, `workspace`, `dm: true`, 선택적 `events: [dm]`), Telegram 1:1 DM(`adapter: telegram`, `bot`, `dm: true`), Telegram 그룹(`adapter: telegram`, `bot`, `groups: true`), 웹훅 HTTP(`adapter: http`, `endpoint`), 또는 OpenAI 호환 HTTP(`model` 및 선택적 `approvers` 추가)를 지원합니다. 활성 프로필 전체에서 동일한 입구를 중복 바인딩할 수 없습니다.
+- **바인딩(`bindings`):** 외부 입구 하나를 에이전트 하나에 연결합니다. CLI(`adapter: cli`, `account`), Slack 채널(`adapter: slack`, `workspace`, `channel`, 선택적 `events`), Slack 초대 채널 전체(`adapter: slack`, `workspace`, `channels: true`, 선택적 `events: [mention]`), Slack DM(`adapter: slack`, `workspace`, `dm: true`, 선택적 `events: [dm]`), Telegram 1:1 DM(`adapter: telegram`, `bot`, `dm: true`), Telegram 그룹(`adapter: telegram`, `bot`, `groups: true`), 웹훅 HTTP(`adapter: http`, `endpoint`), 또는 OpenAI 호환 HTTP(`model` 및 선택적 `approvers` 추가)를 지원합니다. 활성 프로필 전체에서 동일한 입구를 중복 바인딩할 수 없습니다.
 - **상속:** 지침은 `rules.md` -> 루트 `AGENT.md` -> ... -> 현재 `AGENT.md` 순으로 이어집니다. 에이전트는 자신과 조상의 `skills/`·`knowledge/`만 볼 수 있으며, 가시 경로 내 스킬 이름 충돌은 거부됩니다. 지식 검색은 요청당 최대 8개 문서 / 32 KiB를 출처 인용과 함께 읽습니다. `AGENT.md` 프런트매터는 `model`(부모 또는 프로필 `model` 상속), `description`(한 줄 <= 200자, 비상속, 기본값은 폴더명), `builtin`을 받습니다. `env.yaml`은 비비밀 문자열 맵으로 위에서 아래로 상속되며 자식이 덮어쓸 수 있고, 셸 확장이나 호스트 환경 변수 상속은 하지 않습니다.
 - **메모리 시드(`memory/`) 및 런타임 메모리:** 시드는 `(profile, agent, relative path, content hash)` 기준으로 최초 한 번만 부트스트랩됩니다. 프런트매터에는 프로필 멤버인 `owner`가 필수이며, `visibility` 기본값은 `private`(공유는 `profile`)입니다. 회상 시 프로필·에이전트·요청자 가시성(`private`은 소유자의 DM/CLI에서만, 채널·HTTP·예약은 `profile`만 조회)으로 필터링되며 회상된 항목은 신뢰할 수 없는 참고 입력으로 표시됩니다. 자식 위임 시 요청자와 대화 종류가 유지됩니다. 기본 템플릿(`bot init`)과 `personal`/`team` 예시는 기본적으로 `memory.search`, `memory.save`, `memory.forget`을 포함합니다([plugins.md](plugins.md)). 런타임 메모리는 `owner`를 인증된 주체에 고정하며, 소유자만 비공개 항목을 갱신(`supersedes`)·삭제하거나 `profile` 공유를 승인할 수 있습니다.
 
@@ -262,7 +262,7 @@ bindings:
 | `thread_reply` | `thread-reply` | 봇 참여가 검증된 스레드의 사람 답글 | `text`, `channel`, `ts`, `thread_ts` |
 | `reaction` | `reaction` | 채널 메시지에 대한 사람의 이모지 리액션 | `reaction`, `channel`, `item_ts`, `item_user` |
 
-DM 바인딩은 `events: [dm]`만 허용하며(생략과 동일), CLI와 HTTP 바인딩은 `events`를 금지합니다. 비활성화된 이벤트를 참조하면 `event-not-enabled`, 채널이 아닌 바인딩에 `thread-reply`나 `reaction`을 붙이면 `binding-kind-mismatch`로 실패합니다. 이벤트는 행위자가 프로필 멤버일 때만 접수됩니다([gateway.md](gateway.md)).
+워크스페이스 전체 Slack 채널 바인딩(`channels: true`, `host.json`에 `all_channels: true` 필요)은 멘션만 허용하며(`events` 생략 또는 `[mention]`), 같은 프로필의 명시적 `channel` 바인딩이 우선하고, 명시적 예약 목적지나 OpenAI `approvers` 전달 바인딩으로는 사용할 수 없으며 Slack Connect(`is_ext_shared`) 채널을 실패 시 차단(fail-closed)합니다([gateway.md](gateway.md)). DM 바인딩은 `events: [dm]`만 허용하며(생략과 동일), CLI와 HTTP 바인딩은 `events`를 금지합니다. 비활성화된 이벤트를 참조하면 `event-not-enabled`, 명시적 채널이 아닌 바인딩에 `thread-reply`나 `reaction`을 붙이면 `binding-kind-mismatch`로 실패합니다. 이벤트는 행위자가 프로필 멤버일 때만 접수됩니다([gateway.md](gateway.md)).
 
 ```yaml
 triggers:

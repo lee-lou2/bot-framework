@@ -248,6 +248,7 @@ fn catalog(
                     alias.clone(),
                     SlackWorkspace {
                         channels: ws.channels.keys().cloned().collect(),
+                        all_channels: ws.all_channels,
                         dm: ws.dm,
                     },
                 )

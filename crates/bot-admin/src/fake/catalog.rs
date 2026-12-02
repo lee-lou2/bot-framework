@@ -255,7 +255,7 @@ pub fn work() -> Snapshot {
                     agent: AgentId("main".into()),
                     source: Adapter::SlackChannel {
                         workspace: "home".into(),
-                        channel: "planning".into(),
+                        channel: Some("planning".into()),
                         events: bot_core::slack::default_channel_events(),
                     },
                 },
