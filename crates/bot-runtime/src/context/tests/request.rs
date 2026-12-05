@@ -40,7 +40,7 @@ fn slack_channel_renders_workspace_channel_thread_message_requester_and_attachme
     };
     run.intake = IntakeMeta {
         message_ts: Some("1700000000.000250".into()),
-        http_route: None,
+        ..IntakeMeta::default()
     };
     run.work.attachments = vec!["slack:work/F001".into(), "slack:work/F002".into()];
 
@@ -398,4 +398,86 @@ fn telegram_dm_and_group_render_plain_text_format_and_topic_metadata() {
         "{}",
         group_out.system
     );
+    assert!(!group_out.system.contains("- message_id:"));
+    assert!(!group_out.system.contains("- reply_to_message_id:"));
+}
+
+#[test]
+fn telegram_dm_and_group_render_message_id_and_reply_to_message_id_when_present() {
+    let mut snap = snapshot();
+    with_binding(
+        &mut snap,
+        "tg-dm",
+        Adapter::TelegramDm { bot: "ops".into() },
+    );
+    with_binding(
+        &mut snap,
+        "tg-groups",
+        Adapter::TelegramGroups { bot: "ops".into() },
+    );
+
+    // Regular DM without reply emits `message_id` and omits `reply_to_message_id` without blank lines.
+    let mut dm = run_context("main", &FULL, "ping");
+    dm.principal = PrincipalId("telegram:42".into());
+    dm.binding = BindingId("tg-dm".into());
+    dm.conversation = Conversation {
+        kind: ConversationKind::Direct,
+        id: "100200/42".into(),
+        thread: None,
+    };
+    dm.intake = IntakeMeta {
+        message_id: Some("101".into()),
+        reply_to_message_id: None,
+        ..IntakeMeta::default()
+    };
+    let dm_out = build(&snap, &dm, &[], &[]);
+    assert!(
+        dm_out.system.contains(
+            "## Request Context\n\
+             - channel: telegram-dm\n\
+             - origin: message\n\
+             - bot: ops\n\
+             - binding: tg-dm\n\
+             - chat_id: 42\n\
+             - message_id: 101\n\
+             - requester: telegram:42\n\
+             - format: plain text only (no Markdown; keep replies brief and direct)"
+        ),
+        "{}",
+        dm_out.system
+    );
+    assert!(!dm_out.system.contains("- reply_to_message_id:"));
+
+    // Group reply (and delegated child) emits both `message_id` and `reply_to_message_id`.
+    let mut group_reply = run_context("main", &FULL, "send draft");
+    group_reply.principal = PrincipalId("telegram:42".into());
+    group_reply.binding = BindingId("tg-groups".into());
+    group_reply.conversation = Conversation {
+        kind: ConversationKind::Channel,
+        id: "100200/-100999".into(),
+        thread: None,
+    };
+    group_reply.intake = IntakeMeta {
+        message_id: Some("205".into()),
+        reply_to_message_id: Some("201".into()),
+        ..IntakeMeta::default()
+    };
+    let group_out = build(&snap, &group_reply, &[], &[]);
+    let expected = "## Request Context\n\
+                    - channel: telegram-group\n\
+                    - origin: message\n\
+                    - bot: ops\n\
+                    - binding: tg-groups\n\
+                    - chat_id: -100999\n\
+                    - message_id: 205\n\
+                    - reply_to_message_id: 201\n\
+                    - requester: telegram:42\n\
+                    - format: plain text only (no Markdown; keep replies brief and direct)";
+    assert!(group_out.system.contains(expected), "{}", group_out.system);
+
+    let mut child = group_reply.clone();
+    child.attempt.run = RunId("child-tg".into());
+    child.agent = AgentId("main/research".into());
+    let child_out = build(&snap, &child, &[], &[]);
+    assert!(child_out.system.contains(expected), "{}", child_out.system);
 }

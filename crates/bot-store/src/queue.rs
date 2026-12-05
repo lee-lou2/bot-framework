@@ -54,17 +54,62 @@ async fn pick(
     }))
 }
 
+fn positive_decimal_id(raw: &str) -> Option<String> {
+    raw.parse::<u64>()
+        .ok()
+        .filter(|id| *id > 0)
+        .map(|id| id.to_string())
+}
+
+fn telegram_message_id_from_request(request: &str) -> Option<String> {
+    let rest = request.strip_prefix("tg.")?;
+    let (chat_id, msg_id) = rest.rsplit_once('.')?;
+    if chat_id.parse::<i64>().ok().is_none_or(|id| id == 0) {
+        return None;
+    }
+    positive_decimal_id(msg_id)
+}
+
+fn telegram_intake_ids(
+    reply_transport: Option<&str>,
+    origin: &str,
+    root_request: Option<&str>,
+    root_input: &str,
+) -> (Option<String>, Option<String>) {
+    if reply_transport != Some("telegram") || origin != "message" {
+        return (None, None);
+    }
+    let Some(request) = root_request else {
+        return (None, None);
+    };
+    let parsed = serde_json::from_str::<Value>(root_input).ok();
+    let json_id = |key: &str| {
+        parsed.as_ref().and_then(|v| {
+            v.get(key).and_then(|field| {
+                field
+                    .as_str()
+                    .and_then(positive_decimal_id)
+                    .or_else(|| field.as_u64().filter(|id| *id > 0).map(|id| id.to_string()))
+            })
+        })
+    };
+    let message_id = json_id("message_id").or_else(|| telegram_message_id_from_request(request));
+    let reply_to_message_id = json_id("reply_to_message_id");
+    (message_id, reply_to_message_id)
+}
+
 pub(crate) async fn load(tx: &mut Tx<'_>, profile: &str, id: &str) -> R<RunContext> {
     let r = sqlx::query(&format!(
         "select {}, x.private_memory_read as tree_private, x.agent as root_agent,
                 x.trigger as root_trigger, x.run_origin as root_origin,
-                x.attachments as root_attachments,
+                x.attachments as root_attachments, x.input as root_input,
+                x.reply_transport as root_reply_transport, q.request as root_request,
                 q.api_endpoint as root_api_endpoint, q.api_model as root_api_model,
                 q.http_method as root_http_method, q.http_path as root_http_path,
                 q.slack_key as root_slack_key
          from bot_runs r join bot_runs x on x.profile = r.profile and x.id = r.root
               left join lateral (
-                  select api_endpoint, api_model, http_method, http_path, slack_key
+                  select request, api_endpoint, api_model, http_method, http_path, slack_key
                   from bot_requests
                   where profile = x.profile and run = x.id
                   order by created_ms asc
@@ -92,10 +137,18 @@ pub(crate) async fn load(tx: &mut Tx<'_>, profile: &str, id: &str) -> R<RunConte
     let target: Value = r.get("target");
     let scopes: Vec<String> = r.get("scopes");
     let thread: Option<String> = r.get("thread");
+    let root_origin: &str = r.get("root_origin");
     let api = r
         .get::<Option<String>, _>("root_api_endpoint")
         .zip(r.get::<Option<String>, _>("root_api_model"))
         .map(|(endpoint, model)| ApiOrigin { endpoint, model });
+    let (message_id, reply_to_message_id) = telegram_intake_ids(
+        r.get::<Option<String>, _>("root_reply_transport")
+            .as_deref(),
+        root_origin,
+        r.get::<Option<String>, _>("root_request").as_deref(),
+        r.get::<&str, _>("root_input"),
+    );
     let intake = IntakeMeta {
         message_ts: r
             .get::<Option<String>, _>("root_slack_key")
@@ -107,6 +160,8 @@ pub(crate) async fn load(tx: &mut Tx<'_>, profile: &str, id: &str) -> R<RunConte
         } else {
             None
         },
+        message_id,
+        reply_to_message_id,
     };
     let own_attachments: Vec<String> = r.get("attachments");
     let attachments = if own_attachments.is_empty() {
@@ -536,3 +591,7 @@ impl Store {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "queue_tests.rs"]
+mod tests;

@@ -1,12 +1,14 @@
 use crate::support::*;
 use bot_core::{
-    command::{AcceptExtras, Delegate, HttpRoute},
+    command::{AcceptExtras, Delegate, HttpRoute, JsonPayload},
     id::{AgentId, Revision},
+    intake::PushTransportId,
     port::{DelegationStore, RunStore},
     profile::ResponseMode,
     slack::{SlackSource, SourceKind},
     state::ConversationKind,
 };
+use serde_json::json;
 
 #[tokio::test]
 async fn slack_message_ts_and_attachments_load_on_root_and_delegated_children() {
@@ -169,4 +171,95 @@ async fn http_webhook_route_loads_and_inherits_while_openai_api_keeps_route_sepa
     assert!(api_ctx.api.is_some());
     assert!(api_ctx.intake.http_route.is_none());
     assert!(api_ctx.intake.message_ts.is_none());
+}
+
+#[tokio::test]
+async fn telegram_message_and_reply_ids_persist_inherit_on_delegation_and_ignore_non_telegram_spoofs()
+ {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+
+    // 1) Group reply carries both `message_id` and `reply_to_message_id`, inherited by delegated child.
+    let mut group_reply = accept_as(
+        "personal",
+        "tg.-100999.205",
+        "telegram:42001",
+        ConversationKind::Channel,
+        "100200/-100999",
+        "[Replying to bot: \"Draft\"]\nsend now",
+    );
+    group_reply.reply_transport = Some(PushTransportId::TELEGRAM);
+    group_reply.event.body = JsonPayload(
+        json!({
+            "text": "[Replying to bot: \"Draft\"]\nsend now",
+            "message_id": "205",
+            "reply_to_message_id": "201",
+        })
+        .to_string(),
+    );
+    let root_id = db.store.accept(group_reply).await.unwrap();
+    let parent = db.store.claim().await.unwrap().unwrap();
+    assert_eq!(parent.attempt.run, root_id);
+    assert_eq!(parent.intake.message_id.as_deref(), Some("205"));
+    assert_eq!(parent.intake.reply_to_message_id.as_deref(), Some("201"));
+    assert!(parent.intake.message_ts.is_none());
+
+    let child_id = db
+        .store
+        .delegate(Delegate {
+            parent: parent.attempt,
+            checked_revision: Revision("r1".into()),
+            step: "delegate-tg".into(),
+            child: AgentId("main/research".into()),
+            instruction: "handle group reply".into(),
+            scopes: ["run".to_owned()].into(),
+        })
+        .await
+        .unwrap();
+    let child = db.store.claim().await.unwrap().unwrap();
+    assert_eq!(child.attempt.run, child_id);
+    assert_eq!(child.intake.message_id.as_deref(), Some("205"));
+    assert_eq!(child.intake.reply_to_message_id.as_deref(), Some("201"));
+    db.store.finish(child.attempt, done("ok")).await.unwrap();
+    let resumed = db.store.claim().await.unwrap().unwrap();
+    db.store.finish(resumed.attempt, done("ok")).await.unwrap();
+
+    // 2) Plain DM without reply sets `message_id` only; legacy pre-upgrade row recovers `message_id` from request ID.
+    let mut dm_plain = accept_as(
+        "personal",
+        "tg.42001.310",
+        "telegram:42001",
+        ConversationKind::Direct,
+        "100200/42001",
+        "hello",
+    );
+    dm_plain.reply_transport = Some(PushTransportId::TELEGRAM);
+    let dm_run = db.store.accept(dm_plain).await.unwrap();
+    let claimed_dm = db.store.claim().await.unwrap().unwrap();
+    assert_eq!(claimed_dm.attempt.run, dm_run);
+    assert_eq!(claimed_dm.intake.message_id.as_deref(), Some("310"));
+    assert!(claimed_dm.intake.reply_to_message_id.is_none());
+    db.store
+        .finish(claimed_dm.attempt, done("ok"))
+        .await
+        .unwrap();
+
+    // 3) HTTP webhook body containing `message_id` / `reply_to_message_id` cannot spoof `IntakeMeta`.
+    let mut spoof_hook = accept_as(
+        "personal",
+        "hook-spoof",
+        "http:inbox/client",
+        ConversationKind::Http,
+        "inbox",
+        "ping",
+    );
+    spoof_hook.event.body = JsonPayload(
+        json!({"text": "ping", "message_id": "999", "reply_to_message_id": "888"}).to_string(),
+    );
+    let spoof_run = db.store.accept(spoof_hook).await.unwrap();
+    let claimed_spoof = db.store.claim().await.unwrap().unwrap();
+    assert_eq!(claimed_spoof.attempt.run, spoof_run);
+    assert!(claimed_spoof.intake.message_id.is_none());
+    assert!(claimed_spoof.intake.reply_to_message_id.is_none());
 }

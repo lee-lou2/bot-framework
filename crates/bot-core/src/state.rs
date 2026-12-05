@@ -113,12 +113,20 @@ pub struct TriggerRef {
 }
 
 /// Host-authenticated per-adapter intake details loaded from the root request (inherited by children).
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct IntakeMeta {
     /// Triggering Slack message timestamp (`ts`), distinct from `conversation.thread` on thread replies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_ts: Option<String>,
     /// Authenticated HTTP webhook method and mount-relative path (`None` for non-HTTP and OpenAI API runs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http_route: Option<(String, String)>,
+    /// Triggering Telegram message ID (`message.message_id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    /// Replied-to Telegram message ID (`message.reply_to_message.message_id`, excluding forum creation stubs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to_message_id: Option<String>,
 }
 
 /// Share scope is bound to the original request's profile, principal, and conversation.
@@ -135,7 +143,7 @@ pub struct RunContext {
     pub binding: BindingId,
     /// OpenAI-compatible intake origin when root entered via HTTP API (inherited by children).
     pub api: Option<crate::api::ApiOrigin>,
-    /// Root intake metadata (Slack message timestamp, HTTP webhook route), inherited by children.
+    /// Root intake metadata (Slack `message_ts`, Telegram message IDs, HTTP webhook route), inherited by children.
     pub intake: IntakeMeta,
     pub scopes: std::collections::BTreeSet<String>,
     pub private_memory_read: bool,
@@ -158,4 +166,28 @@ pub struct Approval {
     pub tool_revision: Revision,
     pub args_sha256: [u8; 32],
     pub expires_at: std::time::SystemTime,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::IntakeMeta;
+
+    #[test]
+    fn intake_meta_serde_keeps_legacy_objects_compatible_and_omits_none_fields() {
+        let empty: IntakeMeta = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty, IntakeMeta::default());
+        assert_eq!(serde_json::to_string(&empty).unwrap(), "{}");
+
+        let tg = IntakeMeta {
+            message_id: Some("1205".into()),
+            reply_to_message_id: Some("1201".into()),
+            ..IntakeMeta::default()
+        };
+        let encoded = serde_json::to_string(&tg).unwrap();
+        assert_eq!(
+            encoded,
+            r#"{"message_id":"1205","reply_to_message_id":"1201"}"#
+        );
+        assert_eq!(serde_json::from_str::<IntakeMeta>(&encoded).unwrap(), tg);
+    }
 }

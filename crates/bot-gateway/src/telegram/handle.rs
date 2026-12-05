@@ -8,7 +8,7 @@ use super::{
     creds::BotCheck,
     parse::{
         extract_attachments, forum_topic_id, mentions_bot, negative_i64, positive_u64,
-        replies_to_bot, reply_context_prefix, strip_bot_mention,
+        replies_to_bot, reply_context_prefix, reply_to_message_id, strip_bot_mention,
     },
     render::{parse_callback, resolved_card_text, status_line},
     ux::TrackedRun,
@@ -165,6 +165,13 @@ impl TelegramGateway {
         if !valid_request_id(&request) {
             return true;
         }
+        let mut body = json!({
+            "text": text,
+            "message_id": message_id.to_string(),
+        });
+        if let Some(reply_id) = reply_to_message_id(message) {
+            body["reply_to_message_id"] = json!(reply_id.to_string());
+        }
         let inbound = Inbound {
             real,
             principal,
@@ -179,7 +186,7 @@ impl TelegramGateway {
                 thread: thread_id.map(|id| id.to_string()),
             },
             attachments: attachments.refs,
-            body: json!({"text": text}),
+            body,
             event: Event::Message,
         };
         let admission = self.ingress.admit_with(&routes, inbound).await;
@@ -514,3 +521,7 @@ impl TelegramGateway {
             .await;
     }
 }
+
+#[cfg(test)]
+#[path = "handle_tests.rs"]
+mod tests;

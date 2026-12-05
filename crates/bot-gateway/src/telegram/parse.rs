@@ -155,6 +155,15 @@ pub(crate) fn replies_to_bot(message: &Value, bot_id: u64) -> bool {
     positive_u64(&reply["from"]["id"]) == Some(bot_id)
 }
 
+/// Returns the parent Telegram `message_id` when replying to a non-service message (`> 0`, excluding forum creation stubs).
+pub(crate) fn reply_to_message_id(message: &Value) -> Option<i64> {
+    let reply = message.get("reply_to_message")?;
+    if is_forum_service_reply(reply) {
+        return None;
+    }
+    reply["message_id"].as_i64().filter(|id| *id > 0)
+}
+
 fn is_forum_service_reply(reply: &Value) -> bool {
     reply.get("forum_topic_created").is_some()
         && reply["text"].as_str().is_none()
@@ -364,12 +373,41 @@ mod tests {
         let forum_stub = json!({
             "is_topic_message": true,
             "message_thread_id": 77,
-            "reply_to_message": {"from": {"id": 999}, "forum_topic_created": {"name": "General"}}
+            "reply_to_message": {"message_id": 77, "from": {"id": 999}, "forum_topic_created": {"name": "General"}}
         });
         assert!(!replies_to_bot(&forum_stub, 999));
         assert_eq!(reply_context_prefix(&forum_stub, 999), None);
+        assert_eq!(reply_to_message_id(&forum_stub), None);
         assert_eq!(forum_topic_id(&forum_stub), Some(77));
         assert_eq!(forum_topic_id(&json!({"message_thread_id": 77})), None);
+    }
+
+    #[test]
+    fn reply_to_message_id_extracts_positive_non_forum_ids_only() {
+        assert_eq!(reply_to_message_id(&json!({"message_id": 10})), None);
+        assert_eq!(
+            reply_to_message_id(&json!({
+                "message_id": 11,
+                "reply_to_message": {"message_id": 9, "from": {"id": 999}, "text": "draft"}
+            })),
+            Some(9)
+        );
+        assert_eq!(
+            reply_to_message_id(&json!({
+                "message_id": 12,
+                "reply_to_message": {"message_id": 42, "from": {"id": 555}, "photo": [{"file_id": "p1"}]}
+            })),
+            Some(42)
+        );
+        for invalid in [
+            json!({"reply_to_message": {"message_id": 0, "text": "zero"}}),
+            json!({"reply_to_message": {"message_id": -5, "text": "neg"}}),
+            json!({"reply_to_message": {"message_id": "9", "text": "str"}}),
+            json!({"reply_to_message": {"text": "missing"}}),
+            json!({"reply_to_message": {"message_id": 77, "forum_topic_created": {"name": "Topic"}}}),
+        ] {
+            assert_eq!(reply_to_message_id(&invalid), None, "{invalid}");
+        }
     }
 
     #[test]

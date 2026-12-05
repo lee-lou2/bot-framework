@@ -97,6 +97,12 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
                 if let Some(topic) = &run.conversation.thread {
                     push(&mut lines, "topic_id", topic);
                 }
+                if let Some(message_id) = &run.intake.message_id {
+                    push(&mut lines, "message_id", message_id);
+                }
+                if let Some(reply_id) = &run.intake.reply_to_message_id {
+                    push(&mut lines, "reply_to_message_id", reply_id);
+                }
                 push(&mut lines, "requester", &run.principal.0);
                 push(
                     &mut lines,
@@ -143,6 +149,12 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
                     .split_once('/')
                     .map_or(run.conversation.id.as_str(), |(_, chat)| chat);
                 push(&mut lines, "chat_id", chat_id);
+                if let Some(message_id) = &run.intake.message_id {
+                    push(&mut lines, "message_id", message_id);
+                }
+                if let Some(reply_id) = &run.intake.reply_to_message_id {
+                    push(&mut lines, "reply_to_message_id", reply_id);
+                }
                 push(&mut lines, "requester", &run.principal.0);
                 push(
                     &mut lines,
