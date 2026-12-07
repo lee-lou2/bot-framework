@@ -163,6 +163,7 @@ Worker, broker, and gateway submit completed spans to `bot_core::trace::Tracer` 
 - **Transport**: OTLP/HTTP protobuf (`application/x-protobuf`).
   - `https://` (Langfuse, LangSmith, remote OTLP): uses OS root certificates without `remote: true`, disables redirects/retries/connection reuse, marks custom headers sensitive, and pins `localhost`/`*.localhost` to loopback without DNS.
   - Plaintext `http://`: allowed without `remote: true` only for loopback (`127.0.0.0/8`, `::1`), private (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), link-local (`169.254/16`, `fe80::/10`), and `localhost`/`*.localhost` (pinned to loopback with original `Host`). Any other plaintext host or DNS name requires explicit `remote: true`.
+  - **Partial-success accounting**: both trace and log exporters read bounded responses (`<= 64 KiB` across HTTPS and plain HTTP/chunked), decode protobuf or JSON `partial_success` (`rejected_spans` / `rejected_log_records`) without ever logging `error_message`, account accepted vs rejected items in `sent`/`failed` (`last_error: partial_success`), and trip the circuit breaker on partial rejections.
 
 ### OTLP Logs (`admin.logs`) and Issue Tracking (`admin.issues`)
 

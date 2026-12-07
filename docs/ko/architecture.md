@@ -90,9 +90,9 @@ VM CLI 모드(`claude-cli`, `codex-cli`, `agy-cli`)에서 워커는 공유 앵�
 
 ### 직접 API 러너
 
-단계별(staged) 워커는 각 턴에서 계획된 도구 호출을 저장합니다. 호출 중 하나가 승인을 대기하면 재개 시 동일한 계획을 재생하고, 실행 전 거부는 호출 ID 기준으로 재생합니다. 위임 외의 도구는 CLI 프런트와 같은 `Broker::call` 게이트를 통과합니다. ([신뢰성](reliability.md))
+단계별(staged) 워커는 각 턴에서 계획된 도구 호출을 저장합니다. 호출 중 하나가 승인을 대기하면 재개 시 동일한 계획을 재생하고, 실행 전 거부는 호출 ID 기준으로 재생합니다. 위임 외의 도구는 CLI 프런트와 같은 `Broker::call` 게이트를 통과합니다. 긴 도구 결과는 JSON 구조(`"isError"`, `"structuredContent"`와 꼬리 오류 로그)를 보존하는 60/40 앞뒤 절단으로 `8,000`자 이내로 제한하고, 과거 대화 턴은 턴당 24 KiB 앞뒤 상한을 두며(퇴출 시 고아 선두 assistant 턴 제거), `context_limit` 오류 시 저장된 체크포인트를 변경하지 않고 이전 교환만 메모리에서 1회 압축해 재시도합니다. ([신뢰성](reliability.md))
 
-- **엔드포인트 및 파라미터:** `anthropic-api`는 `POST {endpoint}/v1/messages`(Anthropic Messages)로, `openai-api`는 `POST {endpoint}/chat/completions`(`endpoint`에 `/v1` 포함; OpenAI, Gemini 호환, Ollama, vLLM 지원)로 요청합니다. 예: `{"kind":"anthropic-api","model":"<upstream-id>","endpoint":"https://api.anthropic.com","secret":"<secret-name>","max_tokens":4096,"effort":"medium"}`.
+- **엔드포인트 및 파라미터:** `anthropic-api`는 `POST {endpoint}/v1/messages`(Anthropic Messages)로 요청하며 최대 3개의 `cache_control: {"type":"ephemeral"}` 프롬프트 캐시 지점(도구 정의 끝, 동적 `## Reference Documents`/`## Request Context`/`## Current Time` 앞의 정적 시스템 접두사, 멀티턴 교환 이력)을 설정하고 MCP `"isError": true`를 `tool_result.is_error`로 전달합니다. `openai-api`는 `POST {endpoint}/chat/completions`(`endpoint`에 `/v1` 포함; OpenAI, Gemini 호환, Ollama, vLLM 지원)로 요청합니다. 예: `{"kind":"anthropic-api","model":"<upstream-id>","endpoint":"https://api.anthropic.com","secret":"<secret-name>","max_tokens":4096,"effort":"medium"}`.
   - 출력 상한: `max_tokens`, 또는 `openai-api`에서는 `max_completion_tokens`(둘 중 최대 하나만 지정; 그대로 전송하므로 최신 OpenAI 모델은 `max_completion_tokens`, 호환 서버는 `max_tokens`를 사용 가능).
   - 선택적 `effort`(`low`, `medium`, `high`, `xhigh`, `max`): `anthropic-api`에서는 `output_config.effort`, `openai-api`에서는 `reasoning_effort`로 매핑되며 미설정 시 생략됩니다.
 - **대상 주소 및 구버전 리비전 가드:** `https`만 허용되며, 루프백 IP 리터럴(`127.0.0.0/8`, `::1`, 예: 로컬 Ollama)에 한해 `http`를 허용합니다. 호스트명 `localhost`, 사설 LAN `http`, 임베드된 자격 증명(`user@`), 쿼리, 프래그먼트는 설정 로드 시 거부되며, `secret`은 루프백에서만 선택 사항입니다. 프로바이더 `kind`, `model`, 전체 기본 `endpoint`, `secret` 이름은 활성화 지문에 포함됩니다(`max_tokens`, `max_completion_tokens`, `effort`는 미포함). 워커는 시크릿을 읽기 전과 전송 직전 **두 번** 스토어에서 활성 리비전을 검증합니다(프록시 경로의 `GuardedUpstream`과 동일하며 I/O 중 가드를 점유하지 않음). 구버전 워커는 읽은 키를 폐기하고 전송을 건너뛰며 일시적 오류 `stale_worker`를 보고해 큐가 깔끔하게 재할당하도록 합니다.
@@ -102,13 +102,13 @@ VM CLI 모드(`claude-cli`, `codex-cli`, `agy-cli`)에서 워커는 공유 앵�
 | 실패 분류 | 고정 코드 | 발생 조건 |
 |---|---|---|
 | 일시적(Transient) | `rate_limited`, `overloaded`, `network`, `timeout` | HTTP 429(할당량 초과 제외), 5xx, 408, 연결 실패, 타임아웃 |
-| 영구적(Permanent) | `upstream_rejected`, `upstream_auth`, `upstream_redirect`, `invalid_response`, `quota_exhausted`, `context_limit`, `output_limit`, `refused`, `content_filter` | HTTP 400/404/기타 4xx, 401/403, 3xx, 잘못된 페이로드, `error.code`/`error.type == insufficient_quota`인 HTTP 429, Anthropic `model_context_window_exceeded`, 출력 잘림(`max_tokens`/`length`), `refusal`, 콘텐츠 필터 |
+| 영구적(Permanent) | `upstream_rejected`, `upstream_auth`, `upstream_redirect`, `invalid_response`, `quota_exhausted`, `context_limit`, `output_limit`, `refused`, `content_filter` | HTTP 400/404/기타 4xx, 401/403, 3xx, 잘못된 페이로드, HTTP 402 또는 `error.code`/`error.type == insufficient_quota`인 HTTP 429, HTTP 400/413 컨텍스트·크기 초과 또는 Anthropic `model_context_window_exceeded`, 출력 잘림(`max_tokens`/`length`), `refusal`, 콘텐츠 필터 |
 
 오류 본문은 분류 목적으로만 최대 16 KiB까지 읽으며 로그나 저장소에 남기지 않습니다. 로그에는 HTTP 상태와 허용 목록의 고정 사유 코드만 기록합니다. 잘린 도구 호출은 절대 실행하지 않습니다.
 
 - **도구 이름 매핑 및 스키마 검증:** 요청마다 도구 ID는 `^[a-zA-Z0-9_-]{1,64}$` 범위로 가역 매핑됩니다. Anthropic Messages에서는 업스트림 호환성을 위해 `input_schema` 최상위의 `oneOf`/`allOf`/`anyOf` 조합자를 분기 속성과 공통 필수 키로 평탄화하지만, 브로커는 실제 호출 인자를 원래의 전체 스키마로 계속 검증합니다. 매핑되지 않은 이름(`unknown_tool`), 누락·비객체·크기 초과·중복 키 인자(`invalid_tool_args`), 과도한 호출 수(`too_many_calls`), 중복 업스트림 호출 ID(`invalid_response`), 또는 Anthropic이 `tool_use`로 종료하지 않았는데 `tool_use` 블록이 포함된 응답은 해당 턴의 호출을 하나도 실행하지 않고 영구 실패합니다(인자를 `{}`로 기본 채움하지 않음).
 - **신뢰 경계:** 조합된 시스템 지침만 system 역할에 들어가며, 사용자 메시지·`tool_result`/`tool` 출력·회상된 메모리는 user/tool 역할에 머뭅니다.
-- **사용량 집계:** 업스트림이 명시적으로 보고한 토큰만 기록합니다(0으로 채우지 않음). 모든 모델 호출이 사용량을 보고했고, 실행이 첫 번째 claim이며, 위임이 실제로 자식을 생성하지 않았을 때만 총합을 저장합니다. 사용량을 보고하지 않은 호출은 `worker.model` 스팬에서 토큰 속성을 생략합니다. 턴별 카운트는 승인 체크포인트를 거쳐도 유지됩니다.
+- **사용량 집계:** 업스트림이 명시적으로 보고한 토큰만 기록합니다(0으로 채우지 않음). `claude-cli`는 `cache_read_input_tokens`와 `cache_creation_input_tokens`를 `input_tokens`에 합산합니다. 모든 모델 호출이 사용량을 보고했고, 실행이 첫 번째 claim이며, 위임이 실제로 자식을 생성하지 않았을 때만 총합을 저장합니다. 사용량을 보고하지 않은 호출은 `worker.model` 스팬에서 토큰 속성을 생략합니다. 턴별 카운트는 승인 체크포인트를 거쳐도 유지됩니다.
 - **불투명 프로바이더 상태:** 업스트림 호출 ID와 추론 상태(OpenAI 호환 Gemini의 `extra_content.google.thought_signature`, Anthropic의 `thinking`/`redacted_thinking` 블록과 `tool_use` ID)는 멱등 워커 호출 ID와 함께 불투명하게 저장되며 프로바이더 지문(`kind`, 기본 URL, `model`, `secret`)에 바인딩됩니다. 일시 중지 중 별칭 대상이 바뀌면 이전 프로바이더 상태는 새 업스트림으로 전달하지 않습니다. 크기 제한을 초과한 추론/서명 페이로드는 호출을 실행하기 전에 `unsupported_tool_signature`로 영구 실패합니다.
 
 ### 호스트 설정 요약
@@ -164,9 +164,9 @@ flowchart LR
 
 </details>
 
-- **턴 시작 하이브리드 회상:** `host.json`에 `embeddings`가 설정되면 워커가 미임베딩 행 최대 16건을 지연 백필(SHA-256 경합 안전)하고 질의를 임베딩(기본 `3072`차원, IEEE-754 `f16` `bytea`)한 뒤, 유니코드 트라이그램·ASCII 단어 경계 및 한국어 조사 분리 토큰·코드 ID·zero-alloc `f16` 코사인·z-score 오탐 방지 게이트·RRF·30일 최신성 감쇠로 순위를 매깁니다. `embeddings` 미설정 또는 일시적 API 오류 시 어휘 회상으로 깔끔하게 폴백합니다.
+- **턴 시작 하이브리드 회상:** 대화 이력 조회와 메모리 회상은 병렬로 실행됩니다. 회상 질의는 널 바이트를 제거하고 UTF-8 경계에서 `<= 1024`바이트로 정제해 긴 멀티바이트 메시지도 누락 없이 회상합니다. `host.json`에 `embeddings`가 설정되면 워커가 미임베딩 행 최대 16건을 단일 배치 `/embeddings` 요청으로 지연 백필(SHA-256 경합 안전; `400`/`404`/`405`/`422` 또는 불일치 `200` 응답 시 단건 순차 자동 폴백)하고 질의를 임베딩(기본 `3072`차원, IEEE-754 `f16` `bytea`)한 뒤, 유니코드 트라이그램·ASCII 단어 경계 및 한국어 조사 분리 토큰·코드 ID·zero-alloc `f16` 코사인·z-score 오탐 방지 게이트·미임베딩/방금 수정된 행을 살리는 행별 어휘 폴백·RRF·30일 최신성 감쇠로 순위를 매깁니다. `embeddings` 미설정 또는 일시적 API 오류 시 어휘 회상으로 깔끔하게 폴백합니다.
 - **내장 메모리 도구:** `bot init` 기본 템플릿과 예시 프로필에 `memory.search`, `memory.save`, `memory.forget` 권한이 기본 포함되며, `memory.save` 스코프가 허용되면 런타임이 간결한 `## Memory` 지침을 주입합니다. `memory.save`는 1:1 DM/CLI에서 소유자 전용 비공개 항목을 저장(활성 500건 쿼터, 정확 및 `cos >= 0.94` 중복 생략, 비파괴 `supersedes`, 선택적 `policy.approve`)하며, `memory.share`는 `irreversible`로서 항상 소유자의 전문 확인 승인을 요구합니다.
-- **System One 자동 저장(`memory_judge`):** `host.json`에 `memory_judge`(예: Liquid `d1.2-ultra`, TypeSafe `jev-latest`)를 설정하면 워커가 생성 토큰 없는 호출로 인증된 사람의 1:1 DM/CLI 원문 메시지와 본인 회상 비공개 기억만 평가해 저장·갱신·삭제·무시(`save`, `supersede`, `forget`, `none`; `spans` 미지원 엔드포인트는 HTTP 422 시 폴백) 여부를 결정합니다. 로컬 패턴 및 `contains_secret`으로 자격 증명을 차단하고, 모델이 이미 `memory.save`/`memory.forget`을 실행한 턴은 건너뛰며, `embeddings`가 설정된 경우 새 항목을 임베딩(기본 `3072`차원)해 본인 `private` 행으로만 커밋합니다(일시 오류 시 응답을 중단하지 않음).
+- **System One 자동 저장(`memory_judge`):** `host.json`에 `memory_judge`(예: Liquid `d1.2-ultra`, TypeSafe `jev-latest`)를 설정하면 워커가 턴 완료(`Flow::Done`) 이후에만 실행해(실패·취소·승인 대기 턴은 원문과 비공개 기억을 외부로 전송하지 않음) 생성 토큰 없는 호출로 인증된 사람의 1:1 DM/CLI 원문 메시지와 본인 회상 비공개 기억만 평가해 저장·갱신·삭제·무시(`save`, `supersede`, `forget`, `none`; `spans` 미지원 엔드포인트는 클라이언트당 HTTP `422` 폴백을 캐시) 여부를 결정합니다. 로컬 패턴 및 `contains_secret`으로 자격 증명을 차단하고, 모델이 이미 `memory.save`/`memory.forget`을 실행한 턴은 건너뛰며, `embeddings`가 설정된 경우 새 항목을 배치 임베딩(기본 `3072`차원)해 본인 `private` 행으로만 커밋합니다(일시 오류 시 응답을 중단하지 않음).
 
 ## Rust 워크스페이스 크레이트
 

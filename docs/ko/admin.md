@@ -163,6 +163,7 @@ API로 결정하려면 `GET /v1/admin/me`에서 받은 `X-Bot-Csrf`, `Content-Ty
 - **전송**: OTLP/HTTP protobuf(`application/x-protobuf`).
   - `https://`(Langfuse, LangSmith, 원격 OTLP): `remote: true` 없이 OS 루트 인증서를 사용하며, 리다이렉트·재시도·연결 재사용을 끄고, 사용자 정의 헤더를 민감 표시하며, `localhost`/`*.localhost`는 DNS 조회 없이 루프백에 고정합니다.
   - 평문 `http://`: 루프백(`127.0.0.0/8`, `::1`), 사설(`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), 링크 로컬(`169.254/16`, `fe80::/10`), `localhost`/`*.localhost`(원래 `Host` 유지한 채 루프백 고정)에 한해 `remote: true` 없이 허용됩니다. 그 외 평문 호스트나 DNS 이름은 명시적 `remote: true`가 필요합니다.
+  - **부분 성공(`partial_success`) 집계**: 트레이스와 로그 익스포터 모두 HTTPS·평문 HTTP(청크 인코딩 포함) 응답 본문을 최대 `64 KiB`로 제한해 읽고, `error_message`는 기록하지 않은 채 protobuf 또는 JSON `partial_success`(`rejected_spans` / `rejected_log_records`)를 디코딩해 수락·거부 건수를 `sent`/`failed`(`last_error: partial_success`)에 반영하며 부분 거부 시 서킷 브레이커를 동작시킵니다.
 
 ### OTLP 로그 (`admin.logs`)와 이슈 추적 (`admin.issues`)
 
