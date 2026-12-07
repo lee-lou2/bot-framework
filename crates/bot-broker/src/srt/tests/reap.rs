@@ -212,3 +212,37 @@ async fn reap_never_matches_another_owner_with_a_shared_prefix_or_invalid_nonce(
         Err(Error::Unavailable)
     ));
 }
+
+#[tokio::test]
+async fn terminate_keeps_leader_unreaped_while_probing_and_stays_within_single_wait_budget() {
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("leader-stat.txt");
+    let pgrep_wrapper = tmp.path().join("pgrep-check.sh");
+    let script = format!(
+        "#!/bin/sh\npgid=\"$2\"\n/bin/ps -o stat= -p \"$pgid\" > \"{}\" 2>/dev/null || true\nexec /usr/bin/pgrep \"$@\"\n",
+        marker.display()
+    );
+    std::fs::write(&pgrep_wrapper, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&pgrep_wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let binary = fake_srt(tmp.path(), PINNED_VERSION);
+    let mut cfg = config(tmp.path(), binary);
+    let kill = find_tool(&["/bin/kill", "/usr/bin/kill"]).unwrap();
+    let ps = find_tool(&["/bin/ps", "/usr/bin/ps"]).unwrap();
+    cfg.host_tools = Some(HostTools {
+        kill,
+        pgrep: pgrep_wrapper,
+        ps,
+    });
+    let sandbox = SrtSandbox::open(cfg, Arc::new(OsEntropy)).await.unwrap();
+    let process = sandbox.spawn(spec("r-unreaped", false)).await.unwrap();
+    Box::new(process.handle).terminate().await.unwrap();
+    let stat = std::fs::read_to_string(&marker).unwrap_or_default();
+    assert!(
+        !stat.trim().is_empty(),
+        "leader PID must still exist (pinned in kernel) while pgrep probes the group"
+    );
+}

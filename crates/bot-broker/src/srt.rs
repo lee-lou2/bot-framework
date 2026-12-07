@@ -342,8 +342,11 @@ impl SrtSandbox {
             let mut sink = [0u8; 4096];
             while matches!(stderr.read(&mut sink).await, Ok(n) if n > 0) {}
         });
-        write_private(&meta, &format!("{pgid}\n{}\n", work.display()))
-            .map_err(|_| Error::Unavailable)?;
+        if write_private(&meta, &format!("{pgid}\n{}\n", work.display())).is_err() {
+            self.tools.kill_group(pgid).await;
+            let _ = timeout(self.cfg.terminate_wait, child.wait()).await;
+            return Err(Error::Unavailable);
+        }
         self.live.lock().unwrap_or_else(|e| e.into_inner()).insert(
             spec.owner.clone(),
             Live {
@@ -388,9 +391,14 @@ impl Handle for SrtHandle {
     fn terminate(self: Box<Self>) -> Reply<'static, ()> {
         Box::pin(async move {
             let mut me = *self;
-            me.tools.kill_group(me.pgid).await;
-            let _ = timeout(me.wait, me.child.wait()).await;
-            if me.tools.gone_within(me.pgid, me.wait).await {
+            let started = tokio::time::Instant::now();
+            if me.tools.kill_until_gone(me.pgid, me.wait).await {
+                // Reap the leader only after every member is gone so the kernel cannot recycle `pgid`.
+                let reap_wait = me
+                    .wait
+                    .saturating_sub(started.elapsed())
+                    .max(Duration::from_millis(100));
+                let _ = timeout(reap_wait, me.child.wait()).await;
                 me.live
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())

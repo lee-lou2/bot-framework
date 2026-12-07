@@ -123,6 +123,98 @@ impl EmbeddingClient {
             .map(Some)
             .ok_or(Error::Unavailable)
     }
+
+    async fn embed_batch_inner(
+        &self,
+        profile: &ProfileId,
+        texts: &[&str],
+    ) -> Result<Vec<Option<MemoryEmbedding>>, Error> {
+        if texts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut non_empty: Vec<(usize, &str)> = Vec::new();
+        for (i, text) in texts.iter().enumerate() {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                non_empty.push((i, trimmed));
+            }
+        }
+        let mut out = vec![None; texts.len()];
+        if non_empty.is_empty() {
+            return Ok(out);
+        }
+        if non_empty.len() == 1 {
+            let (slot, text) = non_empty[0];
+            out[slot] = self.embed_inner(profile, text).await?;
+            return Ok(out);
+        }
+        // Double active-revision guard: before reading the secret and immediately before sending.
+        self.gate.verify().await?;
+        let key = self.resolve_key(profile).await?;
+        self.gate.verify().await?;
+
+        let mut headers = vec![(
+            "content-type".to_owned(),
+            "application/json".to_owned(),
+            false,
+        )];
+        let needles = key.as_deref().map(Needles::new);
+        if let Some(token) = &key {
+            headers.push(("authorization".to_owned(), format!("Bearer {token}"), true));
+        }
+        let inputs: Vec<&str> = non_empty.iter().map(|(_, t)| *t).collect();
+        let body = json!({
+            "model": self.settings.model,
+            "input": inputs,
+            "dimensions": self.settings.dimensions,
+        })
+        .to_string()
+        .into_bytes();
+        let url = self.settings.endpoint.url("/embeddings");
+        let answer = self
+            .client
+            .post(&url, headers, body, REQUEST_TIMEOUT)
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        if matches!(answer.status, 400 | 404 | 405 | 422) {
+            return self.embed_sequential(profile, &non_empty, out).await;
+        }
+        if !(200..300).contains(&answer.status) {
+            tracing::warn!(status = answer.status, "batch embedding request rejected");
+            return Err(Error::Unavailable);
+        }
+        let raw = String::from_utf8(answer.body).map_err(|_| Error::Unavailable)?;
+        if needles.as_ref().is_some_and(|scan| scan.in_body(&raw)) {
+            tracing::warn!(
+                code = "secret_in_response",
+                "discarded embedding response containing key"
+            );
+            return Err(Error::Unavailable);
+        }
+        // Fall back to sequential calls if an OpenAI-compatible proxy returns a single-vector or
+        // mismatched-length 200 payload for an array `input`, so backfill never stalls on those rows.
+        let vectors =
+            match parse_embeddings(&raw, non_empty.len(), self.settings.dimensions as usize) {
+                Ok(vectors) => vectors,
+                Err(_) => return self.embed_sequential(profile, &non_empty, out).await,
+            };
+        for ((slot, _), values) in non_empty.into_iter().zip(vectors) {
+            out[slot] = MemoryEmbedding::normalize(&self.settings.model, values);
+        }
+        Ok(out)
+    }
+
+    async fn embed_sequential(
+        &self,
+        profile: &ProfileId,
+        non_empty: &[(usize, &str)],
+        mut out: Vec<Option<MemoryEmbedding>>,
+    ) -> Result<Vec<Option<MemoryEmbedding>>, Error> {
+        for &(slot, text) in non_empty {
+            out[slot] = self.embed_inner(profile, text).await?;
+        }
+        Ok(out)
+    }
 }
 
 impl Embedder for EmbeddingClient {
@@ -141,17 +233,17 @@ impl Embedder for EmbeddingClient {
     ) -> Reply<'a, Option<MemoryEmbedding>> {
         Box::pin(self.embed_inner(profile, text))
     }
+
+    fn embed_batch<'a>(
+        &'a self,
+        profile: &'a ProfileId,
+        texts: &'a [&'a str],
+    ) -> Reply<'a, Vec<Option<MemoryEmbedding>>> {
+        Box::pin(self.embed_batch_inner(profile, texts))
+    }
 }
 
-fn parse_embedding(raw: &str, expected_dim: usize) -> Result<Vec<f32>, Error> {
-    let parsed: Value = serde_json::from_str(raw).map_err(|_| Error::Unavailable)?;
-    let arr = parsed
-        .get("data")
-        .and_then(Value::as_array)
-        .and_then(|items| items.first())
-        .and_then(|item| item.get("embedding"))
-        .and_then(Value::as_array)
-        .ok_or(Error::Unavailable)?;
+fn parse_vector(arr: &[Value], expected_dim: usize) -> Result<Vec<f32>, Error> {
     if arr.len() != expected_dim {
         return Err(Error::Unavailable);
     }
@@ -164,6 +256,53 @@ fn parse_embedding(raw: &str, expected_dim: usize) -> Result<Vec<f32>, Error> {
         out.push(v);
     }
     Ok(out)
+}
+
+fn parse_embedding(raw: &str, expected_dim: usize) -> Result<Vec<f32>, Error> {
+    let parsed: Value = serde_json::from_str(raw).map_err(|_| Error::Unavailable)?;
+    let arr = parsed
+        .get("data")
+        .and_then(Value::as_array)
+        .and_then(|items| items.first())
+        .and_then(|item| item.get("embedding"))
+        .and_then(Value::as_array)
+        .ok_or(Error::Unavailable)?;
+    parse_vector(arr, expected_dim)
+}
+
+fn parse_embeddings(
+    raw: &str,
+    expected_count: usize,
+    expected_dim: usize,
+) -> Result<Vec<Vec<f32>>, Error> {
+    let parsed: Value = serde_json::from_str(raw).map_err(|_| Error::Unavailable)?;
+    let items = parsed
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or(Error::Unavailable)?;
+    if items.len() != expected_count {
+        return Err(Error::Unavailable);
+    }
+    let mut ordered: Vec<Option<Vec<f32>>> = vec![None; expected_count];
+    for (pos, item) in items.iter().enumerate() {
+        let idx = item
+            .get("index")
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(pos);
+        if idx >= expected_count || ordered[idx].is_some() {
+            return Err(Error::Unavailable);
+        }
+        let arr = item
+            .get("embedding")
+            .and_then(Value::as_array)
+            .ok_or(Error::Unavailable)?;
+        ordered[idx] = Some(parse_vector(arr, expected_dim)?);
+    }
+    ordered
+        .into_iter()
+        .map(|slot| slot.ok_or(Error::Unavailable))
+        .collect()
 }
 
 #[cfg(test)]
@@ -293,5 +432,99 @@ mod tests {
             leak.embed(&ProfileId("personal".into()), "hello").await,
             Err(Error::Unavailable)
         ));
+    }
+
+    #[tokio::test]
+    async fn embed_batch_sends_single_request_and_orders_by_index() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let hits = Arc::new(AtomicUsize::new(0));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits_srv = hits.clone();
+        let _srv = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                hits_srv.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                // Deliberately return out-of-order indices to verify index-based alignment.
+                let body = json!({
+                    "data": [
+                        {"index": 1, "embedding": [0.0, 1.0]},
+                        {"index": 0, "embedding": [1.0, 0.0]}
+                    ]
+                })
+                .to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+        let client = EmbeddingClient::new(
+            EmbeddingSettings {
+                endpoint: ApiEndpoint::parse(&format!("http://{addr}")).unwrap(),
+                model: "gemini-embedding-2".into(),
+                secret: None,
+                dimensions: 2,
+            },
+            Arc::new(StaticSecrets(String::new())),
+            Arc::new(Gate(true)),
+        )
+        .unwrap();
+        let out = client
+            .embed_batch(&ProfileId("personal".into()), &["first", "  ", "second"])
+            .await
+            .unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "batch must use 1 HTTP POST");
+        assert!(out[0].as_ref().unwrap().values[0] > 0.99);
+        assert!(out[1].is_none());
+        assert!(out[2].as_ref().unwrap().values[1] > 0.99);
+    }
+
+    #[tokio::test]
+    async fn embed_batch_falls_back_sequentially_when_200_returns_single_vector() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let hits = Arc::new(AtomicUsize::new(0));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits_srv = hits.clone();
+        let _srv = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let n = hits_srv.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                // Call 0 (batch of 2) returns 200 with only 1 vector; calls 1 & 2 return single vectors.
+                let vec = if n == 2 { [0.0, 1.0] } else { [1.0, 0.0] };
+                let body = json!({"data": [{"index": 0, "embedding": vec}]}).to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+        let client = EmbeddingClient::new(
+            EmbeddingSettings {
+                endpoint: ApiEndpoint::parse(&format!("http://{addr}")).unwrap(),
+                model: "gemini-embedding-2".into(),
+                secret: None,
+                dimensions: 2,
+            },
+            Arc::new(StaticSecrets(String::new())),
+            Arc::new(Gate(true)),
+        )
+        .unwrap();
+        let out = client
+            .embed_batch(&ProfileId("personal".into()), &["alpha", "beta"])
+            .await
+            .unwrap();
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            3,
+            "1 batch + 2 single fallbacks"
+        );
+        assert!(out[0].as_ref().unwrap().values[0] > 0.99);
+        assert!(out[1].as_ref().unwrap().values[1] > 0.99);
     }
 }

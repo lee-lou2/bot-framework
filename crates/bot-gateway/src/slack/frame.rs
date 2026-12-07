@@ -49,6 +49,7 @@ pub struct Button {
     pub channel: String,
     pub user: String,
     pub message_ts: String,
+    pub thread_ts: Option<String>,
     pub action_id: String,
     pub value: String,
 }
@@ -305,6 +306,7 @@ pub fn parse_interactive(payload: &Value) -> Frame {
         channel,
         user,
         message_ts: pick(&payload["message"]["ts"], &container["message_ts"]).unwrap_or_default(),
+        thread_ts: pick(&payload["message"]["thread_ts"], &container["thread_ts"]),
         action_id,
         value: action["value"].as_str().unwrap_or_default().to_owned(),
     })

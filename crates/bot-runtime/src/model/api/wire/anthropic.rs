@@ -192,6 +192,16 @@ pub(super) fn build(settings: &ApiSettings, request: &ModelRequest) -> Result<Bu
             messages.push(json!({"role": "user", "content": results}));
         }
     }
+    // Place at most 3 ephemeral KV-cache breakpoints (Anthropic cap is 4): tools tail, static system prefix, and multi-turn exchange tail.
+    if !request.exchanges.is_empty()
+        && let Some(last_msg) = messages.last_mut()
+        && last_msg["role"] == "user"
+        && let Some(last_block) = last_msg["content"]
+            .as_array_mut()
+            .and_then(|arr| arr.last_mut())
+    {
+        last_block["cache_control"] = json!({"type": "ephemeral"});
+    }
     let mut body = json!({
         "model": settings.model,
         "max_tokens": settings.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
@@ -201,10 +211,19 @@ pub(super) fn build(settings: &ApiSettings, request: &ModelRequest) -> Result<Bu
         body["output_config"] = json!({"effort": effort.as_str()});
     }
     if !request.system.trim().is_empty() {
-        body["system"] = Value::String(request.system.clone());
+        let (static_part, dynamic_part) = crate::context::split_system_prefix(&request.system);
+        let mut blocks = vec![json!({
+            "type": "text",
+            "text": static_part,
+            "cache_control": {"type": "ephemeral"},
+        })];
+        if let Some(dynamic) = dynamic_part {
+            blocks.push(json!({"type": "text", "text": dynamic}));
+        }
+        body["system"] = Value::Array(blocks);
     }
     if !request.tools.is_empty() {
-        let tools = request
+        let mut tools = request
             .tools
             .iter()
             .map(|tool| {
@@ -218,6 +237,9 @@ pub(super) fn build(settings: &ApiSettings, request: &ModelRequest) -> Result<Bu
                 }))
             })
             .collect::<Result<Vec<Value>, ModelError>>()?;
+        if let Some(last) = tools.last_mut() {
+            last["cache_control"] = json!({"type": "ephemeral"});
+        }
         body["tools"] = Value::Array(tools);
     }
     let body = serde_json::to_vec(&body).map_err(|_| fail("invalid_request", false))?;

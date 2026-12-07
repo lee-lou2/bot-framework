@@ -171,7 +171,7 @@ struct Worker {
 }
 
 impl Worker {
-    async fn send(&self, batch: Vec<LogEntry>) -> Result<(), Fail> {
+    async fn send(&self, batch: Vec<LogEntry>) -> Result<u64, Fail> {
         let (Some(cfg), Some(target)) = (&self.shared.cfg, &self.shared.target) else {
             return Err(Fail::Class("config"));
         };
@@ -195,7 +195,14 @@ impl Worker {
             return Err(Fail::Stale);
         }
         self.client
-            .post(target, OTLP_CONTENT_TYPE, &hs, &body, self.opts.timeout)
+            .post_otlp(
+                target,
+                OTLP_CONTENT_TYPE,
+                &hs,
+                &body,
+                self.opts.timeout,
+                ("rejectedLogRecords", "rejected_log_records"),
+            )
             .await
             .map_err(Fail::Class)
     }
@@ -223,10 +230,23 @@ impl Worker {
                 c.dropped.fetch_add(n, Relaxed);
             } else {
                 match self.send(batch).await {
-                    Ok(()) => {
+                    Ok(0) => {
                         c.sent.fetch_add(n, Relaxed);
                         breaker.ok();
                         c.open.store(false, Relaxed);
+                    }
+                    Ok(rejected) => {
+                        let failed = rejected.min(n);
+                        let accepted = n - failed;
+                        c.sent.fetch_add(accepted, Relaxed);
+                        c.failed.fetch_add(failed, Relaxed);
+                        c.set_error("partial_success");
+                        if accepted > 0 {
+                            breaker.ok();
+                            c.open.store(false, Relaxed);
+                        } else if breaker.fail(Instant::now()) {
+                            c.open.store(true, Relaxed);
+                        }
                     }
                     Err(Fail::Stale) => {
                         c.dropped.fetch_add(n, Relaxed);

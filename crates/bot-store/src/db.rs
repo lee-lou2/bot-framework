@@ -243,11 +243,26 @@ fn migrator() -> Migrator {
     }
 }
 
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_TIMEOUTS_SQL: &str = "do $$ begin \
+    if current_setting('lock_timeout') = '0' then perform set_config('lock_timeout', '10s', false); end if; \
+    if current_setting('statement_timeout') = '0' then perform set_config('statement_timeout', '30s', false); end if; \
+    if current_setting('idle_in_transaction_session_timeout') = '0' then perform set_config('idle_in_transaction_session_timeout', '60s', false); end if; \
+ end $$;";
+
 impl Store {
-    /// Builds pool options with an `after_release` ping so dropped transactions finish ROLLBACK before releasing row locks.
+    /// Builds pool options with bounded acquire/session timeouts and an `after_release` ping so dropped transactions finish ROLLBACK before releasing row locks.
     pub fn pool_options_with(max_connections: u32) -> PgPoolOptions {
         PgPoolOptions::new()
             .max_connections(max_connections.max(1))
+            .acquire_timeout(ACQUIRE_TIMEOUT)
+            .after_connect(|conn, _| {
+                Box::pin(async move {
+                    use sqlx::Executor;
+                    conn.execute(DEFAULT_TIMEOUTS_SQL).await?;
+                    Ok(())
+                })
+            })
             .after_release(|conn, _| {
                 Box::pin(async move {
                     use sqlx::Connection;
@@ -284,10 +299,41 @@ impl Store {
     }
 
     /// Runs checksum-verified migrations serialized across concurrent processes.
-    pub async fn migrate(&self) -> R<()> {
-        migrator().run(&self.pool).await.map_err(|e| {
-            tracing::warn!("store migration failed: {e}");
-            Fail::Core(Error::Unavailable)
+    pub fn migrate(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = R<()>> + Send>> {
+        let pool = self.pool.clone();
+        Box::pin(async move {
+            let mut conn = pool.acquire().await.map_err(|e| {
+                tracing::warn!("store migration connection failed: {e}");
+                Fail::Core(Error::Unavailable)
+            })?;
+            let prior_stmt: String = sqlx::query_scalar("show statement_timeout")
+                .fetch_one(&mut *conn)
+                .await
+                .unwrap_or_else(|_| "30s".to_owned());
+            let prior_lock: String = sqlx::query_scalar("show lock_timeout")
+                .fetch_one(&mut *conn)
+                .await
+                .unwrap_or_else(|_| "10s".to_owned());
+            // Clear both timeouts so DDL and concurrent `pg_advisory_lock` startup waits never trip defaults.
+            let _ = sqlx::query(
+                "select set_config('statement_timeout', '0', false), \
+                        set_config('lock_timeout', '0', false)",
+            )
+            .execute(&mut *conn)
+            .await;
+            let result = migrator().run_direct(&mut *conn).await;
+            let _ = sqlx::query(
+                "select set_config('statement_timeout', $1, false), \
+                        set_config('lock_timeout', $2, false)",
+            )
+            .bind(&prior_stmt)
+            .bind(&prior_lock)
+            .execute(&mut *conn)
+            .await;
+            result.map_err(|e| {
+                tracing::warn!("store migration failed: {e}");
+                Fail::Core(Error::Unavailable)
+            })
         })
     }
 

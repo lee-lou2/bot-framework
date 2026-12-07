@@ -66,6 +66,19 @@ fn parses_progress_events_text_and_usage() {
 }
 
 #[test]
+fn usage_includes_prompt_cache_read_and_creation_tokens() {
+    let cached = r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{"input_tokens":12,"cache_read_input_tokens":4200,"cache_creation_input_tokens":380,"output_tokens":19}}"#;
+    let out = feed_all(cached).1.unwrap();
+    assert_eq!(
+        out.usage,
+        Usage {
+            input_tokens: 4592,
+            output_tokens: 19,
+        }
+    );
+}
+
+#[test]
 fn api_error_is_a_transient_failure_and_retries_are_signalled() {
     let (events, out) = feed_all(API_ERROR);
     assert_eq!(events, [Event::Retrying, Event::Retrying]);

@@ -328,8 +328,12 @@ fn status_error(status: u16, body: &[u8]) -> Option<ModelError> {
         ("upstream_redirect", false)
     } else if status == 401 || status == 403 {
         ("upstream_auth", false)
+    } else if status == 402 {
+        ("quota_exhausted", false)
     } else if status == 408 {
         ("network", true)
+    } else if status == 413 {
+        ("context_limit", false)
     } else if status == 429 {
         if quota_exhausted(body) {
             ("quota_exhausted", false)
@@ -339,7 +343,11 @@ fn status_error(status: u16, body: &[u8]) -> Option<ModelError> {
     } else if (500..600).contains(&status) {
         ("overloaded", true)
     } else if (400..500).contains(&status) {
-        ("upstream_rejected", false)
+        match known_error_type(body) {
+            "context_length_exceeded" | "request_too_large" => ("context_limit", false),
+            "insufficient_quota" => ("quota_exhausted", false),
+            _ => ("upstream_rejected", false),
+        }
     } else {
         ("invalid_response", false)
     };

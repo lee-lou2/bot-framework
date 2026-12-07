@@ -65,6 +65,7 @@ pub struct Deps {
     #[cfg(any(test, feature = "testing"))]
     pub upstream: Option<Arc<dyn bot_broker::model::Upstream>>,
     pub routes: Arc<dyn ScheduleRoutes>,
+    pub gateway: Option<Arc<dyn bot_core::port::Gateway>>,
 }
 
 pub struct Prepared {
@@ -246,7 +247,7 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
             models: Arc::new(models),
             relays,
             tracer: deps.observe.tracer(),
-            gateway: None,
+            gateway: deps.gateway.clone(),
         },
         WorkerConfig {
             grace: GRACE,

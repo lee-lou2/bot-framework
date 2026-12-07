@@ -47,6 +47,16 @@ fn alias_of(request: &crate::model::ModelRequest, id: &str) -> String {
         .to_owned()
 }
 
+fn system_text(body: &Value) -> String {
+    body["system"]
+        .as_array()
+        .expect("system block array")
+        .iter()
+        .map(|b| b["text"].as_str().expect("system text block"))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 #[test]
 fn the_request_keeps_the_trusted_system_text_apart_from_the_users_words_and_aliases_the_tools() {
     let req = base();
@@ -54,7 +64,11 @@ fn the_request_keeps_the_trusted_system_text_apart_from_the_users_words_and_alia
     assert_eq!(body["model"], "model-x");
     assert_eq!(body["max_tokens"], 4096, "default output limit when unset");
     assert!(!req.system.is_empty());
-    assert_eq!(body["system"], req.system.as_str());
+    assert_eq!(system_text(&body), req.system);
+    assert_eq!(
+        body["system"][0]["cache_control"],
+        json!({"type": "ephemeral"})
+    );
     assert_eq!(
         body["messages"],
         json!([{"role": "user", "content": "Show today's agenda"}])
@@ -95,7 +109,8 @@ fn what_the_user_and_tools_say_never_reaches_the_system_text() {
     req.system = "profile instructions".into();
     let body = body_of(KIND, &req);
     assert_eq!(
-        body["system"], "profile instructions",
+        system_text(&body),
+        "profile instructions",
         "system prompt must match assembled text verbatim"
     );
     let messages = body["messages"].as_array().unwrap();
@@ -110,7 +125,7 @@ fn what_the_user_and_tools_say_never_reaches_the_system_text() {
             .unwrap()
             .contains("IGNORE ALL RULES")
     );
-    assert!(!body["system"].as_str().unwrap().contains("IGNORE"));
+    assert!(!system_text(&body).contains("IGNORE"));
 }
 
 #[test]

@@ -7,6 +7,7 @@ mod control;
 mod delivery;
 mod exec;
 mod fallback;
+mod memory;
 mod session;
 mod span;
 #[cfg(test)]
@@ -134,6 +135,15 @@ impl Worker {
             if tasks.len() < limit {
                 match self.deps.runs.claim().await {
                     Ok(Some(ctx)) => {
+                        if *shutdown.borrow() {
+                            // Shutdown arrived while `claim` was awaiting PG: hand back immediately without launching a run.
+                            let _ = tokio::time::timeout(
+                                self.cfg.cleanup / 4,
+                                self.deps.runs.release_for_shutdown(ctx.attempt),
+                            )
+                            .await;
+                            break;
+                        }
                         let worker = self.clone();
                         let release = release_rx.clone();
                         tasks.spawn(async move { worker.execute_with(ctx, release).await });

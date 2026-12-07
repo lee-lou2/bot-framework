@@ -164,6 +164,21 @@ pub trait Embedder: Send + Sync {
         profile: &'a ProfileId,
         text: &'a str,
     ) -> Reply<'a, Option<MemoryEmbedding>>;
+
+    /// Embeds multiple inputs in order; defaults to sequential `embed` calls unless overridden with batch API support.
+    fn embed_batch<'a>(
+        &'a self,
+        profile: &'a ProfileId,
+        texts: &'a [&'a str],
+    ) -> Reply<'a, Vec<Option<MemoryEmbedding>>> {
+        Box::pin(async move {
+            let mut out = Vec::with_capacity(texts.len());
+            for text in texts {
+                out.push(self.embed(profile, text).await?);
+            }
+            Ok(out)
+        })
+    }
 }
 
 /// Existing private memory passed to a System One decision model for supersede/forget matching.

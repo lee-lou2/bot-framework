@@ -454,7 +454,10 @@ impl SlackGateway {
         let Some(token) = self.creds.bot_token(&install.profile, &install.alias).await else {
             return;
         };
-        let body = json!({"channel": button.channel, "user": button.user, "text": text});
+        let mut body = json!({"channel": button.channel, "user": button.user, "text": text});
+        if let Some(thread_ts) = &button.thread_ts {
+            body["thread_ts"] = json!(thread_ts);
+        }
         self.creds
             .call("chat.postEphemeral", &token, Body::Json(&body))
             .await;

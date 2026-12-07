@@ -235,6 +235,7 @@ async fn stale_active_set_blocks_all_stop_paths_and_unavailable_is_not_acked() {
                     channel: "C1".into(),
                     user: "U1".into(),
                     message_ts: "30.9".into(),
+                    thread_ts: None,
                     action_id: STOP_CONFIRM.into(),
                     value: "run-1".into(),
                 }),
@@ -304,6 +305,7 @@ async fn failed_cancel_is_not_acked_and_does_not_post_stop_ack_until_retry_succe
         channel: "C1".into(),
         user: "U1".into(),
         message_ts: card_ts.clone(),
+        thread_ts: None,
         action_id: STOP_CONFIRM.into(),
         value: run_id.clone(),
     };

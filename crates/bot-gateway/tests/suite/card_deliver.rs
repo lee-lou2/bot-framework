@@ -304,6 +304,7 @@ fn click() -> Button {
         channel: "D1".into(),
         user: "U1".into(),
         message_ts: "1700000000.000100".into(),
+        thread_ts: None,
         action_id: "bot_approve".into(),
         value: "n-1".into(),
     }

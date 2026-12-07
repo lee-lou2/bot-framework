@@ -374,3 +374,82 @@ async fn a_cancel_request_also_wins_at_the_checks_between_the_steps_of_a_run() {
     assert!(position(&events, "release:r1").is_none(), "{events:?}");
     assert!(position(&events, "quiesce:r1").is_none(), "{events:?}");
 }
+
+#[tokio::test]
+async fn shutdown_during_claim_releases_immediately_without_starting_model() {
+    struct RacingClaim {
+        inner: Arc<Runs>,
+        gate: Arc<tokio::sync::Notify>,
+        entered: Arc<tokio::sync::Notify>,
+    }
+    impl RunStore for RacingClaim {
+        fn accept_with(&self, c: Accept, e: AcceptExtras) -> Reply<'_, RunId> {
+            self.inner.accept_with(c, e)
+        }
+        fn status(&self, k: RequestKey) -> Reply<'_, Option<RequestState>> {
+            self.inner.status(k)
+        }
+        fn progress(&self, p: ProfileId, r: RunId) -> Reply<'_, Option<RunProgress>> {
+            self.inner.progress(p, r)
+        }
+        fn claim(&self) -> Reply<'_, Option<RunContext>> {
+            Box::pin(async move {
+                self.entered.notify_one();
+                self.gate.notified().await;
+                self.inner.claim().await
+            })
+        }
+        fn release_for_shutdown(&self, a: Attempt) -> Reply<'_, ()> {
+            self.inner.release_for_shutdown(a)
+        }
+        fn renew(&self, a: Attempt) -> Reply<'_, Beat> {
+            self.inner.renew(a)
+        }
+        fn checkpoint_batch(&self, a: Attempt, s: Vec<Step>) -> Reply<'_, ()> {
+            self.inner.checkpoint_batch(a, s)
+        }
+        fn finish(&self, a: Attempt, d: Finish) -> Reply<'_, Completion> {
+            self.inner.finish(a, d)
+        }
+        fn finish_with(&self, a: Attempt, d: Finish, o: RunOutcome) -> Reply<'_, Completion> {
+            self.inner.finish_with(a, d, o)
+        }
+        fn fail(&self, a: Attempt, f: Failure) -> Reply<'_, Retry> {
+            self.inner.fail(a, f)
+        }
+        fn history(&self, a: Attempt, l: u32) -> Reply<'_, Vec<Turn>> {
+            self.inner.history(a, l)
+        }
+    }
+
+    let s = setup(hanging, Some(None), false);
+    s.rig.runs.queue(agent_run("r-race"));
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let mut deps: Deps = (*s.worker.deps).clone();
+    deps.runs = Arc::new(RacingClaim {
+        inner: s.runs.clone(),
+        gate: gate.clone(),
+        entered: entered.clone(),
+    });
+    let worker = Worker::new(deps, cfg());
+    let (stop, shutdown) = watch::channel(false);
+    let serving = tokio::spawn(async move { worker.run(shutdown).await });
+    entered.notified().await;
+    stop.send(true).unwrap();
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    gate.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), serving)
+        .await
+        .expect("worker stops promptly")
+        .unwrap();
+    let events = s.rig.runs.events();
+    assert!(
+        position(&events, "model_started").is_none(),
+        "model must not start after shutdown: {events:?}"
+    );
+    assert!(
+        position(&events, "release:r-race").is_some(),
+        "claimed run must be released immediately: {events:?}"
+    );
+}

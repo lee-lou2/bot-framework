@@ -319,3 +319,199 @@ fn base64_round_trips_and_refuses_malformed_input() {
             && !constant_time_eq(b"abc", b"ab")
     );
 }
+
+/// Simulates Cloudflare `Connection: close` + RST on client->upstream write while upstream still sends 32 KiB.
+struct HalfBrokenUpstream {
+    payload: Vec<u8>,
+    pos: usize,
+}
+
+impl AsyncRead for HalfBrokenUpstream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        if self.pos >= self.payload.len() {
+            return Poll::Ready(Ok(()));
+        }
+        let n = (self.payload.len() - self.pos)
+            .min(buf.remaining())
+            .min(4096);
+        buf.put_slice(&self.payload[self.pos..self.pos + n]);
+        self.pos += n;
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncWrite for HalfBrokenUpstream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        _buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Poll::Ready(Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "peer closed write half",
+        )))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "already closed",
+        )))
+    }
+}
+
+#[tokio::test]
+async fn relay_drains_upstream_tail_when_client_to_upstream_write_fails() {
+    struct BrokenConnector(Vec<u8>);
+    impl Connector for BrokenConnector {
+        fn connect(&self, _addr: SocketAddr) -> Reply<'_, Box<dyn Duplex>> {
+            let data = self.0.clone();
+            Box::pin(async move {
+                Ok(Box::new(HalfBrokenUpstream {
+                    payload: data,
+                    pos: 0,
+                }) as Box<dyn Duplex>)
+            })
+        }
+    }
+    let expected: Vec<u8> = (0..(32 * 1024)).map(|i| (i % 251) as u8).collect();
+    let cfg = ProxyConfig::new(policy(&[("api.example", 443)]), USER.into(), PASS.into());
+    let proxy = Proxy::start(
+        cfg,
+        Arc::new(FakeResolver::new(&[("api.example", &["93.184.216.34"])])),
+        Arc::new(BrokenConnector(expected.clone())),
+    )
+    .await
+    .unwrap();
+    let (status, mut tunnel) = request(
+        proxy.addr(),
+        &connect_request("api.example:443", Some(&basic(USER, PASS))),
+    )
+    .await;
+    assert!(status.contains("200"), "{status}");
+    let _ = tunnel.write_all(b"trailing-client-bytes").await;
+    let mut got = Vec::new();
+    tunnel.read_to_end(&mut got).await.unwrap();
+    assert_eq!(got.len(), expected.len());
+    assert_eq!(got, expected);
+    proxy.stop().await;
+}
+
+#[tokio::test]
+async fn multi_ip_failover_tries_next_vetted_ip_and_rejects_mixed_private() {
+    struct FailFirstConnector {
+        bad: IpAddr,
+        seen: std::sync::Mutex<Vec<SocketAddr>>,
+    }
+    impl Connector for FailFirstConnector {
+        fn connect(&self, addr: SocketAddr) -> Reply<'_, Box<dyn Duplex>> {
+            self.seen.lock().unwrap().push(addr);
+            let bad = self.bad;
+            Box::pin(async move {
+                if addr.ip() == bad {
+                    Err(Error::Unavailable)
+                } else {
+                    let (a, mut b) = tokio::io::duplex(256);
+                    tokio::spawn(async move {
+                        let _ = b.write_all(b"ok-second").await;
+                        let _ = b.shutdown().await;
+                    });
+                    Ok(Box::new(a) as Box<dyn Duplex>)
+                }
+            })
+        }
+    }
+    let conn = Arc::new(FailFirstConnector {
+        bad: "93.184.216.1".parse().unwrap(),
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+    let cfg = ProxyConfig::new(
+        policy(&[("dual.example", 443), ("mixed.example", 443)]),
+        USER.into(),
+        PASS.into(),
+    );
+    let proxy = Proxy::start(
+        cfg,
+        Arc::new(FakeResolver::new(&[
+            ("dual.example", &["93.184.216.1", "93.184.216.2"]),
+            ("mixed.example", &["93.184.216.2", "10.0.0.5"]),
+        ])),
+        conn.clone(),
+    )
+    .await
+    .unwrap();
+    let (status, mut tunnel) = request(
+        proxy.addr(),
+        &connect_request("dual.example:443", Some(&basic(USER, PASS))),
+    )
+    .await;
+    assert!(status.contains("200"), "{status}");
+    let mut body = Vec::new();
+    tunnel.read_to_end(&mut body).await.unwrap();
+    assert_eq!(body, b"ok-second");
+    assert_eq!(conn.seen.lock().unwrap().len(), 2);
+
+    let (mixed_status, _) = request(
+        proxy.addr(),
+        &connect_request("mixed.example:443", Some(&basic(USER, PASS))),
+    )
+    .await;
+    assert!(mixed_status.contains("403"), "{mixed_status}");
+    proxy.stop().await;
+}
+
+#[tokio::test]
+async fn hung_dns_and_connection_saturation_fail_promptly_with_status() {
+    struct HungResolver;
+    impl Resolver for HungResolver {
+        fn resolve(&self, _host: &str) -> Reply<'_, Vec<IpAddr>> {
+            Box::pin(async {
+                sleep(Duration::from_secs(30)).await;
+                Ok(vec!["93.184.216.34".parse().unwrap()])
+            })
+        }
+    }
+    let mut cfg = ProxyConfig::new(policy(&[("slow.example", 443)]), USER.into(), PASS.into());
+    cfg.connect_timeout = Duration::from_millis(80);
+    let proxy = Proxy::start(cfg, Arc::new(HungResolver), Arc::new(FakeConnector::new()))
+        .await
+        .unwrap();
+    let started = Instant::now();
+    let (status, _) = request(
+        proxy.addr(),
+        &connect_request("slow.example:443", Some(&basic(USER, PASS))),
+    )
+    .await;
+    assert!(status.contains("502"), "{status}");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    proxy.stop().await;
+
+    let r = rig(
+        policy(&[("api.example", 443)]),
+        &[("api.example", &["93.184.216.34"])],
+        |c| c.max_connections = 1,
+    )
+    .await;
+    let (s1, _hold) = request(
+        r.proxy.addr(),
+        &connect_request("api.example:443", Some(&basic(USER, PASS))),
+    )
+    .await;
+    assert!(s1.contains("200"), "{s1}");
+    let (s2, _) = request(
+        r.proxy.addr(),
+        &connect_request("api.example:443", Some(&basic(USER, PASS))),
+    )
+    .await;
+    assert!(s2.contains("503"), "{s2}");
+    assert!(r.proxy.stats().failed >= 1);
+    r.proxy.stop().await;
+}

@@ -338,13 +338,19 @@ impl Parser for Tracker {
             }
             "system" if v["subtype"] == "api_retry" => Some(Event::Retrying),
             "result" => {
+                let usage = &v["usage"];
+                let input = usage["input_tokens"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    .saturating_add(usage["cache_read_input_tokens"].as_u64().unwrap_or(0))
+                    .saturating_add(usage["cache_creation_input_tokens"].as_u64().unwrap_or(0));
                 self.result = Some(Finished {
                     is_error: v["is_error"].as_bool().unwrap_or(false),
                     text: v["result"].as_str().unwrap_or_default().to_string(),
                     status: v["api_error_status"].as_u64(),
-                    input: v["usage"]["input_tokens"].as_u64().unwrap_or(0),
-                    output: v["usage"]["output_tokens"].as_u64().unwrap_or(0),
-                    measured: self.calls.measured(&v["usage"]),
+                    input,
+                    output: usage["output_tokens"].as_u64().unwrap_or(0),
+                    measured: self.calls.measured(usage),
                 });
                 None
             }

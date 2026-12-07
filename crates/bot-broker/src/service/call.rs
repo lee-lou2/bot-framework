@@ -67,7 +67,7 @@ pub(super) struct Note {
 }
 
 /// Returns an audit code if any declared secret is host-reserved or outside `snapshot.secrets`.
-fn forbidden_secret(tool: &Tool, snapshot: &Snapshot) -> Option<&'static str> {
+pub(super) fn forbidden_secret(tool: &Tool, snapshot: &Snapshot) -> Option<&'static str> {
     if tool.secrets.values().any(crate::private::reserved_secret) {
         return Some("secret_reserved");
     }

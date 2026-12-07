@@ -74,134 +74,6 @@ fn answer(ctx: &RunContext, text: &str, mut outcome: RunOutcome, usage_whole: bo
 }
 
 impl Worker {
-    /// Lazily backfills a bounded batch of unembedded rows (outside DB locks) and runs hybrid or lexical recall.
-    async fn recall_memory(
-        &self,
-        attempt: &bot_core::id::Attempt,
-        query: String,
-    ) -> Result<Vec<bot_core::command::MemoryHit>, Error> {
-        let Some(embedder) = &self.embedder else {
-            return self.deps.memory.search(attempt.clone(), query).await;
-        };
-        if let Ok(pending) = self
-            .deps
-            .memory
-            .unembedded(
-                attempt.profile.clone(),
-                embedder.model().to_owned(),
-                embedder.dimensions(),
-                16,
-            )
-            .await
-        {
-            for item in pending {
-                match embedder.embed(&attempt.profile, &item.body).await {
-                    Ok(Some(emb)) => {
-                        let _ = self
-                            .deps
-                            .memory
-                            .store_embedding(
-                                attempt.profile.clone(),
-                                item.id,
-                                item.body_sha256,
-                                emb,
-                            )
-                            .await;
-                    }
-                    Err(Error::Stale) => return Err(Error::Stale),
-                    Ok(None) | Err(_) => break,
-                }
-            }
-        }
-        let embedding = match embedder.embed(&attempt.profile, &query).await {
-            Ok(emb) => emb,
-            Err(Error::Stale) => return Err(Error::Stale),
-            Err(_) => None,
-        };
-        self.deps
-            .memory
-            .search_hybrid(
-                attempt.clone(),
-                bot_core::memory::MemoryQuery {
-                    text: query,
-                    embedding,
-                    limit: context::MAX_MEMORY_ITEMS as u32,
-                },
-            )
-            .await
-    }
-
-    /// Evaluates eligible 1:1 DM/CLI user messages with the configured System One judge and commits private saves/forgets.
-    async fn auto_capture_memory(
-        &self,
-        ctx: &RunContext,
-        checked_revision: &bot_core::id::Revision,
-        query: &str,
-        recalled: &[bot_core::command::MemoryHit],
-    ) {
-        let Some(judge) = &self.memory_judge else {
-            return;
-        };
-        if ctx.root != ctx.attempt.run
-            || ctx.origin != bot_core::state::RunOrigin::Message
-            || !ctx.principal.is_human()
-            || !matches!(
-                ctx.conversation.kind,
-                ConversationKind::Direct | ConversationKind::Cli
-            )
-            || context::is_chat(ctx)
-            || query.trim().is_empty()
-        {
-            return;
-        }
-        let candidates: Vec<bot_core::memory::MemoryCandidate> = recalled
-            .iter()
-            .filter(|h| h.visibility == bot_core::state::Visibility::Private)
-            .take(8)
-            .map(|h| bot_core::memory::MemoryCandidate {
-                id: h.id.clone(),
-                text: h.text.clone(),
-            })
-            .collect();
-        let Ok(decision) = judge.judge(&ctx.attempt.profile, query, &candidates).await else {
-            return;
-        };
-        match decision {
-            bot_core::memory::MemoryDecision::None => {}
-            bot_core::memory::MemoryDecision::Save { items, supersedes } => {
-                let mut pending_supersede = supersedes;
-                for item in items {
-                    let embedding = match &self.embedder {
-                        Some(emb) => emb
-                            .embed(&ctx.attempt.profile, &item.text)
-                            .await
-                            .ok()
-                            .flatten(),
-                        None => None,
-                    };
-                    let spec = bot_core::memory::MemorySave {
-                        text: item.text,
-                        kind: item.kind,
-                        supersedes: pending_supersede.take(),
-                        embedding,
-                    };
-                    let _ = self
-                        .deps
-                        .memory
-                        .auto_save(ctx.attempt.clone(), checked_revision.clone(), spec)
-                        .await;
-                }
-            }
-            bot_core::memory::MemoryDecision::Forget(id) => {
-                let _ = self
-                    .deps
-                    .memory
-                    .auto_forget(ctx.attempt.clone(), checked_revision.clone(), id)
-                    .await;
-            }
-        }
-    }
-
     pub(super) async fn agent(&self, ctx: &RunContext, control: &Control, span: &RunSpan) -> Flow {
         let attempt = &ctx.attempt;
         let Some(snapshot) = self
@@ -214,23 +86,26 @@ impl Worker {
         if let Some(flow) = interrupted(control) {
             return flow;
         }
+        let query = context::query_text(ctx);
         // Untrusted API chat roots carry the full caller-supplied conversation; never mix server history.
-        let history = if context::is_chat(ctx) {
-            Vec::new()
-        } else {
-            match self
-                .deps
-                .runs
-                .history(attempt.clone(), self.cfg.history_turns)
-                .await
-            {
-                Ok(turns) => turns,
-                Err(Error::Stale | Error::Denied | Error::Missing) => return Flow::Lost,
-                Err(_) => return Flow::Fail(Failure::Transient("history_unavailable")),
+        let history_fut = async {
+            if context::is_chat(ctx) {
+                Ok(Vec::new())
+            } else {
+                self.deps
+                    .runs
+                    .history(attempt.clone(), self.cfg.history_turns)
+                    .await
             }
         };
-        let query = context::query_text(ctx);
-        let memory = match self.recall_memory(attempt, query.clone()).await {
+        let (history_res, memory_res) =
+            tokio::join!(history_fut, self.recall_memory(attempt, query.clone()));
+        let history = match history_res {
+            Ok(turns) => turns,
+            Err(Error::Stale | Error::Denied | Error::Missing) => return Flow::Lost,
+            Err(_) => return Flow::Fail(Failure::Transient("history_unavailable")),
+        };
+        let memory = match memory_res {
             Ok(hits) => hits,
             Err(Error::Stale | Error::Denied | Error::Missing) => return Flow::Lost,
             Err(_) => Vec::new(),
@@ -345,7 +220,23 @@ impl Worker {
                     );
                     let started = now_nano();
                     let meta = runner.meta(&assembled.model);
-                    let result = runner.step(request).await;
+                    let mut result = runner.step(request).await;
+                    if matches!(
+                        result,
+                        Err(ModelError::Failed {
+                            code: "context_limit",
+                            ..
+                        })
+                    ) && let Some(compact_req) = compacted_request(
+                        &assembled,
+                        &exchanges,
+                        ctx.attempt.clone(),
+                        self.cfg.limits,
+                        control.signal(),
+                    ) {
+                        // In-memory projection only: persisted `end-*` checkpoints stay immutable.
+                        result = runner.step(compact_req).await;
+                    }
                     self.model_span(
                         span,
                         turn,
@@ -546,4 +437,48 @@ fn model_error(control: &Control, error: ModelError) -> Flow {
         ModelError::Lost => Flow::Lost,
         other => Flow::Fail(other.failure()),
     }
+}
+
+/// Builds a compacted in-memory retry projection when a multi-turn step request hits `context_limit`:
+/// drops older history turns before the current question (and its memory reference) and stubs
+/// earlier exchange tool outputs while keeping the latest exchange and tool-call/result pairs intact.
+fn compacted_request(
+    assembled: &Assembled,
+    exchanges: &[Exchange],
+    attempt: bot_core::id::Attempt,
+    limits: crate::model::Limits,
+    cancel: tokio::sync::watch::Receiver<bool>,
+) -> Option<crate::model::ModelRequest> {
+    const STUB: &str = r#"{"compacted":"earlier tool output omitted to fit context window"}"#;
+    let mut reduced = false;
+    let mut compact_assembled = assembled.clone();
+    let keep_tail = if compact_assembled.conversation.len() >= 2
+        && compact_assembled.conversation[compact_assembled.conversation.len() - 2]
+            .text
+            .starts_with(context::REFERENCE_HEADER)
+    {
+        2
+    } else {
+        1
+    };
+    if compact_assembled.conversation.len() > keep_tail {
+        let drop_n = compact_assembled.conversation.len() - keep_tail;
+        compact_assembled.conversation.drain(..drop_n);
+        reduced = true;
+    }
+    let mut compact_exchanges = exchanges.to_vec();
+    let stub_until = compact_exchanges.len().saturating_sub(1);
+    for exchange in &mut compact_exchanges[..stub_until] {
+        for call in &mut exchange.calls {
+            if let crate::model::CallEnd::Done(ref mut payload) = call.end
+                && payload.0.len() > STUB.len()
+            {
+                payload.0 = STUB.to_owned();
+                reduced = true;
+            }
+        }
+    }
+    reduced.then(|| {
+        compact_assembled.into_request(attempt, compact_exchanges, limits, cancel, None, None)
+    })
 }

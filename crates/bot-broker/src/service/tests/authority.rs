@@ -552,3 +552,40 @@ fn a_tool_can_never_receive_the_hosts_private_intake_key_even_if_the_profile_lis
     );
     assert!(w.runner.jobs().is_empty());
 }
+
+#[test]
+fn decide_supersedes_card_when_agent_scopes_or_profile_secrets_tighten() {
+    let w = World::new();
+    let mut delete = tool(Risk::Irreversible, &["calendar.delete"]);
+    delete
+        .secrets
+        .insert("TOKEN".into(), SecretName::parse("cal-key").unwrap());
+    w.publish(
+        base("r1")
+            .secret("cal-key")
+            .tool("main", "agenda.delete", delete.clone())
+            .build(),
+    );
+    let nonce = match w.call("c1", "agenda.delete", r#"{"event":"e1"}"#).unwrap() {
+        CallResult::Awaiting(a) => a,
+        other => panic!("expected awaiting, got {other:?}"),
+    };
+    // Publish r2 with identical policy_revision (`p-r1`) but narrowed agent scopes.
+    let mut r2 = (*base("r2")
+        .policy_revision("p-r1")
+        .secret("cal-key")
+        .tool("main", "agenda.delete", delete)
+        .build())
+    .clone();
+    r2.agents
+        .get_mut(&AgentId("main".into()))
+        .unwrap()
+        .scopes
+        .remove("calendar.delete");
+    w.publish(Arc::new(r2));
+    assert!(matches!(
+        w.decide(&nonce, "local:owner", true),
+        Err(Error::Stale)
+    ));
+    assert_eq!(w.ledger.approval_state(&nonce), ApprovalState::Superseded);
+}

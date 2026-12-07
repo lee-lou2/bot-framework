@@ -188,47 +188,59 @@ fn contains_token(body_lower: &str, token: &str) -> bool {
     false
 }
 
-fn push_word_trigrams(word: &str, out: &mut HashSet<[char; 3]>) {
-    let mut buf = Vec::with_capacity(word.chars().count() + 3);
-    buf.push(' ');
-    buf.push(' ');
-    buf.extend(word.chars());
-    buf.push(' ');
-    for win in buf.windows(3) {
+fn push_word_trigrams(word: &str, char_buf: &mut Vec<char>, out: &mut HashSet<[char; 3]>) {
+    char_buf.clear();
+    char_buf.push(' ');
+    char_buf.push(' ');
+    char_buf.extend(word.chars());
+    char_buf.push(' ');
+    for win in char_buf.windows(3) {
         out.insert([win[0], win[1], win[2]]);
     }
 }
 
 fn query_trigrams(code_ids: &[String], variant_sets: &[Vec<String>]) -> HashSet<[char; 3]> {
     let mut out = HashSet::new();
+    let mut char_buf = Vec::new();
     for code in code_ids {
-        push_word_trigrams(code, &mut out);
+        push_word_trigrams(code, &mut char_buf, &mut out);
     }
     for vars in variant_sets {
         if let Some(stem) = vars.last() {
-            push_word_trigrams(stem, &mut out);
+            push_word_trigrams(stem, &mut char_buf, &mut out);
         }
     }
     out
 }
 
 /// Locale-independent Unicode character-trigram containment similarity in `[0.0, 1.0]`.
-fn trigram_word_sim(q_trigrams: &HashSet<[char; 3]>, body_lower: &str) -> f32 {
+fn trigram_word_sim_with(
+    q_trigrams: &HashSet<[char; 3]>,
+    body_lower: &str,
+    char_buf: &mut Vec<char>,
+    body_trigrams: &mut HashSet<[char; 3]>,
+) -> f32 {
     if q_trigrams.is_empty() {
         return 0.0;
     }
-    let mut body_trigrams = HashSet::new();
+    body_trigrams.clear();
     for word in body_lower
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
     {
-        push_word_trigrams(word, &mut body_trigrams);
+        push_word_trigrams(word, char_buf, body_trigrams);
     }
     let hits = q_trigrams
         .iter()
         .filter(|g| body_trigrams.contains(*g))
         .count();
     hits as f32 / q_trigrams.len() as f32
+}
+
+#[cfg(test)]
+fn trigram_word_sim(q_trigrams: &HashSet<[char; 3]>, body_lower: &str) -> f32 {
+    let (mut char_buf, mut body_trigrams) = (Vec::new(), HashSet::new());
+    trigram_word_sim_with(q_trigrams, body_lower, &mut char_buf, &mut body_trigrams)
 }
 
 struct RowData {
@@ -311,21 +323,23 @@ fn rank_candidates(
     let mut scored: Vec<(usize, f64)> = Vec::new();
     for (i, r) in rows.iter().enumerate() {
         let exact_code = r.code_hits > 0;
-        let kept = if use_dense {
-            let cos = r.cos.unwrap_or(-1.0);
-            let z = (cos - mean_c) / std_c;
-            let dense_hit = cos >= DENSE_MIN_COS && (!use_z || z >= DENSE_MIN_Z);
-            let lex_confirmed = ((r.norm_hits >= 2 || r.wsim >= 0.48)
-                && cos >= HYBRID_LEX_COS_FLOOR)
-                || (r.norm_hits >= 1 && cos >= DENSE_MIN_COS - 0.02 && (!use_z || z >= 1.5));
-            let core_hit = r.kind == MemoryKind::Core
-                && ((cos >= CORE_MIN_COS && (!use_z || z >= CORE_MIN_Z))
-                    || (r.norm_hits >= 2 && cos >= CORE_LEX_COS_FLOOR));
-            exact_code || dense_hit || lex_confirmed || core_hit
-        } else {
-            // Lexical-only fallback: stopwords are filtered and ASCII tokens match whole words,
-            // so any content token or exact identifier hit is a real lexical match.
-            exact_code || r.norm_hits >= 1
+        let kept = match r.cos {
+            Some(cos) if use_dense => {
+                let z = (cos - mean_c) / std_c;
+                let dense_hit = cos >= DENSE_MIN_COS && (!use_z || z >= DENSE_MIN_Z);
+                let lex_confirmed = ((r.norm_hits >= 2 || r.wsim >= 0.48)
+                    && cos >= HYBRID_LEX_COS_FLOOR)
+                    || (r.norm_hits >= 1 && cos >= DENSE_MIN_COS - 0.02 && (!use_z || z >= 1.5));
+                let core_hit = r.kind == MemoryKind::Core
+                    && ((cos >= CORE_MIN_COS && (!use_z || z >= CORE_MIN_Z))
+                        || (r.norm_hits >= 2 && cos >= CORE_LEX_COS_FLOOR));
+                exact_code || dense_hit || lex_confirmed || core_hit
+            }
+            _ => {
+                // Lexical-only fallback (global or per-row when this memory lacks a matching embedding):
+                // stopwords are filtered and ASCII tokens match whole words, so any content token or exact identifier hit is a real lexical match.
+                exact_code || r.norm_hits >= 1
+            }
         };
         if !kept {
             continue;
@@ -408,6 +422,8 @@ impl Store {
 
         let variant_sets: Vec<Vec<String>> = normal.iter().map(|t| token_variants(t)).collect();
         let q_trigrams = query_trigrams(&code_ids, &variant_sets);
+        let mut char_buf = Vec::new();
+        let mut body_trigrams = HashSet::new();
         let mut rows = Vec::with_capacity(pg_rows.len());
         for row in pg_rows {
             let body: String = row.get("body");
@@ -420,7 +436,8 @@ impl Store {
                 .iter()
                 .filter(|vars| vars.iter().any(|v| contains_token(&body_lower, v)))
                 .count();
-            let wsim = trigram_word_sim(&q_trigrams, &body_lower);
+            let wsim =
+                trigram_word_sim_with(&q_trigrams, &body_lower, &mut char_buf, &mut body_trigrams);
             let emb: Option<Vec<u8>> = row.get("emb");
             let cos = match (&query.embedding, emb.as_deref()) {
                 (Some(q), Some(bytes)) => dot_f16(bytes, &q.values),

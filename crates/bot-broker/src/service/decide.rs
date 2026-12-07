@@ -265,6 +265,14 @@ impl BrokerService {
                 pinned,
                 ..
             } = self.declarations(ctx, &approval.attempt.profile, &approval.tool)?;
+            authorize(&resolved.tool.scopes, ctx, &snapshot, &pinned).map_err(|_| Error::Denied)?;
+            if super::call::forbidden_secret(&resolved.tool, &snapshot).is_some() {
+                return Err(Error::Denied);
+            }
+            self.parts
+                .runner
+                .admit(&resolved.tool.server)
+                .map_err(|_| Error::Denied)?;
             let class = classify(
                 &resolved.tool,
                 &snapshot.policy.approve,

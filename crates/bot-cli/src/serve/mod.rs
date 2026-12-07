@@ -409,6 +409,7 @@ async fn run_inner(
             #[cfg(any(test, feature = "testing"))]
             upstream: overrides.upstream.clone(),
             routes: routes.clone(),
+            gateway: prepared_gateway.as_ref().and_then(|g| g.nudge()),
         };
         Some(worker::prepare(&deps).await?)
     } else {

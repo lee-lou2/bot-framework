@@ -11,7 +11,13 @@ use bot_core::{
     redact::secret_spans,
 };
 use serde_json::{Map, Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 const MIN_KEY_BYTES: usize = 8;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -39,6 +45,8 @@ pub struct MemoryJudgeClient {
     client: ApiClient,
     secrets: Arc<dyn SecretStore>,
     gate: Arc<dyn ActiveCheck>,
+    /// Remembers endpoints that reject `spans` with 422 so subsequent turns skip the wasted probe.
+    spans_supported: AtomicBool,
 }
 
 impl MemoryJudgeClient {
@@ -62,6 +70,7 @@ impl MemoryJudgeClient {
             client,
             secrets,
             gate,
+            spans_supported: AtomicBool::new(true),
         })
     }
 
@@ -142,10 +151,12 @@ impl MemoryJudgeClient {
             return Ok(MemoryDecision::None);
         }
         let candidates: Vec<&MemoryCandidate> = existing.iter().take(MAX_CANDIDATES).collect();
-        let req_with_spans = build_request(&self.settings.model, trimmed, &candidates, true);
-        let (status, raw) = self.post_decision(profile, &req_with_spans).await?;
-        let raw = if status == 422 {
+        let try_spans = self.spans_supported.load(Ordering::Relaxed);
+        let req = build_request(&self.settings.model, trimmed, &candidates, try_spans);
+        let (status, raw) = self.post_decision(profile, &req).await?;
+        let raw = if try_spans && status == 422 {
             // Fall back to core System One primitives (noul + choice) for endpoints without `spans` (e.g. TypeSafe Jev).
+            self.spans_supported.store(false, Ordering::Relaxed);
             let fallback = build_request(&self.settings.model, trimmed, &candidates, false);
             let (fb_status, fb_raw) = self.post_decision(profile, &fallback).await?;
             if !(200..300).contains(&fb_status) {
@@ -341,11 +352,20 @@ fn resolve_slot(slot: &str, candidates: &[&MemoryCandidate]) -> Option<MemoryId>
     candidates.get(idx).map(|c| c.id.clone())
 }
 
-/// Splits text into complete sentences preserving trailing punctuation so Korean/English predicates stay intact.
+/// Splits text into complete sentences preserving trailing punctuation while avoiding splits inside IPs, versions, or domains.
 fn split_sentences(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0;
+    let bytes = text.as_bytes();
     for (idx, ch) in text.char_indices() {
+        if ch == '.'
+            && idx > 0
+            && idx + 1 < bytes.len()
+            && bytes[idx - 1].is_ascii_alphanumeric()
+            && bytes[idx + 1].is_ascii_alphanumeric()
+        {
+            continue;
+        }
         if matches!(ch, '\n' | '.' | '!' | '?') {
             let end = idx + ch.len_utf8();
             let piece = text[start..end].trim();

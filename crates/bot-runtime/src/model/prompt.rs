@@ -1,6 +1,7 @@
 //! Markdown stdin conversation rendering and tool-output clipping for CLI model runners.
 
 use super::{CallEnd, ModelRequest, Role};
+use serde_json::Value;
 
 pub(crate) const INSTRUCTION: &str =
     "Read the conversation from stdin and reply to the last user message.";
@@ -9,12 +10,96 @@ pub(crate) const RESUME_INSTRUCTION: &str =
     "Continue the interrupted task and provide the final answer to the user.";
 const MAX_RESULT_CHARS: usize = 8_000;
 
-/// Truncates tool results to `MAX_RESULT_CHARS` (shared by CLI and API runners).
-pub(crate) fn clip(text: &str) -> String {
-    match text.char_indices().nth(MAX_RESULT_CHARS) {
-        Some((end, _)) => format!("{}… (truncated)", &text[..end]),
-        None => text.to_owned(),
+/// Clips plain text keeping 60% head and 40% tail so stack traces and summaries survive truncation.
+fn clip_head_tail(text: &str, max_chars: usize) -> String {
+    let total = text.chars().count();
+    if total <= max_chars {
+        return text.to_owned();
     }
+    let omitted_est = total - max_chars;
+    let marker = format!("\n… (truncated {omitted_est} chars) …\n");
+    let marker_chars = marker.chars().count();
+    if max_chars <= marker_chars + 16 {
+        let end = text
+            .char_indices()
+            .nth(max_chars.saturating_sub(1))
+            .map_or(text.len(), |(i, _)| i);
+        return format!("{}…", &text[..end]);
+    }
+    let budget = max_chars - marker_chars;
+    let head_chars = (budget * 3) / 5;
+    let tail_chars = budget - head_chars;
+    let head_end = text
+        .char_indices()
+        .nth(head_chars)
+        .map_or(text.len(), |(i, _)| i);
+    let tail_start = text
+        .char_indices()
+        .nth(total.saturating_sub(tail_chars))
+        .map_or(text.len(), |(i, _)| i)
+        .max(head_end);
+    let actual_omitted = text[head_end..tail_start].chars().count();
+    format!(
+        "{}\n… (truncated {actual_omitted} chars) …\n{}",
+        &text[..head_end],
+        &text[tail_start..]
+    )
+}
+
+fn largest_string_mut(value: &mut Value) -> Option<(&mut String, usize)> {
+    match value {
+        Value::String(s) => {
+            let len = s.chars().count();
+            Some((s, len))
+        }
+        Value::Array(items) => items
+            .iter_mut()
+            .filter_map(largest_string_mut)
+            .max_by_key(|(_, len)| *len),
+        Value::Object(map) => map
+            .values_mut()
+            .filter_map(largest_string_mut)
+            .max_by_key(|(_, len)| *len),
+        _ => None,
+    }
+}
+
+/// Truncates tool results to `MAX_RESULT_CHARS` while preserving JSON validity, metadata (`isError`), and tails.
+pub(crate) fn clip(text: &str) -> String {
+    if text.len() <= MAX_RESULT_CHARS || text.chars().count() <= MAX_RESULT_CHARS {
+        return text.to_owned();
+    }
+    if text.trim_start().starts_with('{')
+        && let Ok(mut parsed @ Value::Object(_)) = serde_json::from_str::<Value>(text)
+    {
+        for _ in 0..8 {
+            let Ok(encoded) = serde_json::to_string(&parsed) else {
+                break;
+            };
+            let current = encoded.chars().count();
+            if current <= MAX_RESULT_CHARS {
+                return encoded;
+            }
+            let excess = current - MAX_RESULT_CHARS;
+            let Some((field, field_len)) = largest_string_mut(&mut parsed) else {
+                break;
+            };
+            if field_len <= 64 {
+                break;
+            }
+            // Account for JSON escape expansion (~1.15x) so convergence completes in 1-2 passes.
+            let target = field_len
+                .saturating_sub(excess.saturating_add(excess / 6).max(64))
+                .max(64);
+            *field = clip_head_tail(field, target);
+        }
+        if let Ok(encoded) = serde_json::to_string(&parsed)
+            && encoded.chars().count() <= MAX_RESULT_CHARS
+        {
+            return encoded;
+        }
+    }
+    clip_head_tail(text, MAX_RESULT_CHARS)
 }
 
 pub(crate) fn render_stdin(request: &ModelRequest) -> String {
@@ -129,8 +214,33 @@ mod tests {
         let doc = render_stdin(&request(vec![], vec![exchange]));
         assert!(doc.contains("# Completed steps in this request\n\nChecking now\n"));
         assert!(doc.contains("- `agenda.list` args {} → result: \"€"));
-        assert!(doc.contains("… (truncated)\n"));
+        assert!(doc.contains("… (truncated "));
+        assert!(doc.contains(" chars) …"));
         assert!(doc.contains("- `agenda.delete` args {\"event\":\"e1\"} → Not executed: approval denied or blocked.\n"));
         assert!(!doc.contains(&"€".repeat(MAX_RESULT_CHARS + 1)));
+    }
+
+    #[test]
+    fn clip_preserves_json_validity_is_error_and_tail_stack_trace() {
+        let log = format!(
+            "HEADER-START\n{}\nTraceback (most recent call last):\nKeyError: 'missing_key'",
+            "line of output\n".repeat(1200)
+        );
+        let payload = serde_json::json!({
+            "content": [{"type": "text", "text": log}],
+            "isError": true,
+            "structuredContent": {"code": "E_FAIL"}
+        })
+        .to_string();
+        assert!(payload.len() > MAX_RESULT_CHARS);
+        let clipped = clip(&payload);
+        assert!(clipped.chars().count() <= MAX_RESULT_CHARS);
+        let parsed: serde_json::Value =
+            serde_json::from_str(&clipped).expect("clipped MCP payload must remain valid JSON");
+        assert_eq!(parsed["isError"], true);
+        assert_eq!(parsed["structuredContent"]["code"], "E_FAIL");
+        let text = parsed["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("HEADER-START"), "{text}");
+        assert!(text.contains("KeyError: 'missing_key'"), "{text}");
     }
 }

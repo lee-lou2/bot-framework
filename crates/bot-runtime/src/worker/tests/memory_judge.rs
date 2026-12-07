@@ -177,3 +177,80 @@ async fn skips_channels_handles_forget_and_fails_open_on_judge_errors() {
     );
     assert!(lock(&err.memory.auto_saved).is_empty());
 }
+
+#[tokio::test]
+async fn long_korean_message_recalls_memory_and_failed_turns_never_call_judge() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingJudge(Arc<AtomicUsize>);
+    impl MemoryJudge for CountingJudge {
+        fn model(&self) -> &str {
+            "d1.3-ultra"
+        }
+        fn judge<'a>(
+            &'a self,
+            _: &'a ProfileId,
+            _: &'a str,
+            _: &'a [MemoryCandidate],
+        ) -> Reply<'a, MemoryDecision> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {
+                Ok(MemoryDecision::Save {
+                    items: vec![MemoryDecisionItem {
+                        text: "Long message fact".into(),
+                        kind: MemoryKind::Fact,
+                    }],
+                    supersedes: None,
+                })
+            })
+        }
+    }
+
+    // 1. Failed turn must NOT send user input or private memories to external judge.
+    let failed_calls = Arc::new(AtomicUsize::new(0));
+    let fail_rig = rig(ScriptedModel::new(vec![Err(
+        crate::model::ModelError::Failed {
+            code: "model_error",
+            transient: false,
+        },
+    )]));
+    let fail_worker = fail_rig
+        .worker
+        .with_memory_judge(Arc::new(CountingJudge(failed_calls.clone())));
+    assert!(matches!(
+        fail_worker
+            .execute(run_with(
+                "r-fail",
+                ConversationKind::Direct,
+                "My private detail"
+            ))
+            .await,
+        Outcome::Failed(_)
+    ));
+    assert_eq!(
+        failed_calls.load(Ordering::SeqCst),
+        0,
+        "failed turns must not call external memory judge"
+    );
+
+    // 2. Successful turn with >1024-byte Korean input sanitizes query and captures post-turn.
+    let ok_calls = Arc::new(AtomicUsize::new(0));
+    let r = rig(ScriptedModel::new(vec![say("Done")]));
+    let worker = r
+        .worker
+        .with_embedder(Arc::new(StubEmbedder))
+        .with_memory_judge(Arc::new(CountingJudge(ok_calls.clone())));
+    let long_ko = "가".repeat(500);
+    assert_eq!(
+        worker
+            .execute(run_with("r-long", ConversationKind::Direct, &long_ko))
+            .await,
+        Outcome::Succeeded
+    );
+    assert_eq!(ok_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(lock(&r.memory.auto_saved).len(), 1);
+    assert!(
+        crate::worker::memory::sanitize_query(&long_ko).len()
+            <= bot_core::memory::MAX_MEMORY_QUERY_BYTES
+    );
+}

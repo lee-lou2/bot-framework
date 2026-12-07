@@ -1,6 +1,6 @@
 //! Hardened reqwest-based `RemoteWire` transport for remote Streamable HTTP MCP servers.
 use bot_broker::{
-    egress::vet_resolved,
+    egress::{vet_all, vet_resolved},
     mcp::wire::{RemoteWire, WireFail, WireMethod, WireReply, WireRequest, WireResponse},
     model::ChunkSource,
     proxy::Resolver,
@@ -23,10 +23,21 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Default idle read timeout; long tool calls supply their own total `WireRequest::timeout`.
 const READ_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Resolves `host` and returns all vetted IPs only if every resolved address passes egress policy.
+pub async fn vet_names(
+    resolver: &dyn Resolver,
+    host: &str,
+    allow_private: bool,
+) -> Option<Vec<IpAddr>> {
+    let found = resolver.resolve(host).await.ok()?;
+    vet_all(&found, allow_private)
+}
+
 /// Resolves `host` and returns one vetted IP only if every resolved address passes egress policy.
 pub async fn vet_name(resolver: &dyn Resolver, host: &str, allow_private: bool) -> Option<IpAddr> {
-    let found = resolver.resolve(host).await.ok()?;
-    vet_resolved(&found, allow_private)
+    vet_names(resolver, host, allow_private)
+        .await
+        .and_then(|list| list.into_iter().next())
 }
 
 struct Vetted {
@@ -38,8 +49,10 @@ impl Resolve for Vetted {
     fn resolve(&self, name: Name) -> Resolving {
         let (resolver, allow_private) = (Arc::clone(&self.resolver), self.allow_private);
         Box::pin(async move {
-            match vet_name(resolver.as_ref(), name.as_str(), allow_private).await {
-                Some(ip) => Ok(Box::new(std::iter::once(SocketAddr::new(ip, 0))) as Addrs),
+            match vet_names(resolver.as_ref(), name.as_str(), allow_private).await {
+                Some(ips) => {
+                    Ok(Box::new(ips.into_iter().map(|ip| SocketAddr::new(ip, 0))) as Addrs)
+                }
                 None => Err("blocked address".into()),
             }
         })

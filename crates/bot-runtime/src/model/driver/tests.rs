@@ -390,6 +390,34 @@ async fn a_failed_spawn_is_still_a_closed_failure_not_a_cancel() {
     );
 }
 
+#[test]
+fn classify_avoids_token_count_false_positives_and_recognizes_context_and_quota_limits() {
+    assert_eq!(
+        classify(
+            "Prompt is too long: 205503 tokens > 200000 maximum",
+            Some(400)
+        ),
+        ("context_limit", false)
+    );
+    assert_eq!(
+        classify("input length 185429 exceeds limit", Some(400)),
+        ("model_error", false)
+    );
+    assert_eq!(
+        classify("HTTP 429 rate limit exceeded", Some(429)),
+        ("rate_limited", true)
+    );
+    assert_eq!(
+        classify("upstream 503 service unavailable", None),
+        ("overloaded", true)
+    );
+    assert_eq!(
+        classify("insufficient_quota: credit balance too low", Some(402)),
+        ("quota_exhausted", false)
+    );
+    assert_eq!(classify("request timeout", Some(408)), ("network", true));
+}
+
 async fn run_slow(sandbox: &Slow, cancel: watch::Receiver<bool>) -> Result<Output, ModelError> {
     drive(
         sandbox,

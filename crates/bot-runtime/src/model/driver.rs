@@ -40,25 +40,64 @@ pub fn is_transient(message: &str) -> bool {
     classify(message, None).1
 }
 
+/// Matches an HTTP status code only as a standalone numeric token so token counts (e.g. `205503`) never false-match.
+fn has_status_token(text: &str, code: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut from = 0;
+    while let Some(offset) = text[from..].find(code) {
+        let start = from + offset;
+        let end = start + code.len();
+        let left_ok = start == 0 || !bytes[start - 1].is_ascii_digit();
+        let right_ok = end == bytes.len() || !bytes[end].is_ascii_digit();
+        if left_ok && right_ok {
+            return true;
+        }
+        from = start + 1;
+    }
+    false
+}
+
 /// Maps raw error text and HTTP status to a fixed `(code, transient)` pair without returning raw text.
 pub fn classify(message: &str, status: Option<u64>) -> (&'static str, bool) {
     let m = message.to_lowercase();
     if m.contains("output token maximum") {
         return ("output_limit", false);
     }
-    if status == Some(429) || m.contains("429") || m.contains("rate limit") {
+    if status == Some(413)
+        || [
+            "prompt is too long",
+            "context_length_exceeded",
+            "maximum context length",
+            "context window",
+            "request_too_large",
+        ]
+        .iter()
+        .any(|k| m.contains(k))
+    {
+        return ("context_limit", false);
+    }
+    if status == Some(402)
+        || ["insufficient_quota", "credit balance"]
+            .iter()
+            .any(|k| m.contains(k))
+    {
+        return ("quota_exhausted", false);
+    }
+    if status == Some(429) || has_status_token(&m, "429") || m.contains("rate limit") {
         return ("rate_limited", true);
     }
     let overloaded = matches!(status, Some(500 | 502 | 503 | 504 | 529))
-        || ["503", "502", "504", "529", "overloaded", "temporarily"]
+        || ["503", "502", "504", "529"]
             .iter()
-            .any(|k| m.contains(k));
+            .any(|c| has_status_token(&m, c))
+        || ["overloaded", "temporarily"].iter().any(|k| m.contains(k));
     if overloaded {
         return ("overloaded", true);
     }
-    if ["timed out", "econnreset", "socket hang up"]
-        .iter()
-        .any(|k| m.contains(k))
+    if status == Some(408)
+        || ["timed out", "econnreset", "socket hang up"]
+            .iter()
+            .any(|k| m.contains(k))
     {
         return ("network", true);
     }

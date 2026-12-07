@@ -170,3 +170,17 @@ async fn blocks_credentials_locally_and_rejects_secret_leak_or_stale_gate() {
         Err(Error::Stale)
     ));
 }
+
+#[test]
+fn split_sentences_keeps_ips_versions_and_domains_intact() {
+    let parts = split_sentences(
+        "The host is 192.168.1.10 and v2.3 runs on api.example.com. What is for lunch?",
+    );
+    assert_eq!(
+        parts,
+        vec![
+            "The host is 192.168.1.10 and v2.3 runs on api.example.com.",
+            "What is for lunch?"
+        ]
+    );
+}

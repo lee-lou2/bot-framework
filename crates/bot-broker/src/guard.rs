@@ -14,11 +14,7 @@ pub fn leaks_secret(text: &str, secrets: &[String]) -> bool {
             .any(|s| s.len() >= MIN_SECRET_LEN && text.contains(s.as_str()))
 }
 
-/// KMP substring search guaranteeing O(n+m) worst-case time on adversarial output and credential sizes.
-pub(crate) fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
-    if needle.is_empty() || needle.len() > haystack.len() {
-        return false;
-    }
+fn kmp_fail(needle: &[u8]) -> Vec<usize> {
     let mut fail = vec![0usize; needle.len()];
     let mut k = 0;
     for i in 1..needle.len() {
@@ -29,6 +25,13 @@ pub(crate) fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
             k += 1;
         }
         fail[i] = k;
+    }
+    fail
+}
+
+fn kmp_search(haystack: &[u8], needle: &[u8], fail: &[usize]) -> bool {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return false;
     }
     let mut k = 0;
     for &byte in haystack {
@@ -45,6 +48,82 @@ pub(crate) fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     false
 }
 
+/// Precompiled KMP matcher guaranteeing O(n+m) worst-case scans without per-call table allocations.
+pub(crate) struct CompiledNeedle {
+    needle: Vec<u8>,
+    fail: Vec<usize>,
+}
+
+impl CompiledNeedle {
+    pub(crate) fn new(needle: &[u8]) -> Self {
+        Self {
+            fail: kmp_fail(needle),
+            needle: needle.to_vec(),
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.needle.is_empty()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.needle.len()
+    }
+
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.needle
+    }
+
+    pub(crate) fn in_bytes(&self, haystack: &[u8]) -> bool {
+        kmp_search(haystack, &self.needle, &self.fail)
+    }
+}
+
+/// KMP substring search guaranteeing O(n+m) worst-case time on adversarial output and credential sizes.
+pub(crate) fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return false;
+    }
+    let fail = kmp_fail(needle);
+    kmp_search(haystack, needle, &fail)
+}
+
+/// Registers raw credential bytes plus newline-stripped and (when >= 4 bytes) trimmed forms so
+/// tools that `.trim()` env secrets cannot echo a trimmed credential past output scanning.
+pub(crate) fn push_credential_forms(out: &mut Vec<Vec<u8>>, raw: Vec<u8>) {
+    if raw.is_empty() {
+        return;
+    }
+    if let Ok(text) = std::str::from_utf8(&raw) {
+        let no_nl = text.trim_end_matches(['\r', '\n']);
+        if !no_nl.is_empty() && no_nl.len() != text.len() {
+            let bytes = no_nl.as_bytes().to_vec();
+            if !out.contains(&bytes) {
+                out.push(bytes);
+            }
+        }
+        let trimmed = text.trim();
+        if trimmed.len() >= 4 && trimmed.len() != text.len() && trimmed.len() != no_nl.len() {
+            let bytes = trimmed.as_bytes().to_vec();
+            if !out.contains(&bytes) {
+                out.push(bytes);
+            }
+        }
+    }
+    if !out.contains(&raw) {
+        out.push(raw);
+    }
+}
+
+/// Compiles non-empty credential values once for repeated output and JSON tree scans.
+pub(crate) fn compile_credentials(credentials: &[Vec<u8>]) -> Vec<CompiledNeedle> {
+    credentials
+        .iter()
+        .filter(|v| !v.is_empty())
+        .map(|v| CompiledNeedle::new(v))
+        .collect()
+}
+
 /// Searches raw bytes for any declared credential value (empty values are treated as unset).
 pub fn contains_credential(data: impl AsRef<[u8]>, credentials: &[Vec<u8>]) -> bool {
     let bytes = data.as_ref();
@@ -54,6 +133,10 @@ pub fn contains_credential(data: impl AsRef<[u8]>, credentials: &[Vec<u8>]) -> b
 /// Checks tool results and attachments for both token shapes and all declared credentials (including short passwords).
 pub fn blocks_output(text: &str, credentials: &[Vec<u8>]) -> bool {
     leaks_secret(text, &[]) || contains_credential(text, credentials)
+}
+
+pub(crate) fn blocks_output_compiled(text: &str, needles: &[CompiledNeedle]) -> bool {
+    leaks_secret(text, &[]) || needles.iter().any(|n| n.in_bytes(text.as_bytes()))
 }
 
 /// Conservatively masks whole whitespace-delimited words matching secret shapes before embedding in error strings.
@@ -280,5 +363,16 @@ mod tests {
                 "{secret}"
             );
         }
+    }
+
+    #[test]
+    fn push_credential_forms_blocks_trimmed_and_newline_stripped_echoes() {
+        let mut creds = Vec::new();
+        push_credential_forms(&mut creds, b"secret-token-value\r\n".to_vec());
+        push_credential_forms(&mut creds, b"  padded-secret  \n".to_vec());
+        let needles = compile_credentials(&creds);
+        assert!(blocks_output_compiled("echo secret-token-value", &needles));
+        assert!(blocks_output_compiled("echo padded-secret", &needles));
+        assert!(!blocks_output_compiled("harmless text", &needles));
     }
 }

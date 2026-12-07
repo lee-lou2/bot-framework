@@ -115,7 +115,8 @@ pub fn effective_tool(pinned: &Tool, current: &Tool) -> Result<Tool, Error> {
         && pinned.input == current.input
         && pinned.definition == current.definition
         && pinned.mcp_name == current.mcp_name
-        && pinned.env == current.env;
+        && pinned.env == current.env
+        && pinned.timeout_secs == current.timeout_secs;
     if !same_definition {
         return Err(Error::Conflict);
     }

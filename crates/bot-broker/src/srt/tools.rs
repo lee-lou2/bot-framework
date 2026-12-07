@@ -4,7 +4,8 @@
 
 use super::HostTools;
 use std::{
-    os::unix::fs::PermissionsExt,
+    io::Write,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -30,7 +31,13 @@ pub(super) fn private_dir(path: &Path) -> std::io::Result<()> {
 }
 
 pub(super) fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    std::fs::write(path, text)?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(text.as_bytes())?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
 }
 
@@ -109,6 +116,36 @@ impl Tools {
                 return false;
             }
             sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Sends `SIGKILL` to `pgid` and repeats on `Group::Alive` until the group is `Gone` or `wait` elapses.
+    /// Callers must keep the group leader unreaped while this runs so the kernel cannot recycle `pgid`.
+    pub(super) async fn kill_until_gone(&self, pgid: u32, wait: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + wait;
+        self.kill_group(pgid).await;
+        let mut pause = Duration::from_millis(5);
+        loop {
+            match self.probe(pgid).await {
+                Group::Gone => return true,
+                Group::Alive => {
+                    if tokio::time::Instant::now() >= deadline {
+                        return false;
+                    }
+                    self.kill_group(pgid).await;
+                }
+                Group::Unknown => {
+                    if tokio::time::Instant::now() >= deadline {
+                        return false;
+                    }
+                }
+            }
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            sleep(pause.min(remaining)).await;
+            pause = (pause * 2).min(Duration::from_millis(20));
         }
     }
 

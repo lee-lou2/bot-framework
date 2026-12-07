@@ -114,6 +114,8 @@ mod memory_hybrid;
 mod memory_scope;
 #[path = "suite/memory_share.rs"]
 mod memory_share;
+#[path = "suite/memory_unembedded.rs"]
+mod memory_unembedded;
 #[path = "suite/migrations.rs"]
 mod migrations;
 #[path = "suite/no_select_star.rs"]

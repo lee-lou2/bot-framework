@@ -192,10 +192,10 @@ fn system_has_a_fixed_shape_and_the_conversation_ends_with_the_input() {
     assert_eq!(
         out.system,
         "Summarize the user's tasks for today briefly.\n\n\
-         ## Current Time\n2026-11-24(Tue) 11:30 (Asia/Seoul)\n\n\
-         ## Request Context\n- channel: cli\n- origin: message\n- binding: desk\n- account: owner\n- requester: local:owner\n\n\
          ## Skills\n### agenda\nUse list to view events. Use delete only on a single event ID confirmed by the user.\n\n\
-         ## Delegation\nYou may delegate work only to direct child agents using the `delegate` tool.\n- main/research: Look up events delegated by the parent agent."
+         ## Delegation\nYou may delegate work only to direct child agents using the `delegate` tool.\n- main/research: Look up events delegated by the parent agent.\n\n\
+         ## Request Context\n- channel: cli\n- origin: message\n- binding: desk\n- account: owner\n- requester: local:owner\n\n\
+         ## Current Time\n2026-11-24(Tue) 11:30 (Asia/Seoul)"
     );
     assert_eq!(out.conversation.len(), 1);
     assert_eq!(out.conversation[0].role, Role::User);
@@ -474,4 +474,60 @@ fn bad_runs_are_rejected_and_into_request_wires_every_field() {
     );
     assert!(request.exchanges.is_empty() && request.relay.is_none() && !*request.cancel.borrow());
     drop(tx);
+}
+
+#[test]
+fn static_system_prefix_stays_byte_identical_across_timestamps_and_requests() {
+    let snap = snapshot();
+    let run1 = run_context("main", &FULL, "first question");
+    let mut run2 = run_context("main", &FULL, "second question");
+    run2.attempt.run = RunId("run-2".into());
+    let out1 = assemble(&ContextInput {
+        snapshot: &snap,
+        run: &run1,
+        history: &[],
+        memory: &[],
+        now: UNIX_EPOCH + std::time::Duration::from_secs(1_795_487_400),
+    })
+    .unwrap();
+    let out2 = assemble(&ContextInput {
+        snapshot: &snap,
+        run: &run2,
+        history: &[],
+        memory: &[],
+        now: UNIX_EPOCH + std::time::Duration::from_secs(1_795_487_460),
+    })
+    .unwrap();
+    let (static1, dyn1) = split_system_prefix(&out1.system);
+    let (static2, dyn2) = split_system_prefix(&out2.system);
+    assert_eq!(
+        static1, static2,
+        "static prefix must stay KV-cache invariant"
+    );
+    assert!(static1.contains("## Skills") && static1.contains("## Delegation"));
+    assert!(dyn1.unwrap().contains("## Current Time"));
+    assert_ne!(dyn1, dyn2);
+}
+
+#[test]
+fn oversized_korean_reply_clips_cleanly_without_orphaning_preceding_user_turn() {
+    let snap = snapshot();
+    let run = run_context("main", &FULL, "follow-up");
+    let user_big = "질".repeat(10_000); // 30 KiB UTF-8
+    let reply_big = "답".repeat(12_000); // 36 KiB UTF-8 (MAX_ANSWER_CHARS)
+    let history = [
+        Turn {
+            from: Some(PrincipalId("local:owner".into())),
+            text: user_big,
+        },
+        Turn {
+            from: None,
+            text: reply_big,
+        },
+    ];
+    let out = build(&snap, &run, &history, &[]);
+    let roles: Vec<Role> = out.conversation.iter().map(|m| m.role).collect();
+    assert_eq!(roles, [Role::User, Role::Assistant, Role::User]);
+    let total: usize = out.conversation.iter().map(|m| m.text.len()).sum();
+    assert!(total <= MAX_HISTORY_BYTES + "follow-up".len());
 }

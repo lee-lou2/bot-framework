@@ -551,3 +551,31 @@ async fn a_stale_process_leaves_the_card_untouched_and_does_not_ack() {
     assert!(rig.slack.until(|s| s.acks() == ["B1"]).await);
     assert_eq!(rig.broker.decisions().len(), 1);
 }
+
+#[tokio::test]
+async fn threaded_approval_button_includes_thread_ts_in_ephemeral_notice() {
+    let rig = rig_with(vec![personal()], default_secrets(), host(""), |_| {}).await;
+    assert!(rig.slack.connected().await);
+    rig.ledger
+        .put("n-thr", "personal", ApprovalState::Pending, &card_json());
+    let threaded = serde_json::json!({
+        "envelope_id": "T1",
+        "type": "interactive",
+        "payload": {
+            "type": "block_actions",
+            "team": {"id": "T1"},
+            "user": {"id": "U999"},
+            "channel": {"id": "C1"},
+            "message": {"ts": "5.5", "thread_ts": "4.0"},
+            "actions": [{"action_id": "bot_approve", "value": "n-thr"}]
+        }
+    });
+    rig.slack.push(threaded).await;
+    assert!(
+        rig.slack
+            .until(|s| s.calls("chat.postEphemeral").len() == 1)
+            .await
+    );
+    let call = &rig.slack.calls("chat.postEphemeral")[0];
+    assert_eq!(call.body["thread_ts"], "4.0");
+}

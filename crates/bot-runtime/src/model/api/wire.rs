@@ -186,7 +186,13 @@ pub(crate) fn conversation(request: &ModelRequest) -> Vec<Turn> {
 
 pub(crate) fn result_text(end: &CallEnd) -> (String, bool) {
     match end {
-        CallEnd::Done(result) => (clip(&result.0), false),
+        CallEnd::Done(result) => {
+            let is_error = serde_json::from_str::<Value>(&result.0)
+                .ok()
+                .and_then(|v| v.get("isError").and_then(Value::as_bool))
+                .unwrap_or(false);
+            (clip(&result.0), is_error)
+        }
         CallEnd::Failed(code) if bot_core::cli::CliRefusal::from_word(code).is_some() => {
             (code.clone(), true)
         }

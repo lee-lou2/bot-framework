@@ -12,6 +12,13 @@ where not r.private and r.state in ('ready', 'retry', 'leased')
         select 1 from bot_runs o
         where o.profile = r.profile and o.serial_key = r.serial_key and o.id <> r.id
           and o.state = 'leased'))
-order by due.ms, r.created_ms, r.id
+order by
+  case
+    when r.run_origin in ('schedule', 'wake') and due.ms > (select ms from clock) - 60000 then 1
+    else 0
+  end,
+  due.ms,
+  r.created_ms,
+  r.id
 limit 1
 for update of r skip locked

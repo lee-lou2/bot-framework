@@ -9,7 +9,7 @@ use crate::{
     canon::canonicalize,
     effects::EffectChannel,
     egress::EgressPolicy,
-    guard::blocks_output,
+    guard::{CompiledNeedle, blocks_output_compiled, compile_credentials, push_credential_forms},
     json::parse,
     mcp::{self, McpError, Session, remote::Remote, wire::RemoteWire},
     ports::{Ran, ToolJob, ToolRunner},
@@ -150,15 +150,13 @@ fn check_definition(tool: &Tool, entry: Option<&Value>, declared: &str) -> Resul
 }
 
 /// Scans decoded keys, string values, and numeric tokens so JSON escapes cannot conceal credentials.
-fn structured_blocked(value: &Value, credentials: &[Vec<u8>]) -> bool {
+fn structured_blocked(value: &Value, needles: &[CompiledNeedle]) -> bool {
     match value {
-        Value::String(text) => blocks_output(text, credentials),
-        Value::Number(number) => blocks_output(&number.to_string(), credentials),
-        Value::Array(items) => items
-            .iter()
-            .any(|item| structured_blocked(item, credentials)),
+        Value::String(text) => blocks_output_compiled(text, needles),
+        Value::Number(number) => blocks_output_compiled(&number.to_string(), needles),
+        Value::Array(items) => items.iter().any(|item| structured_blocked(item, needles)),
         Value::Object(map) => map.iter().any(|(name, item)| {
-            blocks_output(name, credentials) || structured_blocked(item, credentials)
+            blocks_output_compiled(name, needles) || structured_blocked(item, needles)
         }),
         _ => false,
     }
@@ -251,7 +249,7 @@ impl McpRunner {
                 if text.contains('\0') {
                     return Ran::NotSent;
                 }
-                credentials.push(value.0);
+                push_credential_forms(&mut credentials, value.0);
                 env.push((var.clone(), text));
             }
         }
@@ -466,10 +464,11 @@ impl McpRunner {
             Ok(output) => output,
             Err(code) => return Ran::Blocked(code),
         };
+        let needles = compile_credentials(credentials);
         let mut size = 0usize;
         for text in &output.texts {
             size += text.len();
-            if blocks_output(text, credentials) {
+            if blocks_output_compiled(text, &needles) {
                 return Ran::Blocked("result_credential");
             }
         }
@@ -478,7 +477,7 @@ impl McpRunner {
                 return Ran::Blocked("result_shape");
             };
             size += text.len();
-            if structured_blocked(structured, credentials) {
+            if structured_blocked(structured, &needles) {
                 return Ran::Blocked("result_credential");
             }
         }
@@ -488,7 +487,7 @@ impl McpRunner {
                 return Ran::Blocked("result_shape");
             };
             size += text.len();
-            if structured_blocked(marker, credentials) {
+            if structured_blocked(marker, &needles) {
                 return Ran::Blocked("result_credential");
             }
         }

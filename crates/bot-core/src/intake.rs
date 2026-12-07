@@ -135,6 +135,7 @@ pub enum NotSentReason {
     RateLimited,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DeliveryOutcome {
     Confirmed {
         receipt: String,

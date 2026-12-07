@@ -61,8 +61,11 @@ pub(super) fn reference(memory: &[MemoryHit]) -> Option<String> {
         if text.is_empty() || !seen.insert(text) {
             continue;
         }
-        if items.len() >= MAX_MEMORY_ITEMS || used + text.len() > MAX_MEMORY_BYTES {
+        if items.len() >= MAX_MEMORY_ITEMS {
             break;
+        }
+        if used + text.len() > MAX_MEMORY_BYTES {
+            continue;
         }
         used += text.len();
         items.push(item(hit, text));

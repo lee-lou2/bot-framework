@@ -129,13 +129,18 @@ fn embedded(high: u16, low: u16) -> Ipv4Addr {
     Ipv4Addr::new(a, b, c, d)
 }
 
-/// Vets resolved addresses and returns the first address to pin the connection to.
-/// Rejects empty results or any non-public address unless `allow_private` is set.
-pub fn vet_resolved(addrs: &[IpAddr], allow_private: bool) -> Option<IpAddr> {
+/// Vets all resolved addresses, rejecting empty lists or any non-public address unless `allow_private` is set.
+pub fn vet_all(addrs: &[IpAddr], allow_private: bool) -> Option<Vec<IpAddr>> {
     if addrs.is_empty() || (!allow_private && !addrs.iter().all(|ip| is_public(*ip))) {
         return None;
     }
-    addrs.first().copied()
+    Some(addrs.to_vec())
+}
+
+/// Vets resolved addresses and returns the first address to pin the connection to.
+/// Rejects empty results or any non-public address unless `allow_private` is set.
+pub fn vet_resolved(addrs: &[IpAddr], allow_private: bool) -> Option<IpAddr> {
+    vet_all(addrs, allow_private).and_then(|list| list.into_iter().next())
 }
 
 #[cfg(test)]

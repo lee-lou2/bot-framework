@@ -120,3 +120,105 @@ async fn pick_uses_the_eligibility_expression_as_an_index_bound() {
         "{plan}"
     );
 }
+
+#[tokio::test]
+async fn interactive_runs_claim_ahead_of_fresh_schedules_without_starving_aged_ones() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let sched_a = accepted(&db, "sched-a").await;
+    let sched_b = accepted(&db, "sched-b").await;
+    db.sql(&format!(
+        "update bot_runs set run_origin = 'schedule', not_before_ms = bot_now_ms() - 5000 where id in ('{}', '{}')",
+        sched_a.0, sched_b.0
+    ))
+    .await;
+    let human = accepted(&db, "human").await;
+    db.sql(&format!(
+        "update bot_runs set run_origin = 'message', not_before_ms = bot_now_ms() - 1000 where id = '{}'",
+        human.0
+    ))
+    .await;
+
+    let first = db.store.claim().await.unwrap().unwrap();
+    assert_eq!(
+        first.attempt.run, human,
+        "interactive turn must preempt fresh schedule burst"
+    );
+
+    // Backdate `sched_a` past the 60s anti-starvation threshold and enqueue another fresh human turn.
+    db.sql(&format!(
+        "update bot_runs set not_before_ms = bot_now_ms() - 65000 where id = '{}'",
+        sched_a.0
+    ))
+    .await;
+    let human2 = accepted(&db, "human-2").await;
+    db.sql(&format!(
+        "update bot_runs set run_origin = 'message', not_before_ms = bot_now_ms() - 500 where id = '{}'",
+        human2.0
+    ))
+    .await;
+    let second = db.store.claim().await.unwrap().unwrap();
+    assert_eq!(
+        second.attempt.run, sched_a,
+        "schedule waiting >60s must not starve"
+    );
+}
+
+#[tokio::test]
+async fn default_pool_sets_bounded_session_timeouts_without_overwriting_explicit_options() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let lock_to: String = sqlx::query_scalar("show lock_timeout")
+        .fetch_one(db.store.pool())
+        .await
+        .unwrap();
+    let stmt_to: String = sqlx::query_scalar("show statement_timeout")
+        .fetch_one(db.store.pool())
+        .await
+        .unwrap();
+    let idle_to: String = sqlx::query_scalar("show idle_in_transaction_session_timeout")
+        .fetch_one(db.store.pool())
+        .await
+        .unwrap();
+    assert_eq!(lock_to, "10s");
+    assert_eq!(stmt_to, "30s");
+    assert_eq!(idle_to, "1min");
+
+    // Explicit `PgConnectOptions` must not be clobbered by `after_connect`.
+    let url = std::env::var("BOT_TEST_DATABASE_URL").expect("test DB URL");
+    let opts: sqlx::postgres::PgConnectOptions = url.parse().unwrap();
+    let custom = bot_store::Store::pool_options_with(1)
+        .connect_with(opts.options([("search_path", db.schema.as_str()), ("lock_timeout", "100")]))
+        .await
+        .unwrap();
+    let custom_lock: String = sqlx::query_scalar("show lock_timeout")
+        .fetch_one(&custom)
+        .await
+        .unwrap();
+    assert_eq!(custom_lock, "100ms");
+
+    // `Store::migrate` must temporarily clear `lock_timeout` so concurrent `pg_advisory_lock`
+    // startup waits outlive `lock_timeout`, then restore both timeouts on the pooled connection.
+    use sqlx::migrate::Migrate;
+    let mut holder = db.raw().await;
+    holder.lock().await.unwrap();
+    let release = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        holder.unlock().await.unwrap();
+    });
+    let custom_store = bot_store::Store::from_pool(custom.clone(), bot_store::Config::default());
+    custom_store.migrate().await.unwrap();
+    release.await.unwrap();
+    let restored_lock: String = sqlx::query_scalar("show lock_timeout")
+        .fetch_one(&custom)
+        .await
+        .unwrap();
+    let restored_stmt: String = sqlx::query_scalar("show statement_timeout")
+        .fetch_one(&custom)
+        .await
+        .unwrap();
+    assert_eq!(restored_lock, "100ms");
+    assert_eq!(restored_stmt, "30s");
+}

@@ -363,6 +363,7 @@ fn button_clicks_use_the_installation_team_not_the_clickers() {
             channel: "C1".into(),
             user: "U2".into(),
             message_ts: "12.5".into(),
+            thread_ts: None,
             action_id: "bot_approve".into(),
             value: "nonce-1".into(),
         })

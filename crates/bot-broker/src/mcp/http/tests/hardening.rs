@@ -204,3 +204,18 @@ async fn only_a_2xx_reply_with_the_same_id_is_an_answer() {
         "{error:?}"
     );
 }
+
+#[tokio::test]
+async fn oversized_error_body_still_scans_prefix_for_exposed_secret() {
+    let mut fake = FakeMcp::new(Era::Modern, tools());
+    fake.fail = Some(("tools/call".into(), 500));
+    fake.fail_body = Some(format!("err bearer-secret-999 {}", "x".repeat(70 * 1024)));
+    let fake = Arc::new(fake);
+    let (mut http, _wire) = client(&fake, Some("bearer-secret-999"));
+    http.connect(LIMIT).await.unwrap();
+    let error = http
+        .call("get", "{}", "", Vec::new(), LIMIT)
+        .await
+        .expect_err("exposed secret");
+    assert_eq!(error, McpError::Exposed);
+}

@@ -19,6 +19,8 @@ mod cli;
 mod cli_hints;
 #[path = "suite/delivery.rs"]
 mod delivery;
+#[path = "suite/delivery_retry.rs"]
+mod delivery_retry;
 #[path = "suite/delivery_route.rs"]
 mod delivery_route;
 #[path = "suite/delivery_slack.rs"]

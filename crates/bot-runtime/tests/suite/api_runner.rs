@@ -51,7 +51,10 @@ async fn a_final_answer_travels_over_real_http_with_the_key_only_in_the_secret_h
         let messages = json["messages"].as_array().unwrap();
         match kind {
             ApiKind::Anthropic => {
-                assert_eq!(json["system"], "profile instructions");
+                let blocks = json["system"].as_array().expect("system block array");
+                assert_eq!(blocks.len(), 1);
+                assert_eq!(blocks[0]["text"], "profile instructions");
+                assert_eq!(blocks[0]["cache_control"]["type"], "ephemeral");
                 assert_eq!(messages.len(), 1);
             }
             ApiKind::OpenAi => {

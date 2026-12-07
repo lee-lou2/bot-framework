@@ -34,7 +34,7 @@ enum Verdict {
 }
 
 struct Scanner {
-    key: Vec<u8>,
+    needle: crate::guard::CompiledNeedle,
     tail: Vec<u8>,
     windows: HashMap<String, Vec<u8>>,
     /// Slots currently ending in a key prefix; raw byte tail uses `RAW`.
@@ -47,7 +47,7 @@ const RAW: &str = "\0raw";
 impl Scanner {
     fn new(key: Vec<u8>) -> Self {
         Self {
-            key,
+            needle: crate::guard::CompiledNeedle::new(&key),
             tail: Vec::new(),
             windows: HashMap::new(),
             stuck: HashSet::new(),
@@ -55,14 +55,15 @@ impl Scanner {
     }
 
     fn keep(&self, window: &[u8]) -> Vec<u8> {
-        let keep = self.key.len().saturating_sub(1).min(window.len());
+        let keep = self.needle.len().saturating_sub(1).min(window.len());
         window[window.len() - keep..].to_vec()
     }
 
     fn ends_in_key_prefix(&self, window: &[u8]) -> bool {
-        let most = self.key.len().saturating_sub(1).min(window.len());
-        let least = MIN_HOLD.min(self.key.len().saturating_sub(1)).max(1);
-        (least..=most).any(|n| window.ends_with(&self.key[..n]))
+        let key = self.needle.bytes();
+        let most = key.len().saturating_sub(1).min(window.len());
+        let least = MIN_HOLD.min(key.len().saturating_sub(1)).max(1);
+        (least..=most).any(|n| window.ends_with(&key[..n]))
     }
 
     fn mark(&mut self, slot: &str, window: &[u8]) {
@@ -74,12 +75,12 @@ impl Scanner {
     }
 
     fn check(&mut self, event: &[u8]) -> Verdict {
-        if self.key.is_empty() {
+        if self.needle.is_empty() {
             return Verdict::Clear;
         }
         let mut window = std::mem::take(&mut self.tail);
         window.extend_from_slice(event);
-        let hit = contains_bytes(&window, &self.key);
+        let hit = self.needle.in_bytes(&window);
         self.tail = self.keep(&window);
         let tail = self.tail.clone();
         self.mark(RAW, &tail);
@@ -117,8 +118,7 @@ impl Scanner {
                 items.iter().any(|item| self.walk(&child, item))
             }
             Value::Object(map) => map.iter().any(|(name, item)| {
-                contains_bytes(name.as_bytes(), &self.key)
-                    || self.walk(&format!("{path}.{name}"), item)
+                self.needle.in_bytes(name.as_bytes()) || self.walk(&format!("{path}.{name}"), item)
             }),
             _ => false,
         }
@@ -132,7 +132,7 @@ impl Scanner {
         };
         let mut window = self.windows.remove(slot).unwrap_or_default();
         window.extend_from_slice(text.as_bytes());
-        let hit = contains_bytes(&window, &self.key);
+        let hit = self.needle.in_bytes(&window);
         let kept = self.keep(&window);
         self.mark(slot, &kept);
         self.windows.insert(slot.to_owned(), kept);

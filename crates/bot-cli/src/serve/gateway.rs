@@ -21,7 +21,7 @@ use bot_core::{
     cards::CardOutbox,
     intake::{Outbox, PrivateCall, PrivateDecision, PrivateIntake},
     ledger::{CallLedger, PrivateLedger},
-    port::{Broker, EffectJournal, Error, Reply, RunAdmin, RunStore},
+    port::{Broker, EffectJournal, Error, Gateway, Reply, RunAdmin, RunStore},
     profile::{Adapter, ProfileBundles, ProfileCatalog},
     slack::BotThreads,
     trace::Tracer,
@@ -127,13 +127,26 @@ impl PrivateIntake for Held {
     }
 }
 
+struct DeliveryNudge(Vec<Arc<Deliverer>>);
+
+impl Gateway for DeliveryNudge {
+    fn deliver(&self, run: bot_core::id::RunId, profile: bot_core::id::ProfileId) -> Reply<'_, ()> {
+        Box::pin(async move {
+            for deliverer in &self.0 {
+                let _ = deliverer.deliver(run.clone(), profile.clone()).await;
+            }
+            Ok(())
+        })
+    }
+}
+
 pub struct Prepared {
     ingress: Arc<Ingress>,
     store: Arc<Store>,
     secrets: Arc<Watched>,
     stop: CancellationToken,
-    slack: Option<Arc<SlackGateway>>,
-    telegram: Option<Arc<TelegramGateway>>,
+    slack: Option<(Arc<SlackGateway>, Arc<Deliverer>)>,
+    telegram: Option<(Arc<TelegramGateway>, Arc<Deliverer>)>,
     cli: Option<UnixListener>,
     http: Option<TcpListener>,
 }
@@ -250,19 +263,47 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
     if !(cli || http || slack || telegram) {
         eprintln!("gateway: no ingress bound (profiles define no bindings)");
     }
+    let slack = slack_gateway.map(|gw| {
+        let deliverer = Arc::new(Deliverer::new(
+            deps.store.clone() as Arc<dyn Outbox>,
+            ingress.clone(),
+            Arc::new(gw.sender()),
+        ));
+        (gw, deliverer)
+    });
+    let telegram = telegram_gateway.map(|gw| {
+        let deliverer = Arc::new(Deliverer::new(
+            deps.store.clone() as Arc<dyn Outbox>,
+            ingress.clone(),
+            Arc::new(gw.sender()),
+        ));
+        (gw, deliverer)
+    });
     Ok(Prepared {
         ingress,
         store: deps.store.clone(),
         secrets: deps.secrets.clone(),
         stop: deps.stop.clone(),
-        slack: slack_gateway,
-        telegram: telegram_gateway,
+        slack,
+        telegram,
         cli: cli_listener,
         http: http_listener,
     })
 }
 
 impl Prepared {
+    /// Returns an in-process wakeup hint for all configured push-reply deliverers (Slack/Telegram).
+    pub fn nudge(&self) -> Option<Arc<dyn Gateway>> {
+        let mut deliverers = Vec::new();
+        if let Some((_, deliverer)) = &self.slack {
+            deliverers.push(Arc::clone(deliverer));
+        }
+        if let Some((_, deliverer)) = &self.telegram {
+            deliverers.push(Arc::clone(deliverer));
+        }
+        (!deliverers.is_empty()).then(|| Arc::new(DeliveryNudge(deliverers)) as Arc<dyn Gateway>)
+    }
+
     /// Starts serving ingress; call only after active revision and seeds are committed.
     pub fn open(self, tasks: &mut JoinSet<Result<(), String>>) {
         let Self {
@@ -302,12 +343,7 @@ impl Prepared {
                     .map_err(|e| format!("HTTP gateway stopped: {e}"))
             });
         }
-        if let Some(gateway) = slack {
-            let deliverer = Deliverer::new(
-                store.clone() as Arc<dyn Outbox>,
-                ingress.clone(),
-                Arc::new(gateway.sender()),
-            );
+        if let Some((gateway, deliverer)) = slack {
             let cards = CardDeliverer::new(
                 store.clone() as Arc<dyn CardOutbox>,
                 ingress.clone(),
@@ -332,12 +368,7 @@ impl Prepared {
                 }
             });
         }
-        if let Some(gateway) = telegram {
-            let deliverer = Deliverer::new(
-                store.clone() as Arc<dyn Outbox>,
-                ingress.clone(),
-                Arc::new(gateway.sender()),
-            );
+        if let Some((gateway, deliverer)) = telegram {
             let cards =
                 TelegramCardDeliverer::new(store as Arc<dyn CardOutbox>, ingress, gateway.sender());
             tasks.spawn({

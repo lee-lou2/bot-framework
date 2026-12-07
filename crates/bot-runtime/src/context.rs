@@ -33,6 +33,8 @@ pub const MAX_KNOWLEDGE_BYTES: usize = 32 * 1024;
 pub const MAX_MEMORY_ITEMS: usize = 16;
 pub const MAX_MEMORY_BYTES: usize = 8 * 1024;
 pub const MAX_HISTORY_BYTES: usize = 64 * 1024;
+/// Caps an individual historical turn so one long reply never evicts its paired user message.
+const MAX_HISTORY_TURN_BYTES: usize = 24 * 1024;
 pub use bot_core::builtin::DELEGATE_TOOL;
 
 const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -292,13 +294,34 @@ fn delegate_tool(children: &[(AgentId, String)]) -> ToolSpec {
     }
 }
 
+fn clip_history_turn(text: &str) -> String {
+    if text.len() <= MAX_HISTORY_TURN_BYTES {
+        return text.to_owned();
+    }
+    const MARKER: &str = "\n… (earlier turn clipped) …\n";
+    let budget = MAX_HISTORY_TURN_BYTES.saturating_sub(MARKER.len());
+    let head_budget = (budget * 3) / 5;
+    let tail_budget = budget - head_budget;
+    let mut head_end = head_budget.min(text.len());
+    while head_end > 0 && !text.is_char_boundary(head_end) {
+        head_end -= 1;
+    }
+    let mut tail_start = text.len().saturating_sub(tail_budget).max(head_end);
+    while tail_start < text.len() && !text.is_char_boundary(tail_start) {
+        tail_start += 1;
+    }
+    format!("{}{MARKER}{}", &text[..head_end], &text[tail_start..])
+}
+
 fn history_messages(history: &[Turn]) -> Vec<Message> {
-    let (mut kept, mut used) = (Vec::new(), 0usize);
+    let (mut kept, mut used, mut dropped) = (Vec::new(), 0usize, false);
     for turn in history.iter().rev() {
-        if used + turn.text.len() > MAX_HISTORY_BYTES {
+        let text = clip_history_turn(&turn.text);
+        if used + text.len() > MAX_HISTORY_BYTES {
+            dropped = true;
             break;
         }
-        used += turn.text.len();
+        used += text.len();
         kept.push(Message {
             role: if turn.from.is_some() {
                 Role::User
@@ -306,11 +329,41 @@ fn history_messages(history: &[Turn]) -> Vec<Message> {
                 Role::Assistant
             },
             speaker: turn.from.clone(),
-            text: turn.text.clone(),
+            text,
         });
     }
     kept.reverse();
+    // Avoid leaving an orphaned leading assistant turn when older turns were evicted.
+    if dropped
+        && kept
+            .first()
+            .is_some_and(|first| first.role == Role::Assistant)
+    {
+        kept.remove(0);
+    }
     kept
+}
+
+/// Splits an assembled system prompt into `(static_prefix, dynamic_tail)` for KV-cache breakpoints.
+/// Dynamic sections are always appended at the tail in reverse-scannable order.
+pub(crate) fn split_system_prefix(system: &str) -> (&str, Option<&str>) {
+    let mut split = system.len();
+    for marker in [
+        "\n\n## Untrusted Reference Data\n",
+        "\n\n## Current Time\n",
+        "\n\n## Request Context\n",
+        "\n\n## Reference Documents\n",
+    ] {
+        if let Some((head, _)) = system[..split].rsplit_once(marker) {
+            split = head.len();
+        }
+    }
+    if split == 0 || split == system.len() {
+        (system, None)
+    } else {
+        // Keep the leading `\n\n` boundary stripped from the dynamic block while preserving verbatim content.
+        (&system[..split], Some(&system[split + 2..]))
+    }
 }
 
 pub fn assemble(input: &ContextInput<'_>) -> Result<Assembled, ContextError> {
@@ -363,15 +416,11 @@ pub fn assemble(input: &ContextInput<'_>) -> Result<Assembled, ContextError> {
     };
     let docs = select_knowledge(&query, &agent.knowledge);
 
+    // Order static prompt sections first for cross-turn KV-cache prefix reuse, and dynamic per-turn sections last.
     let mut sections = Vec::new();
     if !agent.instructions.trim().is_empty() {
         sections.push(agent.instructions.trim().to_owned());
     }
-    sections.push(format!(
-        "## Current Time\n{}",
-        clock(input.now, &snapshot.timezone)
-    ));
-    sections.push(request::section(snapshot, run));
     if chat.is_some() {
         sections.push(chat::NOTICE.to_owned());
     }
@@ -402,6 +451,9 @@ pub fn assemble(input: &ContextInput<'_>) -> Result<Assembled, ContextError> {
             lines.join("\n")
         ));
     }
+    if effective.contains(bot_core::builtin::MEMORY_SAVE_TOOL) {
+        sections.push(memory::TOOL_GUIDANCE.to_owned());
+    }
     if !docs.is_empty() {
         let body: Vec<String> = docs
             .iter()
@@ -409,9 +461,11 @@ pub fn assemble(input: &ContextInput<'_>) -> Result<Assembled, ContextError> {
             .collect();
         sections.push(format!("## Reference Documents\n{}", body.join("\n\n")));
     }
-    if effective.contains(bot_core::builtin::MEMORY_SAVE_TOOL) {
-        sections.push(memory::TOOL_GUIDANCE.to_owned());
-    }
+    sections.push(request::section(snapshot, run));
+    sections.push(format!(
+        "## Current Time\n{}",
+        clock(input.now, &snapshot.timezone)
+    ));
     // Keep recalled memory out of system instructions; place bodies in the untrusted user block below.
     let reference = memory::reference(input.memory);
     if reference.is_some() {

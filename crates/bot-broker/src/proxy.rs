@@ -4,24 +4,27 @@
 //! policy, and resolved public IP addresses (pinning the connection to the vetted IP). The only
 //! plain-HTTP exception is `LOCAL_HOST` for sandbox effect-ledger callbacks handled in-process.
 
-use crate::egress::{EgressPolicy, parse_target, vet_resolved};
+use crate::egress::{EgressPolicy, parse_target, vet_all};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bot_core::port::{Error, Reply};
 use std::{
+    future::poll_fn,
     io,
     net::{IpAddr, SocketAddr},
+    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
+    task::{Context, Poll},
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy_bidirectional},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
     net::{TcpListener, TcpStream},
     sync::{Semaphore, watch},
     task::JoinHandle,
-    time::{sleep, timeout},
+    time::{Instant, sleep, timeout},
 };
 
 /// Reserved `.invalid` host intercepted locally for effect-ledger callbacks; never routed externally.
@@ -67,6 +70,7 @@ impl Connector for TcpConnector {
             let stream = TcpStream::connect(addr)
                 .await
                 .map_err(|_| Error::Unavailable)?;
+            let _ = stream.set_nodelay(true);
             Ok(Box::new(stream) as Box<dyn Duplex>)
         })
     }
@@ -196,7 +200,14 @@ async fn accept_loop(
             _ = stop.changed() => return,
             accepted = listener.accept() => {
                 let Ok((client, _)) = accepted else { continue };
-                let Ok(permit) = Arc::clone(&slots).try_acquire_owned() else { continue };
+                let _ = client.set_nodelay(true);
+                let Ok(permit) = Arc::clone(&slots).try_acquire_owned() else {
+                    shared.counters.failed.fetch_add(1, Ordering::Relaxed);
+                    let _ = client.try_write(
+                        b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                    );
+                    continue;
+                };
                 let (shared, stop) = (Arc::clone(&shared), stop.clone());
                 tokio::spawn(async move {
                     serve(client, &shared, stop).await;
@@ -285,7 +296,11 @@ async fn read_head(client: &mut TcpStream) -> Option<Head> {
 
 async fn serve(mut client: TcpStream, shared: &Shared, mut stop: watch::Receiver<bool>) {
     let c = &shared.counters;
-    let Ok(Some(head)) = timeout(shared.cfg.head_timeout, read_head(&mut client)).await else {
+    let head = tokio::select! {
+        _ = stop.changed() => return,
+        res = timeout(shared.cfg.head_timeout, read_head(&mut client)) => res,
+    };
+    let Ok(Some(head)) = head else {
         c.malformed.fetch_add(1, Ordering::Relaxed);
         return reply(&mut client, "400 Bad Request", "").await;
     };
@@ -318,21 +333,32 @@ async fn serve(mut client: TcpStream, shared: &Shared, mut stop: watch::Receiver
         c.policy.fetch_add(1, Ordering::Relaxed);
         return reply(&mut client, "403 Forbidden", "").await;
     }
-    let dest = if let Some(&addr) = shared.cfg.private_routes.get(&(host.clone(), port)) {
-        addr
-    } else {
-        let Ok(resolved) = shared.resolver.resolve(&host).await else {
-            c.failed.fetch_add(1, Ordering::Relaxed);
-            return reply(&mut client, "502 Bad Gateway", "").await;
+    let deadline = Instant::now() + shared.cfg.connect_timeout;
+    let dests: Vec<SocketAddr> =
+        if let Some(&addr) = shared.cfg.private_routes.get(&(host.clone(), port)) {
+            vec![addr]
+        } else {
+            let resolved = tokio::select! {
+                _ = stop.changed() => return,
+                res = tokio::time::timeout_at(deadline, shared.resolver.resolve(&host)) => res,
+            };
+            let Ok(Ok(resolved)) = resolved else {
+                c.failed.fetch_add(1, Ordering::Relaxed);
+                return reply(&mut client, "502 Bad Gateway", "").await;
+            };
+            let Some(ips) = vet_all(&resolved, shared.cfg.allow_private) else {
+                c.address.fetch_add(1, Ordering::Relaxed);
+                return reply(&mut client, "403 Forbidden", "").await;
+            };
+            ips.into_iter()
+                .map(|ip| SocketAddr::new(ip, port))
+                .collect()
         };
-        let Some(ip) = vet_resolved(&resolved, shared.cfg.allow_private) else {
-            c.address.fetch_add(1, Ordering::Relaxed);
-            return reply(&mut client, "403 Forbidden", "").await;
-        };
-        SocketAddr::new(ip, port)
-    };
-    let connecting = shared.connector.connect(dest);
-    let Ok(Ok(mut upstream)) = timeout(shared.cfg.connect_timeout, connecting).await else {
+    let Some(mut upstream) = connect_any(&*shared.connector, &dests, deadline, &mut stop).await
+    else {
+        if *stop.borrow() {
+            return;
+        }
         c.failed.fetch_add(1, Ordering::Relaxed);
         return reply(&mut client, "502 Bad Gateway", "").await;
     };
@@ -347,11 +373,112 @@ async fn serve(mut client: TcpStream, shared: &Shared, mut stop: watch::Receiver
     }
     c.tunnels.fetch_add(1, Ordering::Relaxed);
     tokio::select! {
-        _ = copy_bidirectional(&mut client, &mut upstream) => {}
+        _ = relay_bidirectional(&mut client, &mut upstream) => {}
         _ = stop.changed() => {}
         _ = sleep(shared.cfg.tunnel_limit) => {}
     }
     let _ = client.shutdown().await;
+}
+
+async fn connect_any(
+    connector: &dyn Connector,
+    dests: &[SocketAddr],
+    deadline: Instant,
+    stop: &mut watch::Receiver<bool>,
+) -> Option<Box<dyn Duplex>> {
+    for &dest in dests {
+        if Instant::now() >= deadline {
+            return None;
+        }
+        let attempt = tokio::select! {
+            _ = stop.changed() => return None,
+            res = tokio::time::timeout_at(deadline, connector.connect(dest)) => res,
+        };
+        if let Ok(Ok(stream)) = attempt {
+            return Some(stream);
+        }
+    }
+    None
+}
+
+/// Independent half-duplex relay: an error in one direction never aborts draining or flushing the other.
+struct Half {
+    buf: Box<[u8]>,
+    pos: usize,
+    cap: usize,
+    read_done: bool,
+    done: bool,
+}
+
+impl Half {
+    fn new() -> Self {
+        Self {
+            buf: vec![0u8; 16 * 1024].into_boxed_slice(),
+            pos: 0,
+            cap: 0,
+            read_done: false,
+            done: false,
+        }
+    }
+
+    fn poll_pump<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+        &mut self,
+        cx: &mut Context<'_>,
+        reader: &mut R,
+        writer: &mut W,
+    ) -> Poll<()> {
+        loop {
+            if self.done {
+                return Poll::Ready(());
+            }
+            while self.pos < self.cap {
+                match Pin::new(&mut *writer).poll_write(cx, &self.buf[self.pos..self.cap]) {
+                    Poll::Ready(Ok(0)) | Poll::Ready(Err(_)) => {
+                        self.done = true;
+                        return Poll::Ready(());
+                    }
+                    Poll::Ready(Ok(n)) => self.pos += n,
+                    Poll::Pending => return Poll::Pending,
+                }
+            }
+            if self.read_done {
+                match Pin::new(&mut *writer).poll_shutdown(cx) {
+                    Poll::Ready(_) => {
+                        self.done = true;
+                        return Poll::Ready(());
+                    }
+                    Poll::Pending => return Poll::Pending,
+                }
+            }
+            self.pos = 0;
+            self.cap = 0;
+            let mut rb = ReadBuf::new(&mut self.buf);
+            match Pin::new(&mut *reader).poll_read(cx, &mut rb) {
+                Poll::Ready(Ok(())) => {
+                    self.cap = rb.filled().len();
+                    if self.cap == 0 {
+                        self.read_done = true;
+                    }
+                }
+                Poll::Ready(Err(_)) => self.read_done = true,
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+    }
+}
+
+async fn relay_bidirectional(client: &mut TcpStream, upstream: &mut Box<dyn Duplex>) {
+    let (mut c_to_u, mut u_to_c) = (Half::new(), Half::new());
+    poll_fn(|cx| {
+        let a = c_to_u.poll_pump(cx, client, upstream);
+        let b = u_to_c.poll_pump(cx, upstream, client);
+        if a.is_ready() && b.is_ready() {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await;
 }
 
 async fn serve_local(

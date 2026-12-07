@@ -259,7 +259,17 @@ impl Client {
             }),
         })
     }
+}
 
+const MAX_RESP_BYTES: usize = 64 * 1024;
+const MAX_HEAD_BYTES: usize = 8 * 1024;
+
+pub(crate) struct HttpAnswer {
+    pub(crate) content_type: Option<String>,
+    pub(crate) body: Vec<u8>,
+}
+
+impl Client {
     pub(crate) async fn post(
         &self,
         t: &Target,
@@ -268,6 +278,39 @@ impl Client {
         body: &[u8],
         timeout: Duration,
     ) -> Result<(), &'static str> {
+        self.post_raw(t, content_type, headers, body, timeout)
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn post_otlp(
+        &self,
+        t: &Target,
+        content_type: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+        timeout: Duration,
+        rejected_keys: (&str, &str),
+    ) -> Result<u64, &'static str> {
+        let answer = self
+            .post_raw(t, content_type, headers, body, timeout)
+            .await?;
+        super::proto::rejected_count(
+            &answer.body,
+            answer.content_type.as_deref(),
+            rejected_keys.0,
+            rejected_keys.1,
+        )
+    }
+
+    async fn post_raw(
+        &self,
+        t: &Target,
+        content_type: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+        timeout: Duration,
+    ) -> Result<HttpAnswer, &'static str> {
         match t.scheme {
             Scheme::Http => post_plain_http(t, content_type, headers, body, timeout).await,
             Scheme::Https => {
@@ -284,7 +327,7 @@ impl Client {
         headers: &[(String, String)],
         body: &[u8],
         timeout: Duration,
-    ) -> Result<(), &'static str> {
+    ) -> Result<HttpAnswer, &'static str> {
         let Some(pair) = &self.https else {
             return Err("config");
         };
@@ -310,14 +353,33 @@ impl Client {
             .headers(map)
             .timeout(timeout)
             .body(body.to_vec());
-        match tokio::time::timeout(timeout, req.send()).await {
-            Ok(Ok(resp)) if resp.status().is_success() => Ok(()),
-            Ok(Ok(_)) => Err("status"),
-            Ok(Err(err)) if err.is_timeout() => Err("timeout"),
-            Ok(Err(err)) if err.is_connect() => Err("connect"),
-            Ok(Err(_)) => Err("io"),
-            Err(_) => Err("timeout"),
-        }
+        tokio::time::timeout(timeout, async {
+            let mut resp = match req.send().await {
+                Ok(resp) if resp.status().is_success() => resp,
+                Ok(_) => return Err("status"),
+                Err(err) if err.is_timeout() => return Err("timeout"),
+                Err(err) if err.is_connect() => return Err("connect"),
+                Err(_) => return Err("io"),
+            };
+            let content_type = resp
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            let mut out = Vec::new();
+            while let Some(chunk) = resp.chunk().await.map_err(|_| "io")? {
+                if out.len() + chunk.len() > MAX_RESP_BYTES {
+                    return Err("invalid_response");
+                }
+                out.extend_from_slice(&chunk);
+            }
+            Ok(HttpAnswer {
+                content_type,
+                body: out,
+            })
+        })
+        .await
+        .unwrap_or(Err("timeout"))
     }
 }
 
@@ -327,7 +389,7 @@ async fn post_plain_http(
     headers: &[(String, String)],
     body: &[u8],
     timeout: Duration,
-) -> Result<(), &'static str> {
+) -> Result<HttpAnswer, &'static str> {
     for (k, v) in headers {
         if !header_ok(k, v) {
             return Err("config");
@@ -352,21 +414,116 @@ async fn post_plain_http(
         head.push_str("\r\n");
         s.write_all(head.as_bytes()).await.map_err(|_| "io")?;
         s.write_all(body).await.map_err(|_| "io")?;
-        let (mut buf, mut chunk) = (Vec::new(), [0u8; 512]);
-        while !buf.windows(2).any(|w| w == b"\r\n") && buf.len() < 4096 {
+        let (mut buf, mut chunk) = (Vec::new(), [0u8; 1024]);
+        let head_end = loop {
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos;
+            }
+            if buf.len() >= MAX_HEAD_BYTES {
+                return Err("io");
+            }
             match s.read(&mut chunk).await {
                 Ok(0) | Err(_) => return Err("io"),
                 Ok(n) => buf.extend_from_slice(&chunk[..n]),
             }
+        };
+        let code = match parse_status_line(&buf[..head_end + 2]) {
+            Some(c @ 200..=299) => c,
+            Some(_) => return Err("status"),
+            None => return Err("io"),
+        };
+        let (resp_ct, content_len, chunked) = parse_resp_headers(&buf[..head_end]);
+        let mut body_buf = buf[head_end + 4..].to_vec();
+        if code == 204 || content_len == Some(0) {
+            return Ok(HttpAnswer {
+                content_type: resp_ct,
+                body: Vec::new(),
+            });
         }
-        match parse_status_line(&buf) {
-            Some(200..=299) => Ok(()),
-            Some(_) => Err("status"),
-            None => Err("io"),
+        if body_buf.len() > MAX_RESP_BYTES {
+            return Err("invalid_response");
         }
+        if let Some(expected) = content_len {
+            if expected > MAX_RESP_BYTES {
+                return Err("invalid_response");
+            }
+            while body_buf.len() < expected {
+                match s.read(&mut chunk).await {
+                    Ok(0) | Err(_) => return Err("io"),
+                    Ok(n) => {
+                        let take = n.min(expected - body_buf.len());
+                        body_buf.extend_from_slice(&chunk[..take]);
+                    }
+                }
+            }
+            body_buf.truncate(expected);
+        } else {
+            loop {
+                match s.read(&mut chunk).await {
+                    Ok(0) => break,
+                    Err(_) => return Err("io"),
+                    Ok(n) => {
+                        if body_buf.len() + n > MAX_RESP_BYTES {
+                            return Err("invalid_response");
+                        }
+                        body_buf.extend_from_slice(&chunk[..n]);
+                    }
+                }
+            }
+            if chunked {
+                body_buf = decode_chunked(&body_buf).ok_or("invalid_response")?;
+            }
+        }
+        Ok(HttpAnswer {
+            content_type: resp_ct,
+            body: body_buf,
+        })
     })
     .await
     .unwrap_or(Err("timeout"))
+}
+
+fn parse_resp_headers(head: &[u8]) -> (Option<String>, Option<usize>, bool) {
+    let text = String::from_utf8_lossy(head);
+    let (mut ct, mut len, mut chunked) = (None, None, false);
+    for line in text.split("\r\n").skip(1) {
+        let Some((name, val)) = line.split_once(':') else {
+            continue;
+        };
+        let val = val.trim();
+        if name.eq_ignore_ascii_case("content-type") {
+            ct = Some(val.to_owned());
+        } else if name.eq_ignore_ascii_case("content-length") {
+            len = val.parse::<usize>().ok();
+        } else if name.eq_ignore_ascii_case("transfer-encoding")
+            && val.to_ascii_lowercase().contains("chunked")
+        {
+            chunked = true;
+        }
+    }
+    (ct, if chunked { None } else { len }, chunked)
+}
+
+fn decode_chunked(mut raw: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    loop {
+        let end = raw.windows(2).position(|w| w == b"\r\n")?;
+        let size_line = std::str::from_utf8(&raw[..end]).ok()?;
+        let size_hex = size_line.split(';').next()?.trim();
+        let size = usize::from_str_radix(size_hex, 16).ok()?;
+        raw = &raw[end + 2..];
+        if size == 0 {
+            return Some(out);
+        }
+        if raw.len() < size + 2 || out.len() + size > MAX_RESP_BYTES {
+            return None;
+        }
+        out.extend_from_slice(&raw[..size]);
+        if &raw[size..size + 2] != b"\r\n" {
+            return None;
+        }
+        raw = &raw[size + 2..];
+    }
 }
 
 /// Parses an RFC 9112 status line (`HTTP/1.x <code>[ reason]\r\n`), allowing an empty reason phrase.
@@ -383,167 +540,4 @@ fn parse_status_line(buf: &[u8]) -> Option<u16> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn target(url: &str) -> Target {
-        Target::parse_with_default(url, "/v1/traces").expect("valid")
-    }
-
-    fn addrs(list: &[&str]) -> Option<Vec<SocketAddr>> {
-        Some(list.iter().map(|a| a.parse().expect("addr")).collect())
-    }
-
-    #[test]
-    fn http_and_https_endpoints_are_accepted_and_bad_shapes_are_refused() {
-        let t = target("http://127.0.0.1:4318/v1/traces");
-        assert_eq!(
-            (t.scheme, t.host.as_str(), t.port, t.path.as_str()),
-            (Scheme::Http, "127.0.0.1", 4318, "/v1/traces")
-        );
-        let tls = target("https://cloud.langfuse.com/api/public/otel/v1/traces");
-        assert_eq!(
-            (tls.scheme, tls.host.as_str(), tls.port, tls.path.as_str()),
-            (
-                Scheme::Https,
-                "cloud.langfuse.com",
-                443,
-                "/api/public/otel/v1/traces"
-            )
-        );
-        assert_eq!(target("https://api.smith.langchain.com").path, "/v1/traces");
-        assert_eq!(target("http://collector.internal").port, 80);
-        let v6 = target("http://[::1]:4318/x");
-        assert_eq!(
-            (v6.host.as_str(), v6.origin().as_str()),
-            ("::1", "[::1]:4318")
-        );
-        let v6_default = target("https://[::1]/v1/traces");
-        assert_eq!((v6_default.host.as_str(), v6_default.port), ("::1", 443));
-        for bad in [
-            "ftp://x",
-            "collector:4318",
-            "http://",
-            "https://",
-            "http://user:pw@collector:4318",
-            "https://key@o0.ingest.sentry.io/1",
-            "http://collector:0",
-            "http://collector:99999",
-            "http://collector:4318/v1/traces?x=1",
-            "https://collector:4318/v1/traces#frag",
-            "http://col lector:4318",
-            "http://[::1",
-            "https://[::1]garbage/v1/traces",
-            "http://a:b:4318/v1",
-            "https://[not-ipv6]:443/v1",
-            "http://[::1]:/v1",
-        ] {
-            assert!(
-                Target::parse_with_default(bad, "/v1/traces").is_err(),
-                "{bad}"
-            );
-        }
-    }
-
-    #[test]
-    fn localhost_names_are_dialed_at_loopback_without_asking_the_resolver() {
-        for url in [
-            "http://localhost:4318/v1/traces",
-            "http://LOCALHOST:4318",
-            "http://collector.localhost:4318",
-            "https://a.b.c.LocalHost:4318",
-        ] {
-            let t = target(url);
-            assert!(t.stays_local() && t.is_loopback(), "{url}");
-            assert_eq!(
-                t.dial(),
-                addrs(&["127.0.0.1:4318", "[::1]:4318"]),
-                "{url}: pinned to loopback (IPv4 first)"
-            );
-        }
-        let t = target("http://Collector.localhost:4318/x");
-        assert_eq!(t.origin(), "Collector.localhost:4318");
-    }
-
-    #[test]
-    fn ip_literals_are_dialed_exactly_as_written_and_other_names_are_left_to_the_resolver() {
-        for (url, expected) in [
-            ("http://127.0.0.1:4318", "127.0.0.1:4318"),
-            ("http://10.1.2.3:80", "10.1.2.3:80"),
-            ("http://203.0.113.7:9", "203.0.113.7:9"),
-            ("http://[::1]:4318", "[::1]:4318"),
-            ("http://[fd00::1]:4318", "[fd00::1]:4318"),
-        ] {
-            assert_eq!(target(url).dial(), addrs(&[expected]), "{url}");
-        }
-        for url in [
-            "http://collector.example.com:4318",
-            "http://otel-collector:4318",
-            "http://127.0.0.1.example.com:4318",
-            "http://notlocalhost:4318",
-            "http://localhost.example.com:4318",
-            "http://2130706433:4318",
-        ] {
-            let t = target(url);
-            assert_eq!(t.dial(), None, "{url}");
-            assert!(!t.stays_local(), "{url}");
-        }
-    }
-
-    #[test]
-    fn header_names_and_values_cannot_smuggle_lines() {
-        assert!(header_ok("Authorization", "Bearer abc"));
-        assert!(header_ok("x-api-key", "k"));
-        for (n, v) in [
-            ("", "v"),
-            ("a b", "v"),
-            ("a:b", "v"),
-            ("a", "v\r\nX: y"),
-            ("a", "v\n"),
-            ("a", "v\0"),
-            ("a", "non-ASCII-€"),
-            ("Host", "evil.example"),
-            ("Content-Type", "text/plain"),
-            ("Content-Length", "0"),
-            ("Transfer-Encoding", "chunked"),
-            ("Connection", "keep-alive"),
-        ] {
-            assert!(!header_ok(n, v), "{n:?}");
-        }
-    }
-
-    #[tokio::test]
-    async fn plain_http_accepts_status_line_without_reason_phrase_and_rejects_non_http() {
-        use tokio::net::TcpListener;
-
-        async fn send(raw_reply: &'static [u8]) -> Result<(), &'static str> {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = listener.local_addr().unwrap();
-            tokio::spawn(async move {
-                if let Ok((mut s, _)) = listener.accept().await {
-                    let mut req = [0u8; 1024];
-                    let _ = s.read(&mut req).await;
-                    let _ = s.write_all(raw_reply).await;
-                }
-            });
-            let t = Target::parse_with_default(&format!("http://{addr}/v1/traces"), "/v1/traces")
-                .unwrap();
-            post_plain_http(&t, "application/json", &[], b"{}", Duration::from_secs(5)).await
-        }
-
-        assert_eq!(
-            send(b"HTTP/1.1 200\r\nContent-Length: 0\r\n\r\n").await,
-            Ok(())
-        );
-        assert_eq!(
-            send(b"HTTP/1.1 204 \r\nContent-Length: 0\r\n\r\n").await,
-            Ok(())
-        );
-        assert_eq!(
-            send(b"HTTP/1.1 503\r\nContent-Length: 0\r\n\r\n").await,
-            Err("status")
-        );
-        assert_eq!(send(b"GARBAGE 200 OK\r\n\r\n").await, Err("io"));
-        assert_eq!(send(b"HTTP/2 200\r\n\r\n").await, Err("io"));
-    }
-}
+mod tests;

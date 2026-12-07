@@ -66,6 +66,119 @@ pub(crate) fn key_value(buf: &mut Vec<u8>, field: u32, k: &str, v: &Val) {
     });
 }
 
+fn read_varint(data: &[u8], pos: &mut usize) -> Option<u64> {
+    let (mut val, mut shift) = (0u64, 0u32);
+    for _ in 0..10 {
+        let byte = *data.get(*pos)?;
+        *pos += 1;
+        val |= u64::from(byte & 0x7f) << shift;
+        if byte < 0x80 {
+            return Some(val);
+        }
+        shift += 7;
+    }
+    None
+}
+
+fn skip_field(data: &[u8], pos: &mut usize, wire: u8) -> Option<()> {
+    match wire {
+        0 => {
+            read_varint(data, pos)?;
+        }
+        1 => {
+            *pos = pos.checked_add(8)?;
+            if *pos > data.len() {
+                return None;
+            }
+        }
+        2 => {
+            let len = usize::try_from(read_varint(data, pos)?).ok()?;
+            *pos = pos.checked_add(len)?;
+            if *pos > data.len() {
+                return None;
+            }
+        }
+        5 => {
+            *pos = pos.checked_add(4)?;
+            if *pos > data.len() {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
+fn decode_partial_proto(body: &[u8]) -> Option<u64> {
+    let mut pos = 0;
+    let mut rejected = 0u64;
+    while pos < body.len() {
+        let key = read_varint(body, &mut pos)?;
+        let (field, wire) = ((key >> 3) as u32, (key & 0x7) as u8);
+        if field == 1 && wire == 2 {
+            let len = usize::try_from(read_varint(body, &mut pos)?).ok()?;
+            let end = pos.checked_add(len)?;
+            let sub = body.get(pos..end)?;
+            pos = end;
+            let mut sub_pos = 0;
+            while sub_pos < sub.len() {
+                let skey = read_varint(sub, &mut sub_pos)?;
+                let (sfield, swire) = ((skey >> 3) as u32, (skey & 0x7) as u8);
+                if sfield == 1 && swire == 0 {
+                    let count = read_varint(sub, &mut sub_pos)?;
+                    rejected = rejected.saturating_add(if (count as i64) < 0 { 0 } else { count });
+                } else {
+                    skip_field(sub, &mut sub_pos, swire)?;
+                }
+            }
+        } else {
+            skip_field(body, &mut pos, wire)?;
+        }
+    }
+    Some(rejected)
+}
+
+fn json_u64(v: &serde_json::Value) -> Option<u64> {
+    v.as_u64()
+        .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+}
+
+/// Decodes OTLP `partial_success` rejected item count from protobuf or JSON without retaining `error_message`.
+pub(crate) fn rejected_count(
+    body: &[u8],
+    content_type: Option<&str>,
+    camel_key: &str,
+    snake_key: &str,
+) -> Result<u64, &'static str> {
+    if body.is_empty() {
+        return Ok(0);
+    }
+    let trimmed = body
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .map_or(&[][..], |i| &body[i..]);
+    if trimmed.is_empty() {
+        return Ok(0);
+    }
+    let is_json = content_type.is_some_and(|ct| ct.to_ascii_lowercase().contains("json"))
+        || trimmed.starts_with(b"{");
+    if is_json {
+        let parsed: serde_json::Value =
+            serde_json::from_slice(trimmed).map_err(|_| "invalid_response")?;
+        let Some(partial) = parsed
+            .get("partialSuccess")
+            .or_else(|| parsed.get("partial_success"))
+        else {
+            return Ok(0);
+        };
+        let Some(raw) = partial.get(camel_key).or_else(|| partial.get(snake_key)) else {
+            return Ok(0);
+        };
+        return json_u64(raw).ok_or("invalid_response");
+    }
+    decode_partial_proto(body).ok_or("invalid_response")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +233,55 @@ mod tests {
         let mut e = Vec::new();
         message(&mut e, 2, |_| {});
         assert_eq!(e, [0x12, 0x00], "empty submessage still emits length-0 tag");
+    }
+
+    #[test]
+    fn rejected_count_decodes_protobuf_json_and_ignores_error_message() {
+        assert_eq!(
+            rejected_count(b"", None, "rejectedSpans", "rejected_spans"),
+            Ok(0)
+        );
+        let mut pb = Vec::new();
+        message(&mut pb, 1, |p| {
+            number(p, 1, 3);
+            text(p, 2, "secret-token-echo");
+        });
+        assert_eq!(
+            rejected_count(
+                &pb,
+                Some("application/x-protobuf"),
+                "rejectedSpans",
+                "rejected_spans"
+            ),
+            Ok(3)
+        );
+        let js = br#"{"partialSuccess":{"rejectedLogRecords":"2","errorMessage":"nope"}}"#;
+        assert_eq!(
+            rejected_count(
+                js,
+                Some("application/json"),
+                "rejectedLogRecords",
+                "rejected_log_records"
+            ),
+            Ok(2)
+        );
+        assert_eq!(
+            rejected_count(
+                b"{}",
+                Some("application/json"),
+                "rejectedSpans",
+                "rejected_spans"
+            ),
+            Ok(0)
+        );
+        assert_eq!(
+            rejected_count(
+                b"\xff\xff\xff",
+                Some("application/x-protobuf"),
+                "rejectedSpans",
+                "rejected_spans"
+            ),
+            Err("invalid_response")
+        );
     }
 }

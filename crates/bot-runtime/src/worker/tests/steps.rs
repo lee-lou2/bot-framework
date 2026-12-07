@@ -561,3 +561,30 @@ async fn a_loop_runner_is_called_once_and_the_worker_does_not_drive_its_turns() 
     assert_eq!(state.finished[0].result, answer("CLI handled everything"));
     assert!(state.steps.is_empty() && r.broker.calls().is_empty());
 }
+
+#[tokio::test]
+async fn step_run_compacts_older_exchanges_once_on_context_limit_without_mutating_checkpoints() {
+    let huge = "x".repeat(5_000);
+    let r = rig(ScriptedModel::new(vec![
+        calls("t1", &[("c1", "agenda.list", "{}")]),
+        calls("t2", &[("c2", "agenda.list", "{}")]),
+        Err(ModelError::Failed {
+            code: "context_limit",
+            transient: false,
+        }),
+        say("Recovered after compaction"),
+    ]));
+    r.broker.script(done(&format!(r#"{{"body":"{huge}"}}"#)));
+    r.broker.script(done(r#"{"latest":true}"#));
+    assert_eq!(
+        r.worker.execute(agent_run("r-compact")).await,
+        Outcome::Succeeded
+    );
+    let state = lock(&r.runs.state);
+    assert_eq!(
+        state.finished[0].result,
+        answer("Recovered after compaction")
+    );
+    // Checkpoints still retain the original uncompacted payload from turn 0.
+    assert!(state.steps.iter().any(|s| s.body.0.contains(&huge)));
+}

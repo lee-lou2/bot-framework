@@ -1,5 +1,10 @@
 //! JSON-RPC message extraction, secret scanning, and status mapping for HTTP MCP responses.
-use crate::{guard::contains_bytes, json::parse, mcp::McpError, model::ChunkSource};
+use crate::{
+    guard::{CompiledNeedle, contains_bytes},
+    json::parse,
+    mcp::McpError,
+    model::ChunkSource,
+};
 use serde_json::Value;
 
 const MAX_ERROR_BODY: usize = 64 << 10;
@@ -46,6 +51,25 @@ pub(super) async fn read_all(body: &mut dyn ChunkSource, max: usize) -> Result<V
     }
 }
 
+/// Reads up to `max` bytes, returning `(bytes, truncated)` so oversized error bodies can still be scanned.
+async fn read_prefix(body: &mut dyn ChunkSource, max: usize) -> Result<(Vec<u8>, bool), McpError> {
+    let mut out = Vec::new();
+    loop {
+        match body.next().await {
+            Ok(Some(chunk)) => {
+                if out.len() + chunk.len() > max {
+                    let take = max.saturating_sub(out.len());
+                    out.extend_from_slice(&chunk[..take]);
+                    return Ok((out, true));
+                }
+                out.extend_from_slice(&chunk);
+            }
+            Ok(None) => return Ok((out, false)),
+            Err(_) => return Err(McpError::Io),
+        }
+    }
+}
+
 pub(super) fn holds_bytes(raw: &[u8], secret: Option<&str>) -> bool {
     secret.is_some_and(|secret| contains_bytes(raw, secret.as_bytes()))
 }
@@ -55,18 +79,19 @@ pub(super) fn holds(value: &Value, secret: Option<&str>) -> bool {
     let Some(secret) = secret else {
         return false;
     };
-    fn walk(value: &Value, secret: &[u8]) -> bool {
+    let needle = CompiledNeedle::new(secret.as_bytes());
+    fn walk(value: &Value, needle: &CompiledNeedle) -> bool {
         match value {
-            Value::String(text) => contains_bytes(text.as_bytes(), secret),
-            Value::Number(number) => contains_bytes(number.to_string().as_bytes(), secret),
-            Value::Array(items) => items.iter().any(|item| walk(item, secret)),
+            Value::String(text) => needle.in_bytes(text.as_bytes()),
+            Value::Number(number) => needle.in_bytes(number.to_string().as_bytes()),
+            Value::Array(items) => items.iter().any(|item| walk(item, needle)),
             Value::Object(map) => map
                 .iter()
-                .any(|(key, item)| contains_bytes(key.as_bytes(), secret) || walk(item, secret)),
+                .any(|(key, item)| needle.in_bytes(key.as_bytes()) || walk(item, needle)),
             _ => false,
         }
     }
-    walk(value, secret.as_bytes())
+    walk(value, &needle)
 }
 
 /// Extracts a matching JSON-RPC error (`id` equal or `null`) from a non-2xx body; fails with `Exposed` if `secret` appears.
@@ -75,11 +100,14 @@ pub(super) async fn error_message(
     id: u64,
     secret: Option<&str>,
 ) -> Result<Message, McpError> {
-    let Ok(bytes) = read_all(body, MAX_ERROR_BODY).await else {
+    let Ok((bytes, truncated)) = read_prefix(body, MAX_ERROR_BODY).await else {
         return Ok(Message::Empty);
     };
     if holds_bytes(&bytes, secret) {
         return Err(McpError::Exposed);
+    }
+    if truncated {
+        return Ok(Message::Empty);
     }
     let Some(value) = std::str::from_utf8(&bytes).ok().and_then(parse) else {
         return Ok(Message::Empty);

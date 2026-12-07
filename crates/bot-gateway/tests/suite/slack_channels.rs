@@ -395,6 +395,7 @@ async fn owner_dm_approval_cards_work_from_all_channels_binding() {
         action_id: "bot_approve".into(),
         value: "n-all-ch".into(),
         message_ts: ts,
+        thread_ts: None,
     };
     let snap = bot_core::profile::ProfileCatalog::active(&*rig.catalog)
         .get(&ProfileId("personal".into()))

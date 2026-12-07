@@ -165,6 +165,13 @@ fn delete_flow(request: &ModelRequest, text: &str, can_delete: bool) -> ModelSte
             target.title
         )),
         Some(DoneCall {
+            end: CallEnd::Failed(code),
+            ..
+        }) if code == "denied" => say(format!(
+            "Deletion was not approved, so '{}' was kept.",
+            target.title
+        )),
+        Some(DoneCall {
             end: CallEnd::Failed(_),
             ..
         }) => say("Could not delete the event. Please try again shortly."),
@@ -307,6 +314,9 @@ fn render_list(call: Option<&DoneCall>) -> String {
         Parsed::Text(text) => text,
         Parsed::Unavailable => match call.map(|c| &c.end) {
             Some(CallEnd::Denied) => "Permission denied to read the agenda.".into(),
+            Some(CallEnd::Failed(code)) if code == "denied" => {
+                "Permission denied to read the agenda.".into()
+            }
             _ => "Could not fetch the agenda. Please try again shortly.".into(),
         },
     }

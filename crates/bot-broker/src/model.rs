@@ -443,15 +443,18 @@ impl ModelProxy {
 
 /// Returns true if any decoded JSON key or string value contains `key`.
 pub(crate) fn decoded_leaks(value: &Value, key: &[u8]) -> bool {
-    let hit = |text: &str| contains_credential(text.as_bytes(), &[key.to_vec()]);
-    match value {
-        Value::String(text) => hit(text),
-        Value::Array(items) => items.iter().any(|item| decoded_leaks(item, key)),
-        Value::Object(map) => map
-            .iter()
-            .any(|(name, item)| hit(name) || decoded_leaks(item, key)),
-        _ => false,
+    let needle = crate::guard::CompiledNeedle::new(key);
+    fn walk(value: &Value, needle: &crate::guard::CompiledNeedle) -> bool {
+        match value {
+            Value::String(text) => needle.in_bytes(text.as_bytes()),
+            Value::Array(items) => items.iter().any(|item| walk(item, needle)),
+            Value::Object(map) => map
+                .iter()
+                .any(|(name, item)| needle.in_bytes(name.as_bytes()) || walk(item, needle)),
+            _ => false,
+        }
     }
+    walk(value, &needle)
 }
 
 #[cfg(test)]
