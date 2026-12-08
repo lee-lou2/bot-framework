@@ -1,4 +1,4 @@
-//! Streamable-HTTP MCP relay (JSON responses only) exposing agent skill and built-in tools to the VM model CLI.
+//! Streamable-HTTP MCP relay (JSON responses, or SSE with keepalive for `tools/call`) exposing agent skill and built-in tools to the VM model CLI.
 //!
 //! - Tool names map `skill.tool` <-> `skill_tool` (Anthropic rejects `.`; skill/tool IDs forbid `_`).
 //! - Call identity derives from `_meta["claudecode/toolUseId"]` via `CallBook` so resumes reuse the same call ID.
@@ -8,6 +8,7 @@
 use super::{
     Session, Shared,
     delegate::{self, Delegated},
+    http,
     owner::revoked,
     park::ParkReason,
     refuse,
@@ -22,7 +23,8 @@ use bot_core::{
     port::Error,
 };
 use serde_json::Value;
-use tokio::sync::watch;
+use std::time::Duration;
+use tokio::{io::AsyncWriteExt, net::TcpStream, sync::watch, time::MissedTickBehavior};
 
 /// Supported MCP protocol versions (newest first); unknown versions fall back to `SUPPORTED[0]`.
 const SUPPORTED: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -83,7 +85,11 @@ fn mcp_result(payload: &str) -> String {
     serde_json::to_string(&ToolOutput::from_payload(payload)).expect("JSON tool output")
 }
 
+const SSE_HEAD: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream; charset=utf-8\r\ncache-control: no-cache\r\nconnection: close\r\ntransfer-encoding: chunked\r\n\r\n";
+const SSE_KEEPALIVE: &[u8] = b": keepalive\n\n";
+
 /// Processes one JSON-RPC request and returns `(http_status, body)`; notifications return `202` with an empty body.
+#[cfg(test)]
 pub(super) async fn handle(
     shared: &Shared,
     session: &Session,
@@ -104,7 +110,21 @@ pub(super) async fn handle(
         return (202, Vec::new());
     };
     let params = frame.get("params");
-    let reply = match method {
+    (
+        200,
+        dispatch(shared, session, gone, method, id, params).await,
+    )
+}
+
+async fn dispatch(
+    shared: &Shared,
+    session: &Session,
+    gone: &watch::Receiver<bool>,
+    method: &str,
+    id: &Value,
+    params: Option<&Value>,
+) -> Vec<u8> {
+    match method {
         "initialize" => {
             let asked = params
                 .and_then(|p| p.get("protocolVersion"))
@@ -123,8 +143,92 @@ pub(super) async fn handle(
         "tools/list" => tools_list(shared, session, id).await,
         "tools/call" => tools_call(shared, session, gone, id, params).await,
         _ => rpc_error(id, -32601, "method not found"),
+    }
+}
+
+/// Processes one JSON-RPC request and writes either a JSON response or, when the client accepts
+/// `text/event-stream` on `tools/call`, an SSE stream with periodic keepalive comments so HTTP
+/// clients do not time out while waiting for long-running tools.
+pub(super) async fn serve(
+    client: &mut TcpStream,
+    shared: &Shared,
+    session: &Session,
+    gone: &watch::Receiver<bool>,
+    body: &[u8],
+    stream_calls: bool,
+) {
+    let write_timeout = shared.cfg.write_timeout;
+    let Some(Value::Object(frame)) = std::str::from_utf8(body).ok().and_then(parse) else {
+        let err = rpc_error(&Value::Null, -32700, "parse error");
+        return http::write_response(client, 400, "application/json", &err, write_timeout).await;
     };
-    (200, reply)
+    let Some(method) = frame.get("method").and_then(Value::as_str) else {
+        return http::write_response(client, 202, "application/json", &[], write_timeout).await;
+    };
+    let Some(id) = frame
+        .get("id")
+        .filter(|id| id.is_string() || id.is_number())
+    else {
+        return http::write_response(client, 202, "application/json", &[], write_timeout).await;
+    };
+    let params = frame.get("params");
+    if stream_calls && method == "tools/call" {
+        return serve_call_sse(client, shared, session, gone, id, params).await;
+    }
+    let reply = dispatch(shared, session, gone, method, id, params).await;
+    http::write_response(client, 200, "application/json", &reply, write_timeout).await;
+}
+
+/// Streams a `tools/call` response over SSE, keeping the socket active with `: keepalive` comments.
+/// Once `tools_call` begins, client disconnects stop writes but let the broker finish committing
+/// the call outcome so started calls are never abandoned mid-flight.
+async fn serve_call_sse(
+    client: &mut TcpStream,
+    shared: &Shared,
+    session: &Session,
+    gone: &watch::Receiver<bool>,
+    id: &Value,
+    params: Option<&Value>,
+) {
+    let write_timeout = shared.cfg.write_timeout;
+    if !http::write_all(client, SSE_HEAD, write_timeout).await
+        || !http::write_chunk(client, SSE_KEEPALIVE, write_timeout).await
+    {
+        return;
+    }
+    let period = shared.cfg.mcp_keepalive.max(Duration::from_millis(1));
+    let mut keepalive = tokio::time::interval(period);
+    keepalive.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    keepalive.tick().await;
+    let call = tools_call(shared, session, gone, id, params);
+    tokio::pin!(call);
+    let mut open = true;
+    let reply = loop {
+        if !open {
+            break call.await;
+        }
+        tokio::select! {
+            biased;
+            reply = &mut call => break reply,
+            _ = keepalive.tick() => {
+                if !http::write_chunk(client, SSE_KEEPALIVE, write_timeout).await {
+                    open = false;
+                }
+            }
+        }
+    };
+    if !open {
+        return;
+    }
+    debug_assert!(!reply.contains(&b'\n') && !reply.contains(&b'\r'));
+    let mut frame = Vec::with_capacity(reply.len() + 24);
+    frame.extend_from_slice(b"event: message\ndata: ");
+    frame.extend_from_slice(&reply);
+    frame.extend_from_slice(b"\n\n");
+    if http::write_chunk(client, &frame, write_timeout).await {
+        let _ = http::write_all(client, b"0\r\n\r\n", write_timeout).await;
+    }
+    let _ = client.shutdown().await;
 }
 
 async fn tools_list(shared: &Shared, session: &Session, id: &Value) -> Vec<u8> {

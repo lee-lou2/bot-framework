@@ -11,19 +11,23 @@ use super::{
 };
 use crate::{
     context::{self, Assembled, ContextError, ContextInput},
-    model::{DoneCall, Exchange, ModelError, ModelMeta, ModelRunner, ModelStep, Session},
+    model::{DoneCall, Exchange, Limits, ModelError, ModelMeta, ModelRunner, ModelStep, Session},
 };
 use bot_core::{
     attachments,
     command::{Failure, Finish, JsonPayload, RunOutcome, Step, TokenUsage},
-    id::Generation,
+    id::{AgentId, Generation},
     port::Error,
-    profile::Snapshot,
+    profile::{DEFAULT_TOOL_CALL_SECS, MAX_TOOL_CALL_SECS, Snapshot},
     state::{ConversationKind, RunContext},
     trace::{SpanKind, key, now_nano},
 };
 use serde_json::json;
-use std::{collections::HashSet, sync::Arc, time::SystemTime};
+use std::{
+    collections::HashSet,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
 const MAX_ANSWER_CHARS: usize = 12_000;
 /// Leaves room for the primary reply within the store's 16-answer cap.
@@ -71,6 +75,28 @@ fn answer(ctx: &RunContext, text: &str, mut outcome: RunOutcome, usage_whole: bo
         },
         outcome,
     )
+}
+
+/// Stretches CLI loop idle/total budgets when the agent declares tools with `timeout_secs` above the 60s default.
+fn loop_limits(base: Limits, snapshot: &Snapshot, agent: &AgentId) -> Limits {
+    let max_tool_secs = snapshot
+        .agents
+        .get(agent)
+        .into_iter()
+        .flat_map(|a| a.skills.values())
+        .flat_map(|s| s.tools.values())
+        .filter_map(|t| t.timeout_secs)
+        .max()
+        .unwrap_or(0)
+        .min(MAX_TOOL_CALL_SECS);
+    if max_tool_secs <= DEFAULT_TOOL_CALL_SECS {
+        return base;
+    }
+    let tool = Duration::from_secs(u64::from(max_tool_secs));
+    Limits {
+        idle: base.idle.max(tool + Duration::from_secs(60)),
+        total: base.total.max(tool + Duration::from_secs(300)),
+    }
 }
 
 impl Worker {
@@ -163,10 +189,11 @@ impl Worker {
                 &g.channel.name,
             )))
         });
+        let limits = loop_limits(self.cfg.limits, snapshot, &ctx.agent);
         let request = assembled.into_request(
             ctx.attempt.clone(),
             Vec::new(),
-            self.cfg.limits,
+            limits,
             control.signal(),
             grant.as_ref().map(|g| g.channel.clone()),
             session,
@@ -482,3 +509,7 @@ fn compacted_request(
         compact_assembled.into_request(attempt, compact_exchanges, limits, cancel, None, None)
     })
 }
+
+#[cfg(test)]
+#[path = "agent_tests.rs"]
+mod tests;

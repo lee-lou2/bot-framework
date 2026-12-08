@@ -111,7 +111,7 @@ async fn a_dead_leader_nobody_has_reaped_yet_does_not_keep_its_group_alive() {
         tools.probe(pgid).await == Group::Gone
     })
     .await;
-    assert!(tools.gone_within(pgid, Duration::from_secs(2)).await);
+    assert!(tools.kill_until_gone(pgid, Duration::from_secs(2)).await);
     leader.wait().unwrap();
 }
 
@@ -136,7 +136,6 @@ async fn a_live_member_keeps_the_group_alive_even_though_its_leader_is_a_zombie(
     })
     .await;
     assert_eq!(tools.probe(pgid).await, Group::Alive);
-    tools.kill_group(pgid).await;
-    assert!(tools.gone_within(pgid, Duration::from_secs(5)).await);
+    assert!(tools.kill_until_gone(pgid, Duration::from_secs(5)).await);
     leader.wait().unwrap();
 }

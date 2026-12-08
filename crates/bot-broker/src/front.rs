@@ -156,6 +156,8 @@ pub struct FrontConfig {
     pub verify_grace: Duration,
     /// Bound for persisting a completed response's observed tool plan.
     pub publish_timeout: Duration,
+    /// Keepalive comment interval for streaming `/mcp` `tools/call` SSE responses.
+    pub mcp_keepalive: Duration,
 }
 
 impl Default for FrontConfig {
@@ -169,6 +171,7 @@ impl Default for FrontConfig {
             revoke_check: Duration::from_secs(2),
             verify_grace: Duration::from_secs(10),
             publish_timeout: Duration::from_secs(15),
+            mcp_keepalive: Duration::from_secs(15),
         }
     }
 }
@@ -303,6 +306,32 @@ fn http_error(error: &Error) -> (u16, &'static str, &'static str) {
         Error::Missing => (404, "not_found_error", "missing"),
         Error::Unavailable | Error::RateLimited => (503, "overloaded_error", "unavailable"),
     }
+}
+
+fn accepts_sse(request: &Request) -> bool {
+    request
+        .headers
+        .iter()
+        .filter(|(k, _)| k == "accept")
+        .flat_map(|(_, v)| v.split(','))
+        .any(|entry| {
+            let mut parts = entry.split(';');
+            let Some(media) = parts.next() else {
+                return false;
+            };
+            if !media.trim().eq_ignore_ascii_case("text/event-stream") {
+                return false;
+            }
+            for param in parts {
+                if let Some((k, v)) = param.split_once('=')
+                    && k.trim().eq_ignore_ascii_case("q")
+                    && v.trim().parse::<f32>().is_ok_and(|q| q <= 0.0)
+                {
+                    return false;
+                }
+            }
+            true
+        })
 }
 
 fn bearer(request: &Request) -> Option<&str> {
@@ -440,13 +469,13 @@ async fn serve(mut client: TcpStream, shared: &Shared) {
         .await;
     };
     if route.1 == "/mcp" {
-        let (code, body) = mcp::handle(shared, &session, &gone, &request.body).await;
-        return write_response(
+        return mcp::serve(
             &mut client,
-            code,
-            "application/json",
-            &body,
-            cfg.write_timeout,
+            shared,
+            &session,
+            &gone,
+            &request.body,
+            accepts_sse(&request),
         )
         .await;
     }

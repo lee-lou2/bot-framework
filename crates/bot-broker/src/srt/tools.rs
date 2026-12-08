@@ -106,19 +106,6 @@ impl Tools {
         }
     }
 
-    pub(super) async fn gone_within(&self, pgid: u32, wait: Duration) -> bool {
-        let started = tokio::time::Instant::now();
-        loop {
-            if self.probe(pgid).await == Group::Gone {
-                return true;
-            }
-            if started.elapsed() >= wait {
-                return false;
-            }
-            sleep(Duration::from_millis(20)).await;
-        }
-    }
-
     /// Sends `SIGKILL` to `pgid` and repeats on `Group::Alive` until the group is `Gone` or `wait` elapses.
     /// Callers must keep the group leader unreaped while this runs so the kernel cannot recycle `pgid`.
     pub(super) async fn kill_until_gone(&self, pgid: u32, wait: Duration) -> bool {

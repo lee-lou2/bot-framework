@@ -246,3 +246,36 @@ async fn terminate_keeps_leader_unreaped_while_probing_and_stays_within_single_w
         "leader PID must still exist (pinned in kernel) while pgrep probes the group"
     );
 }
+
+#[tokio::test]
+async fn concurrent_reap_and_handle_terminate_both_succeed_without_pid_race() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sandbox = Arc::new(open(tmp.path()).await);
+    for i in 0..16 {
+        let owner = format!("race.{i}.cli-3-0");
+        let process = sandbox.spawn(spec(&owner, false)).await.unwrap();
+        let (mut read, handle) = (process.stdio.read, process.handle);
+        let term_task = tokio::spawn(async move {
+            let mut buf = [0u8; 64];
+            let _ = tokio::io::AsyncReadExt::read(&mut read, &mut buf).await;
+            handle.terminate().await
+        });
+        let reap_res = sandbox.reap(&owner).await;
+        let term_res = term_task.await.unwrap();
+        assert!(
+            reap_res.is_ok(),
+            "iter {i}: reap failed during concurrent terminate: {reap_res:?}"
+        );
+        assert!(
+            term_res.is_ok(),
+            "iter {i}: terminate failed during concurrent reap: {term_res:?}"
+        );
+    }
+    let meta = tmp.path().join("work/.srt");
+    let leftovers: Vec<_> = std::fs::read_dir(&meta)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "pid"))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover .pid files: {leftovers:?}");
+}

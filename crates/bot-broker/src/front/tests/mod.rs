@@ -6,6 +6,7 @@ mod delegate_refusal;
 mod limit_cause;
 mod limits;
 mod mcp;
+mod mcp_sse;
 mod multi_protocol;
 mod observe;
 mod refusal;

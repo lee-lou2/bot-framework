@@ -4,6 +4,7 @@
 //! `CONNECT` proxy (`parentProxy`); filesystem denies host/work roots and `/tmp/claude` (plus a
 //! Linux `bwrap` tmpfs overlay); secrets pass via `BOT_CARRY_<n>` into the child so tool env names
 //! cannot steer the launcher. Process-group exit is verified before `terminate` or `reap` succeeds.
+//! `live` and `meta_lock` are never held simultaneously and never held across `.await`.
 
 mod env;
 mod overlay;
@@ -103,6 +104,7 @@ pub struct HostTools {
 
 struct Live {
     pgid: u32,
+    name: String,
     work: PathBuf,
 }
 
@@ -112,6 +114,9 @@ pub struct SrtSandbox {
     tools: Tools,
     entropy: Arc<dyn Entropy>,
     live: Arc<Mutex<HashMap<String, Live>>>,
+    /// Serializes `.srt` metadata writes/removals with `reap` directory snapshots so concurrent
+    /// `SrtHandle::terminate` settlement cannot race `reap` into a false `Unavailable`.
+    meta_lock: Arc<Mutex<()>>,
     /// Real Linux `bwrap` wrapped per call to hide `/tmp/claude` with a read-only tmpfs (`None` on macOS).
     real_bwrap: Option<PathBuf>,
 }
@@ -186,6 +191,7 @@ impl SrtSandbox {
             tools,
             entropy,
             live: Arc::default(),
+            meta_lock: Arc::default(),
             real_bwrap,
         };
         private_dir(&sandbox.meta_dir()).map_err(|_| Error::Unavailable)?;
@@ -217,12 +223,18 @@ impl SrtSandbox {
     }
 
     /// Removes call artifacts and writes a `.done` tombstone before removing `.pid` so repeat `reap` succeeds.
-    fn settle(meta_dir: &Path, name: &str, work: &Path) {
+    fn settle(meta_lock: &Mutex<()>, meta_dir: &Path, name: &str, work: &Path) {
+        let _guard = meta_lock.lock().unwrap_or_else(|e| e.into_inner());
         let _ = std::fs::remove_dir_all(work);
         let _ = std::fs::remove_file(meta_dir.join(format!("{name}.json")));
         let _ = std::fs::remove_file(meta_dir.join(format!("{name}.bwrap")));
         let _ = write_private(&meta_dir.join(format!("{name}.done")), "done\n");
         let _ = std::fs::remove_file(meta_dir.join(format!("{name}.pid")));
+    }
+
+    fn is_settled(meta_lock: &Mutex<()>, meta_dir: &Path, name: &str) -> bool {
+        let _guard = meta_lock.lock().unwrap_or_else(|e| e.into_inner());
+        meta_dir.join(format!("{name}.done")).is_file()
     }
 
     pub fn update_servers(&self, next: BTreeMap<String, ServerCommand>) {
@@ -287,8 +299,11 @@ impl SrtSandbox {
         }
         write_private(&settings_path, &value.to_string()).map_err(|_| Error::Unavailable)?;
         // Record spawn intent first so crashing before writing the PGID fails `reap` closed.
-        write_private(&meta, &format!("pending\n{}\n", work.display()))
-            .map_err(|_| Error::Unavailable)?;
+        {
+            let _guard = self.meta_lock.lock().unwrap_or_else(|e| e.into_inner());
+            write_private(&meta, &format!("pending\n{}\n", work.display()))
+                .map_err(|_| Error::Unavailable)?;
+        }
         let mut command = Command::new(&self.cfg.binary);
         command
             .arg("--settings")
@@ -324,7 +339,7 @@ impl SrtSandbox {
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(_) => {
-                Self::settle(&meta_dir, &name, &work);
+                Self::settle(&self.meta_lock, &meta_dir, &name, &work);
                 return Err(Error::Unavailable);
             }
         };
@@ -342,7 +357,11 @@ impl SrtSandbox {
             let mut sink = [0u8; 4096];
             while matches!(stderr.read(&mut sink).await, Ok(n) if n > 0) {}
         });
-        if write_private(&meta, &format!("{pgid}\n{}\n", work.display())).is_err() {
+        let wrote_pid = {
+            let _guard = self.meta_lock.lock().unwrap_or_else(|e| e.into_inner());
+            write_private(&meta, &format!("{pgid}\n{}\n", work.display()))
+        };
+        if wrote_pid.is_err() {
             self.tools.kill_group(pgid).await;
             let _ = timeout(self.cfg.terminate_wait, child.wait()).await;
             return Err(Error::Unavailable);
@@ -351,6 +370,7 @@ impl SrtSandbox {
             spec.owner.clone(),
             Live {
                 pgid,
+                name: name.clone(),
                 work: work.clone(),
             },
         );
@@ -369,6 +389,7 @@ impl SrtSandbox {
                 meta_dir,
                 tools: self.tools.clone(),
                 live: Arc::clone(&self.live),
+                meta_lock: Arc::clone(&self.meta_lock),
                 wait: self.cfg.terminate_wait,
             }),
         })
@@ -384,6 +405,7 @@ struct SrtHandle {
     meta_dir: PathBuf,
     tools: Tools,
     live: Arc<Mutex<HashMap<String, Live>>>,
+    meta_lock: Arc<Mutex<()>>,
     wait: Duration,
 }
 
@@ -393,17 +415,18 @@ impl Handle for SrtHandle {
             let mut me = *self;
             let started = tokio::time::Instant::now();
             if me.tools.kill_until_gone(me.pgid, me.wait).await {
+                // Remove from `live` before reaping the leader so a concurrent `reap` cannot signal a recycled PGID.
+                me.live
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&me.owner);
                 // Reap the leader only after every member is gone so the kernel cannot recycle `pgid`.
                 let reap_wait = me
                     .wait
                     .saturating_sub(started.elapsed())
                     .max(Duration::from_millis(100));
                 let _ = timeout(reap_wait, me.child.wait()).await;
-                me.live
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&me.owner);
-                SrtSandbox::settle(&me.meta_dir, &me.name, &me.work);
+                SrtSandbox::settle(&me.meta_lock, &me.meta_dir, &me.name, &me.work);
                 Ok(())
             } else {
                 Err(Error::Unavailable)
@@ -436,67 +459,70 @@ impl Sandbox for SrtSandbox {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&owner);
+            let meta_dir = self.meta_dir();
             if let Some(live) = live {
-                self.tools.kill_group(live.pgid).await;
-                if !self.tools.gone_within(live.pgid, wait).await {
+                if !self.tools.kill_until_gone(live.pgid, wait).await {
                     self.live
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .insert(owner.clone(), live);
                     return Err(Error::Unavailable);
                 }
-                let _ = std::fs::remove_dir_all(&live.work);
+                Self::settle(&self.meta_lock, &meta_dir, &live.name, &live.work);
             }
             let prefix = format!("{}-", owner_prefix(&owner));
-            let entries = match std::fs::read_dir(self.meta_dir()) {
-                Ok(entries) => entries,
-                Err(_) => return Err(Error::Unavailable),
+            let (mut proved, running) = {
+                let _guard = self.meta_lock.lock().unwrap_or_else(|e| e.into_inner());
+                let entries = std::fs::read_dir(&meta_dir).map_err(|_| Error::Unavailable)?;
+                let (mut proved, mut running) = (false, Vec::new());
+                for entry in entries {
+                    let path = entry.map_err(|_| Error::Unavailable)?.path();
+                    let stem = path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or_default()
+                        .to_owned();
+                    if !is_owner_stem(&stem, &prefix) {
+                        continue;
+                    }
+                    match path.extension().and_then(|e| e.to_str()) {
+                        Some("done") => proved = true,
+                        Some("pid") => {
+                            let text =
+                                std::fs::read_to_string(&path).map_err(|_| Error::Unavailable)?;
+                            let mut lines = text.lines();
+                            let pgid: u32 = lines
+                                .next()
+                                .and_then(|l| l.parse().ok())
+                                .ok_or(Error::Unavailable)?;
+                            let work = PathBuf::from(lines.next().ok_or(Error::Unavailable)?);
+                            running.push((stem, pgid, work));
+                        }
+                        _ => {}
+                    }
+                }
+                (proved, running)
             };
-            let (mut proved, mut running) = (false, Vec::new());
-            for entry in entries {
-                let path = entry.map_err(|_| Error::Unavailable)?.path();
-                let stem = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or_default()
-                    .to_owned();
-                if !is_owner_stem(&stem, &prefix) {
-                    continue;
-                }
-                match path.extension().and_then(|e| e.to_str()) {
-                    Some("done") => proved = true,
-                    Some("pid") => running.push((stem, path)),
-                    _ => {}
-                }
-            }
-            for (stem, path) in running {
-                let text = std::fs::read_to_string(&path).map_err(|_| Error::Unavailable)?;
-                let mut lines = text.lines();
-                let pgid: u32 = lines
-                    .next()
-                    .and_then(|l| l.parse().ok())
-                    .ok_or(Error::Unavailable)?;
-                let work = PathBuf::from(lines.next().ok_or(Error::Unavailable)?);
+            for (stem, pgid, work) in running {
                 match self.tools.probe(pgid).await {
                     Group::Unknown => return Err(Error::Unavailable),
                     Group::Alive => {
                         // Guard against PID reuse by verifying the group leader's command line names our stem.
-                        let leader = self
-                            .tools
-                            .leader_command(pgid)
-                            .await
-                            .ok_or(Error::Unavailable)?;
-                        if !leader.contains(&stem) {
+                        let leader = self.tools.leader_command(pgid).await;
+                        if !leader.as_deref().is_some_and(|cmd| cmd.contains(&stem)) {
+                            if Self::is_settled(&self.meta_lock, &meta_dir, &stem) {
+                                proved = true;
+                                continue;
+                            }
                             return Err(Error::Unavailable);
                         }
-                        self.tools.kill_group(pgid).await;
-                        if !self.tools.gone_within(pgid, wait).await {
+                        if !self.tools.kill_until_gone(pgid, wait).await {
                             return Err(Error::Unavailable);
                         }
                     }
                     Group::Gone => {}
                 }
-                Self::settle(&self.meta_dir(), &stem, &work);
+                Self::settle(&self.meta_lock, &meta_dir, &stem, &work);
                 proved = true;
             }
             if proved {
