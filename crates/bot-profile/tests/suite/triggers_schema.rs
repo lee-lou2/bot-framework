@@ -1,4 +1,4 @@
-//! Invariant tests for `schemas/v1/triggers.schema.json`: schema parity with Rust validation, fixed error codes, and legacy bundle restore.
+//! Invariant tests for `schemas/v1/triggers.schema.json`: schema parity with Rust validation, fixed error codes, and bundle restore.
 
 use crate::support::{Files, append, base, check, edit, ok};
 use bot_core::{
@@ -434,13 +434,13 @@ fn schema_rejections_stay_a_subset_of_loader_rejections_and_keep_fixed_codes() {
 }
 
 #[test]
-fn legacy_v1_bundle_with_multiline_cron_preapproved_and_human_approval_restores_cleanly() {
+fn v2_bundle_with_multiline_cron_preapproved_and_human_approval_restores_cleanly() {
     use bot_core::{
         id::{ProfileId, Revision},
         port::Reply,
         profile::{ProfileBundles, ProfileCatalog},
     };
-    use bot_profile::{Limits, Registry, read_legacy_bundle};
+    use bot_profile::{Limits, Registry, read_bundle};
     use std::collections::{BTreeMap, BTreeSet};
 
     struct MemBundle(ProfileId, Revision, Vec<u8>);
@@ -463,7 +463,7 @@ fn legacy_v1_bundle_with_multiline_cron_preapproved_and_human_approval_restores_
         }
     }
 
-    // Legacy BOTPROFILE1 bundle with YAML block-scalar cron (trailing newline), preapproved, and human_approval.
+    // BOTPROFILE2 bundle with YAML block-scalar cron (trailing newline), preapproved, and human_approval.
     let yaml = "\
 version: 1
 triggers:
@@ -485,12 +485,11 @@ triggers:
     human_approval:
       approvers: [\"slack:home/U1\"]
 ";
-    let tmp = crate::support::Temp::new("trig-v1");
+    let tmp = crate::support::Temp::new("trig-v2");
     let files = replace_triggers(with_notify_and_slack(), yaml);
     crate::support::write_profile(tmp.path(), "personal", &files);
-    let (id, rev, bytes) =
-        read_legacy_bundle(&tmp.path().join("personal"), &Limits::default()).unwrap();
-    assert!(bytes.starts_with(b"BOTPROFILE1\n"));
+    let (id, rev, bytes) = read_bundle(&tmp.path().join("personal"), &Limits::default()).unwrap();
+    assert!(bytes.starts_with(b"BOTPROFILE2\n"));
 
     let store = MemBundle(id.clone(), rev.clone(), bytes);
     let registry = Registry::new();
@@ -498,7 +497,7 @@ triggers:
     let rt = tokio::runtime::Runtime::new().unwrap();
     let restored = rt
         .block_on(registry.restore(&store, &wanted, &Limits::default()))
-        .expect("legacy BOTPROFILE1 trigger bundle restore");
+        .expect("BOTPROFILE2 trigger bundle restore");
     assert_eq!(restored.len(), 1);
     let snap = registry.lookup(&id, &rev).unwrap();
     assert_eq!(

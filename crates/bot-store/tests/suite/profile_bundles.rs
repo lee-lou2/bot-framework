@@ -28,7 +28,7 @@ async fn the_first_store_time_is_stable_and_missing_bundles_have_none() {
         return;
     };
     let store = &db.store;
-    let bytes = b"BOTPROFILE1\nstamp".to_vec();
+    let bytes = b"BOTPROFILE2\nstamp".to_vec();
     let revision = sha(&bytes);
     assert_eq!(
         store.created_ms(&personal(), &revision).await.unwrap(),
@@ -73,7 +73,7 @@ async fn a_bundle_is_stored_by_its_own_hash_once_and_never_changes() {
         return;
     };
     let store = &db.store;
-    let bytes = b"BOTPROFILE1\nfirst".to_vec();
+    let bytes = b"BOTPROFILE2\nfirst".to_vec();
     let revision = sha(&bytes);
     assert_eq!(store.bundle(&personal(), &revision).await.unwrap(), None);
     store
@@ -137,7 +137,7 @@ async fn different_bytes_under_a_stored_key_are_refused_as_corruption() {
     let Some(db) = TestDb::new().await else {
         return;
     };
-    let bytes = b"BOTPROFILE1\noriginal".to_vec();
+    let bytes = b"BOTPROFILE2\noriginal".to_vec();
     let revision = sha(&bytes);
     db.sql("alter table bot_profile_bundles drop constraint bot_profile_bundles_check")
         .await;
@@ -354,7 +354,7 @@ async fn publish(
     prepared: BTreeSet<(ProfileId, Revision)>,
 ) -> Result<(), Error> {
     db.store
-        .replace_prepared(
+        .replace_live(
             active.clone(),
             Revision("set-2".into()),
             next.clone(),
@@ -418,7 +418,7 @@ async fn publishing_rechecks_the_pinned_list_under_the_active_row_lock_and_refus
 }
 
 #[tokio::test]
-async fn a_plain_replace_does_not_recheck_and_a_prepared_replace_accepts_a_superset() {
+async fn a_prepared_replace_accepts_a_superset() {
     let Some(db) = TestDb::new().await else {
         return;
     };
@@ -429,23 +429,13 @@ async fn a_plain_replace_does_not_recheck_and_a_prepared_replace_accepts_a_super
         .unwrap();
     let wide = pairs(&[("personal", "r1"), ("personal", "r2"), ("work", "r1")]);
     db.store
-        .replace_prepared(
+        .replace_live(
             db.store.current().await.unwrap(),
             Revision("set-2".into()),
             next.clone(),
             Vec::new(),
             BTreeMap::new(),
             wide,
-        )
-        .await
-        .unwrap();
-    db.store
-        .replace(
-            db.store.current().await.unwrap(),
-            Revision("set-3".into()),
-            BTreeMap::from([(personal(), Revision("r3".into()))]),
-            Vec::new(),
-            BTreeMap::new(),
         )
         .await
         .unwrap();

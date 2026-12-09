@@ -9,6 +9,5 @@ description = "Deterministic L1 hard-floor guardrails for conversational bots: a
 [dependencies]
 regex = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
 thiserror = { workspace = true }
 unicode-normalization = { workspace = true }

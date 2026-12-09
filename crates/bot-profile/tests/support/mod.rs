@@ -171,12 +171,12 @@ pub fn append(mut files: Files, path: &str, text: &str) -> Files {
     files
 }
 
-/// Encodes a `BOTPROFILE1` bundle without validation for restore-path tests.
-/// Layout: `BOTPROFILE1\n | u32 count | (u32 path_len | path | u64 len | bytes)...` sorted by path.
+/// Encodes a `BOTPROFILE2` bundle without validation for restore-path tests.
+/// Layout: `BOTPROFILE2\n | u32 count | (u32 path_len | path | u64 len | bytes)...` sorted by path.
 pub fn raw_bundle(files: &Files) -> Vec<u8> {
     let mut sorted: Vec<&(String, String)> = files.iter().collect();
     sorted.sort();
-    let mut out = b"BOTPROFILE1\n".to_vec();
+    let mut out = b"BOTPROFILE2\n".to_vec();
     out.extend_from_slice(&(sorted.len() as u32).to_be_bytes());
     for (path, text) in sorted {
         out.extend_from_slice(&(path.len() as u32).to_be_bytes());

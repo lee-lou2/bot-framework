@@ -67,8 +67,15 @@ pub struct FrontMatter<'a> {
     pub body: &'a str,
 }
 
-/// Splits leading `---` front matter; bare `---` at EOF stays plain text here for V1 `AGENT.md` compatibility.
+/// Splits leading `---` front matter from Markdown body; rejects an unclosed opening `---` fence.
 pub fn split_front_matter<'a>(path: &str, text: &'a str) -> Result<FrontMatter<'a>, Issue> {
+    if text == "---" || text == "---\r" {
+        return Err(Issue::error(
+            "front-matter-unclosed",
+            path,
+            "Front matter opened with `---` is missing a closing `---` line",
+        ));
+    }
     let Some(rest) = text
         .strip_prefix("---\n")
         .or_else(|| text.strip_prefix("---\r\n"))
@@ -132,9 +139,11 @@ mod tests {
             "front-matter-unclosed"
         );
         for bare in ["---", "---\r"] {
-            let plain = split_front_matter("a.md", bare).unwrap();
-            assert!(plain.yaml.is_none(), "{bare:?}");
-            assert_eq!(plain.body, bare, "{bare:?}");
+            assert_eq!(
+                split_front_matter("a.md", bare).unwrap_err().code,
+                "front-matter-unclosed",
+                "{bare:?}"
+            );
         }
     }
 

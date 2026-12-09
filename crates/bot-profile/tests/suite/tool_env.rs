@@ -1,4 +1,4 @@
-//! Tests for `tools.yaml` `env` and secret environment name validation, inheritance, revision binding, and legacy restore.
+//! Tests for `tools.yaml` `env` and secret environment name validation, inheritance, revision binding, and bundle restore.
 
 use crate::support::{Files, TOOLS_PATH, agent, base, check, edit, ok, raw_bundle, snapshot};
 use bot_core::{
@@ -50,7 +50,7 @@ fn chosen_names_reach_the_tool_and_its_revision_and_empty_changes_nothing() {
     assert_eq!(
         list_tool(&snapshot(&with_env("[]")), "main").revision,
         list_tool(&plain, "main").revision,
-        "empty env list keeps the legacy tool revision"
+        "empty env list keeps the baseline tool revision"
     );
     let delete = |s: &Snapshot| {
         s.agents[&agent("main")].skills["agenda"].tools[&ToolId("agenda.delete".into())]
@@ -185,10 +185,15 @@ fn rejects_reserved_and_overlong_secret_env_names() {
 }
 
 #[test]
-fn legacy_v1_bundle_with_reserved_or_overlong_secret_env_name_still_restores() {
+fn restored_v2_bundles_also_reject_reserved_and_overlong_secret_env_names() {
     let (id, limits) = (ProfileId("personal".into()), Limits::default());
     let long_name = "A".repeat(129);
-    for env_name in ["PATH", "NODE_OPTIONS", "BOT_EFFECT_URL", long_name.as_str()] {
+    for (env_name, expected) in [
+        ("PATH", "env-reserved"),
+        ("NODE_OPTIONS", "env-reserved"),
+        ("BOT_EFFECT_URL", "env-reserved"),
+        (long_name.as_str(), "schema"),
+    ] {
         let files = edit(
             base(),
             TOOLS_PATH,
@@ -197,16 +202,15 @@ fn legacy_v1_bundle_with_reserved_or_overlong_secret_env_name_still_restores() {
         );
         assert!(
             check(&files).is_err(),
-            "{env_name} must be rejected in Strict mode"
+            "{env_name} must be rejected on load"
         );
-        // Stored BOTPROFILE1 bundles must still restore; the broker blocks forbidden env names at execution time.
         let bundle = raw_bundle(&files);
-        assert!(bundle.starts_with(b"BOTPROFILE1\n"));
-        let restored = from_bundle(&bundle, &id, &revision_of(&bundle), &limits)
-            .unwrap_or_else(|e| panic!("legacy BOTPROFILE1 restore failed ({env_name}): {e:?}"));
+        assert!(bundle.starts_with(b"BOTPROFILE2\n"));
+        let issues = from_bundle(&bundle, &id, &revision_of(&bundle), &limits)
+            .expect_err(&format!("BOTPROFILE2 restore must reject {env_name}"));
         assert!(
-            list_tool(&restored, "main").secrets.contains_key(env_name),
-            "{env_name}"
+            issues.iter().any(|i| i.code == expected),
+            "{env_name}: expected {expected}, got {issues:?}"
         );
     }
 }

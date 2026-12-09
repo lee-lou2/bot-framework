@@ -29,7 +29,6 @@ mod scan;
 mod schema;
 mod schemas;
 mod snapshot;
-mod source;
 #[cfg(test)]
 mod testrand;
 mod text;
@@ -42,14 +41,11 @@ mod yaml;
 pub use bot_core::cron::Cron;
 pub use host::{HostCatalog, SlackWorkspace, TelegramBot};
 pub use issue::{Issue, Severity};
-pub use limits::{KNOWLEDGE_MAX_BYTES, KNOWLEDGE_MAX_DOCS, Limits, SKILL_MAX_BYTES};
+pub use limits::{Limits, SKILL_MAX_BYTES};
 pub use registry::{ProfileSet, Registry, Report, load};
-pub use restore::{
-    Problem, ProblemKind, RestoreFailure, Restored, read_bundle, read_legacy_bundle,
-};
+pub use restore::{Problem, ProblemKind, RestoreFailure, Restored, read_bundle};
 pub use schema::{Schema, Violation};
 pub use snapshot::{from_bundle, revision_of};
-pub use source::FsProfiles;
 pub use validator::SchemaValidator;
 pub use vocab::Problem as SchemaProblem;
 pub use yaml::parse as parse_yaml;

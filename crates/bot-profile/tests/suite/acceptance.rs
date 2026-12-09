@@ -173,7 +173,7 @@ fn validates_personal_example() {
     assert_eq!(main.knowledge.len(), 1);
     assert!(
         set.bundle(&personal())
-            .is_some_and(|b| b.starts_with(b"BOTPROFILE1\n"))
+            .is_some_and(|b| b.starts_with(b"BOTPROFILE2\n"))
     );
     // `examples/profiles` contains both `personal` and `team`.
     let shown = set.render();

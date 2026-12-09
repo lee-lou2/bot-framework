@@ -281,10 +281,6 @@ impl KnowledgeIndex {
         })
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     pub(super) fn open_ro(&self) -> Result<Connection, KnowledgeError> {
         Ok(Connection::open_with_flags(
             &self.path,

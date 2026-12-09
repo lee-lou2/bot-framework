@@ -1,10 +1,6 @@
 //! Strategy 4 (`synced_source`): SHA-256 baseline sync diffing, optimistic lock write checks, and scope enforcement.
 
-use crate::{
-    loader::{scope_allows, validate_query_scope},
-    model::*,
-    tokens::sha256_hex,
-};
+use crate::{model::*, tokens::sha256_hex};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -191,17 +187,4 @@ pub fn verify_write_precondition(
         });
     }
     Ok(())
-}
-
-/// Filters synced documents strictly by `scope_policy` for retrieval.
-pub fn filter_synced_docs<'a>(
-    spec: &CollectionSpec,
-    docs: &'a [Document],
-    scope: Option<&str>,
-) -> Result<Vec<&'a Document>, KnowledgeError> {
-    validate_query_scope(spec, scope)?;
-    Ok(docs
-        .iter()
-        .filter(|d| scope_allows(&spec.scope_policy, d.scope.as_deref(), scope))
-        .collect())
 }

@@ -60,7 +60,5 @@ impl Default for Limits {
     }
 }
 
-pub const KNOWLEDGE_MAX_DOCS: usize = 8;
-pub const KNOWLEDGE_MAX_BYTES: usize = 32 * 1024;
 /// Per-agent cap on total visible `SKILL.md` body bytes (excluding front matter).
 pub const SKILL_MAX_BYTES: usize = 64 * 1024;

@@ -40,13 +40,6 @@ pub struct ParsedAgent {
     pub memory: Vec<MemorySeed>,
 }
 
-/// `SKILL.md` parsing mode: `Legacy` restores `BOTPROFILE1` bundles without front matter stripping or the 64 KiB cap.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SkillMode {
-    Legacy,
-    Strict,
-}
-
 pub struct Parsed {
     pub profile: ProfileParts,
     pub rules: Option<String>,
@@ -54,8 +47,6 @@ pub struct Parsed {
     pub skills: Vec<Arc<Skill>>,
     /// Ordered parent-before-child.
     pub agents: Vec<ParsedAgent>,
-    /// True when any skill stripped `SKILL.md` front matter in `Strict` mode (selects `BOTPROFILE2`).
-    pub has_skill_front_matter: bool,
 }
 
 fn text_of<'a>(tree: &'a Tree, path: &str, issues: &mut Issues) -> Option<&'a str> {
@@ -94,7 +85,7 @@ pub(crate) fn yaml_of(
     found.is_empty().then_some(value)
 }
 
-/// Validates `triggers.yaml`, preserving legacy fixed codes for `preapproved`, `human_approval`, and `on.cron`.
+/// Validates `triggers.yaml`, mapping schema errors under `preapproved`, `human_approval`, and `on.cron` to fixed codes.
 fn triggers_yaml(tree: &Tree, path: &str, limits: &Limits, issues: &mut Issues) -> Option<Value> {
     let value = yaml_value(tree, path, limits, issues)?;
     let found = bundled().triggers.validate(&value);
@@ -131,11 +122,10 @@ fn trigger_schema_code(doc: &Value, pointer: &str) -> &'static str {
     "schema"
 }
 
-pub fn parse_all_with(
+pub fn parse_all(
     tree: &Tree,
     layout: &Layout,
     folder: Option<&str>,
-    mode: SkillMode,
     limits: &Limits,
     issues: &mut Issues,
 ) -> Option<Parsed> {
@@ -149,19 +139,11 @@ pub fn parse_all_with(
         .filter(|t| !t.trim().is_empty())
         .map(|t| t.trim_end().to_owned());
     let knowledge = docs(tree, &layout.knowledge, issues);
-    let mut has_skill_front_matter = false;
-    let skills = skills(
-        tree,
-        &layout.skills,
-        mode,
-        limits,
-        &mut has_skill_front_matter,
-        issues,
-    );
+    let skills = skills(tree, &layout.skills, limits, issues);
     let agents: Vec<ParsedAgent> = layout
         .agents
         .iter()
-        .filter_map(|a| agent(tree, a, mode, limits, &mut has_skill_front_matter, issues))
+        .filter_map(|a| agent(tree, a, limits, issues))
         .collect();
     if issues.error_count() > before {
         return None;
@@ -172,7 +154,6 @@ pub fn parse_all_with(
         knowledge,
         skills,
         agents,
-        has_skill_front_matter,
     })
 }
 
@@ -192,29 +173,23 @@ fn docs(tree: &Tree, paths: &[String], issues: &mut Issues) -> Vec<Document> {
 fn skills(
     tree: &Tree,
     files: &[SkillFiles],
-    mode: SkillMode,
     limits: &Limits,
-    has_skill_front_matter: &mut bool,
     issues: &mut Issues,
 ) -> Vec<Arc<Skill>> {
     files
         .iter()
-        .filter_map(|f| {
-            let (skill, has_fm) = skill_with_mode(tree, f, mode, limits, issues)?;
-            *has_skill_front_matter |= has_fm;
-            Some(skill)
-        })
+        .filter_map(|f| skill(tree, f, limits, issues))
         .collect()
 }
 
-/// Validates a single `SKILL.md` under `Strict` rules; returns `(description, body, has_front_matter)`.
+/// Validates a single `SKILL.md`, stripping optional YAML front matter and enforcing size limits.
 pub(crate) fn check_skill_md(
     skill_name: &str,
     md_path: &str,
     bytes: &[u8],
     limits: &Limits,
     issues: &mut Issues,
-) -> Option<(Option<String>, String, bool)> {
+) -> Option<(Option<String>, String)> {
     let md = match text::check_text(md_path, bytes) {
         Ok(t) => t,
         Err(issue) => {
@@ -222,27 +197,13 @@ pub(crate) fn check_skill_md(
             return None;
         }
     };
-    if md == "---" || md == "---\r" {
-        issues.error(
-            "front-matter-unclosed",
-            md_path,
-            "Front matter opened with `---` is missing a closing `---` line",
-        );
-        return None;
-    }
     let mut found = Vec::new();
     let parsed = frontmatter::parse(md_path, md, &Kind::Skill, limits, &mut found);
     issues.extend(found);
     let parsed = parsed?;
     let mut ok = true;
-    let has_front_matter = parsed.meta.is_some();
-    // Plain skills without front matter trim only trailing whitespace for byte-level V1 compatibility.
-    let body = if has_front_matter {
-        parsed.body.trim()
-    } else {
-        parsed.body.trim_end()
-    };
-    if body.trim().is_empty() {
+    let body = parsed.body.trim();
+    if body.is_empty() {
         issues.error("empty-file", md_path, "SKILL.md has no instructions");
         ok = false;
     } else if body.len() > limits.max_skill_bytes {
@@ -297,7 +258,7 @@ pub(crate) fn check_skill_md(
             ok = false;
         }
     }
-    ok.then(|| (description, body.to_owned(), has_front_matter))
+    ok.then(|| (description, body.to_owned()))
 }
 
 pub(crate) fn skill(
@@ -306,31 +267,9 @@ pub(crate) fn skill(
     limits: &Limits,
     issues: &mut Issues,
 ) -> Option<Arc<Skill>> {
-    skill_with_mode(tree, files, SkillMode::Strict, limits, issues).map(|(s, _)| s)
-}
-
-fn skill_with_mode(
-    tree: &Tree,
-    files: &SkillFiles,
-    mode: SkillMode,
-    limits: &Limits,
-    issues: &mut Issues,
-) -> Option<(Arc<Skill>, bool)> {
     let md_path = files.skill_md.as_deref()?;
-    let (description, body, has_front_matter) = match mode {
-        SkillMode::Strict => {
-            let bytes = tree.file(md_path)?;
-            check_skill_md(&files.name, md_path, bytes, limits, issues)?
-        }
-        SkillMode::Legacy => {
-            let md = text_of(tree, md_path, issues)?;
-            if md.trim().is_empty() {
-                issues.error("empty-file", md_path, "SKILL.md is empty");
-                return None;
-            }
-            (None, md.trim_end().to_owned(), false)
-        }
-    };
+    let bytes = tree.file(md_path)?;
+    let (description, body) = check_skill_md(&files.name, md_path, bytes, limits, issues)?;
     let lock = match files.lock.as_deref() {
         Some(path) if files.tools.is_none() => {
             issues.error(
@@ -348,36 +287,27 @@ fn skill_with_mode(
     };
     let tools = match files.tools.as_deref() {
         Some(path) => {
-            let schema = match mode {
-                SkillMode::Strict => &bundled().tools,
-                SkillMode::Legacy => &bundled().tools_legacy,
-            };
-            let value = yaml_of(tree, path, schema, limits, issues)?;
+            let value = yaml_of(tree, path, &bundled().tools, limits, issues)?;
             tools::parse(&value, &files.name, path, limits, lock.as_ref(), issues)?
         }
         None => Vec::new(),
     };
-    Some((
-        Arc::new(Skill {
-            name: files.name.clone(),
-            path: files.dir.clone(),
-            description,
-            instructions: Document {
-                relative_path: md_path.to_owned(),
-                text: body,
-            },
-            tools,
-        }),
-        has_front_matter,
-    ))
+    Some(Arc::new(Skill {
+        name: files.name.clone(),
+        path: files.dir.clone(),
+        description,
+        instructions: Document {
+            relative_path: md_path.to_owned(),
+            text: body,
+        },
+        tools,
+    }))
 }
 
 fn agent(
     tree: &Tree,
     files: &AgentFiles,
-    mode: SkillMode,
     limits: &Limits,
-    has_skill_front_matter: &mut bool,
     issues: &mut Issues,
 ) -> Option<ParsedAgent> {
     let id = AgentId(files.id.clone());
@@ -457,14 +387,7 @@ fn agent(
         builtin,
         tool_exposure,
         env,
-        skills: skills(
-            tree,
-            &files.skills,
-            mode,
-            limits,
-            has_skill_front_matter,
-            issues,
-        ),
+        skills: skills(tree, &files.skills, limits, issues),
         knowledge: docs(tree, &files.knowledge, issues),
         triggers,
         memory: seeds(tree, &files.memory, &id, limits, issues),

@@ -6,7 +6,6 @@ use crate::{
         Agent, Binding, Built, ProfileParts, Source, Tool, Trigger, TriggerTarget, adapter_name,
     },
     names,
-    parse::SkillMode,
 };
 use bot_core::{
     id::{AgentId, BindingId, PrincipalId},
@@ -19,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Agents = BTreeMap<AgentId, Agent>;
 
-pub fn resolve(built: &Built, mode: SkillMode, issues: &mut Issues) {
+pub fn resolve(built: &Built, issues: &mut Issues) {
     let (p, agents) = (&built.parts, &built.agents);
     let role_scopes: BTreeSet<String> = p.roles.values().flatten().cloned().collect();
     let mut universe = role_scopes.clone();
@@ -28,7 +27,7 @@ pub fn resolve(built: &Built, mode: SkillMode, issues: &mut Issues) {
     }
     bindings(p, agents, issues);
     policy(p, agents, &universe, issues);
-    tools(p, agents, &role_scopes, mode, issues);
+    tools(p, agents, &role_scopes, issues);
     tool_env(agents, issues);
     memory(p, agents, issues);
     triggers(p, agents, issues);
@@ -91,13 +90,7 @@ fn policy(p: &ProfileParts, agents: &Agents, universe: &BTreeSet<String>, issues
     }
 }
 
-fn tools(
-    p: &ProfileParts,
-    agents: &Agents,
-    role_scopes: &BTreeSet<String>,
-    mode: SkillMode,
-    issues: &mut Issues,
-) {
+fn tools(p: &ProfileParts, agents: &Agents, role_scopes: &BTreeSet<String>, issues: &mut Issues) {
     let mut seen = BTreeSet::new();
     for skill in agents.values().flat_map(|a| a.skills.iter()) {
         if !seen.insert(skill.path.clone()) {
@@ -106,8 +99,7 @@ fn tools(
         let file = format!("{}/tools.yaml", skill.path);
         for tool in &skill.tools {
             for (env, secret) in &tool.secrets {
-                // Legacy (`BOTPROFILE1`) restore allows historical keys; broker still blocks reserved env names at runtime.
-                if mode == SkillMode::Strict && forbidden_env_name(env) {
+                if forbidden_env_name(env) {
                     issues.error_at(
                         "env-reserved",
                         &file,

@@ -14,29 +14,11 @@ use bot_core::{
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-const MAGIC_V1: &[u8] = b"BOTPROFILE1\n";
-const MAGIC_V2: &[u8] = b"BOTPROFILE2\n";
-
-/// Bundle format generation controlling which `SKILL.md` parsing rules apply on restore:
-/// `V1` (`BOTPROFILE1\n`) uses legacy rules; `V2` (`BOTPROFILE2\n`) strips front matter and enforces the 64 KiB cap.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BundleFormat {
-    V1,
-    V2,
-}
-
-impl BundleFormat {
-    fn magic(self) -> &'static [u8] {
-        match self {
-            Self::V1 => MAGIC_V1,
-            Self::V2 => MAGIC_V2,
-        }
-    }
-}
+const MAGIC: &[u8] = b"BOTPROFILE2\n";
 
 /// Encodes files sorted by path as `u32 path_len | path | u64 len | bytes`.
-pub fn encode_with(tree: &Tree, format: BundleFormat) -> Vec<u8> {
-    let mut out = format.magic().to_vec();
+pub fn encode(tree: &Tree) -> Vec<u8> {
+    let mut out = MAGIC.to_vec();
     out.extend_from_slice(
         &u32::try_from(tree.files.len())
             .unwrap_or(u32::MAX)
@@ -49,11 +31,6 @@ pub fn encode_with(tree: &Tree, format: BundleFormat) -> Vec<u8> {
         out.extend_from_slice(bytes);
     }
     out
-}
-
-#[cfg(test)]
-fn encode(tree: &Tree) -> Vec<u8> {
-    encode_with(tree, BundleFormat::V1)
 }
 
 pub fn revision_of(bundle: &[u8]) -> Revision {
@@ -93,13 +70,9 @@ fn path_ok(path: &str) -> bool {
             .all(|s| s != "." && s != ".." && crate::text::name_is_clean(s))
 }
 
-/// Decodes strictly canonical bundles (ascending unique paths, no trailing bytes) under scan limits.
-pub fn decode(bundle: &[u8], limits: &Limits) -> Result<(BundleFormat, Tree), Issue> {
-    let (format, rest) = if let Some(rest) = bundle.strip_prefix(MAGIC_V2) {
-        (BundleFormat::V2, rest)
-    } else if let Some(rest) = bundle.strip_prefix(MAGIC_V1) {
-        (BundleFormat::V1, rest)
-    } else {
+/// Decodes strictly canonical `BOTPROFILE2` bundles (ascending unique paths, no trailing bytes) under scan limits.
+pub fn decode(bundle: &[u8], limits: &Limits) -> Result<Tree, Issue> {
+    let Some(rest) = bundle.strip_prefix(MAGIC) else {
         return Err(bad("not a valid profile bundle"));
     };
     let mut cur = Cursor {
@@ -150,10 +123,10 @@ pub fn decode(bundle: &[u8], limits: &Limits) -> Result<(BundleFormat, Tree), Is
     if cur.pos != rest.len() {
         return Err(bad("trailing bytes after bundle payload"));
     }
-    Ok((format, Tree { files, dirs }))
+    Ok(Tree { files, dirs })
 }
 
-/// Policy revision bound to approvals; omits `openai` and `super_admins` keys when empty to preserve legacy hashes.
+/// Policy revision bound to approvals; omits empty `openai` and `super_admins` keys so policy hashes stay stable across optional fields.
 pub fn policy_revision(built: &Built) -> Revision {
     let parts = &built.parts;
     let mut triggers = Map::new();
@@ -253,9 +226,9 @@ pub fn from_bundle(
             "bundle hash does not match recorded revision",
         )]);
     }
-    let (format, tree) = decode(bundle, limits).map_err(|i| vec![i])?;
+    let tree = decode(bundle, limits).map_err(|i| vec![i])?;
     let mut issues = Issues::new(limits.max_issues);
-    match build::build_for_bundle(format, &tree, Some(&profile.0), limits, &mut issues) {
+    match build::build(&tree, Some(&profile.0), limits, &mut issues) {
         Some(out) => Ok(out.snapshot),
         None => {
             let mut found = issues.into_vec();
@@ -277,19 +250,12 @@ mod tests {
 
     #[test]
     fn bundle_round_trips_and_is_canonical() {
-        for format in [BundleFormat::V1, BundleFormat::V2] {
-            let bundle = encode_with(&tree(), format);
-            let (got, back) = decode(&bundle, &Limits::default()).unwrap();
-            assert_eq!(got, format);
-            assert_eq!(back.files, tree().files);
-            assert_eq!(encode_with(&back, format), bundle);
-            assert_eq!(revision_of(&bundle).0.len(), 64);
-        }
-        assert_ne!(
-            revision_of(&encode_with(&tree(), BundleFormat::V1)),
-            revision_of(&encode_with(&tree(), BundleFormat::V2)),
-            "same tree with different bundle format magic must yield a different revision"
-        );
+        let bundle = encode(&tree());
+        assert!(bundle.starts_with(b"BOTPROFILE2\n"));
+        let back = decode(&bundle, &Limits::default()).unwrap();
+        assert_eq!(back.files, tree().files);
+        assert_eq!(encode(&back), bundle);
+        assert_eq!(revision_of(&bundle).0.len(), 64);
     }
 
     #[test]
@@ -297,13 +263,16 @@ mod tests {
         let limits = Limits::default();
         let good = encode(&tree());
         assert!(decode(b"nope", &limits).is_err());
+        let mut legacy = good.clone();
+        legacy.splice(0..MAGIC.len(), *b"BOTPROFILE1\n");
+        assert!(decode(&legacy, &limits).is_err());
         assert!(decode(&good[..good.len() - 1], &limits).is_err());
         let mut tail = good.clone();
         tail.push(0);
         assert!(decode(&tail, &limits).is_err());
         let evil = encode(&Tree::from_files([("../x", b"1".to_vec())]));
         assert!(decode(&evil, &limits).is_err());
-        let mut order = MAGIC_V1.to_vec();
+        let mut order = MAGIC.to_vec();
         order.extend_from_slice(&2u32.to_be_bytes());
         for p in ["b", "a"] {
             order.extend_from_slice(&1u32.to_be_bytes());
@@ -341,13 +310,13 @@ mod tests {
                 }
             }
             let outcome =
-                std::panic::catch_unwind(|| decode(&bytes, &limits).map(|(_, t)| t.files.len()));
+                std::panic::catch_unwind(|| decode(&bytes, &limits).map(|t| t.files.len()));
             assert!(outcome.is_ok(), "panic on mutated bundle: {bytes:?}");
         }
     }
 
     fn raw(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut out = MAGIC_V1.to_vec();
+        let mut out = MAGIC.to_vec();
         out.extend_from_slice(&(entries.len() as u32).to_be_bytes());
         for (path, data) in entries {
             out.extend_from_slice(&(path.len() as u32).to_be_bytes());

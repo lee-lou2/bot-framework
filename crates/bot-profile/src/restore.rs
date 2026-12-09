@@ -5,7 +5,7 @@ use crate::{
     limits::Limits,
     registry::{Registry, Report},
     scan,
-    snapshot::{BundleFormat, from_bundle},
+    snapshot::from_bundle,
 };
 use bot_core::{
     id::{ProfileId, Revision},
@@ -14,25 +14,9 @@ use bot_core::{
 };
 use std::{collections::BTreeSet, fmt, path::Path, sync::Arc};
 
-/// Builds a validated bundle `(profile_id, revision, bytes)` from a directory without checking the
-/// host catalog, used to backfill missing historical bundles.
+/// Builds a validated `BOTPROFILE2` bundle `(profile_id, revision, bytes)` from a directory without
+/// checking the host catalog, used to backfill missing historical bundles.
 pub fn read_bundle(dir: &Path, limits: &Limits) -> Result<(ProfileId, Revision, Vec<u8>), Report> {
-    read_bundle_with(dir, None, limits)
-}
-
-/// Builds a `BOTPROFILE1` bundle from a directory to reproduce legacy SHA-256 revisions (`bot profile-bundle put`).
-pub fn read_legacy_bundle(
-    dir: &Path,
-    limits: &Limits,
-) -> Result<(ProfileId, Revision, Vec<u8>), Report> {
-    read_bundle_with(dir, Some(BundleFormat::V1), limits)
-}
-
-fn read_bundle_with(
-    dir: &Path,
-    format: Option<BundleFormat>,
-    limits: &Limits,
-) -> Result<(ProfileId, Revision, Vec<u8>), Report> {
     let mut issues = Issues::new(limits.max_issues);
     let name = dir
         .canonicalize()
@@ -50,10 +34,7 @@ fn read_bundle_with(
     let built = if issues.has_errors() {
         None
     } else {
-        match format {
-            Some(fmt) => build::build_for_bundle(fmt, &tree, name.as_deref(), limits, &mut issues),
-            None => build::build(&tree, name.as_deref(), limits, &mut issues),
-        }
+        build::build(&tree, name.as_deref(), limits, &mut issues)
     };
     match built {
         Some(out) if !issues.has_errors() => {

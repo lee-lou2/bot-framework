@@ -10,10 +10,6 @@ mod assembly;
 mod demo_server;
 #[path = "suite/front_matter.rs"]
 mod front_matter;
-#[path = "suite/legacy_bytes.rs"]
-mod legacy_bytes;
-#[path = "suite/legacy_skill_restore.rs"]
-mod legacy_skill_restore;
 #[path = "suite/locate.rs"]
 mod locate;
 #[path = "suite/messages.rs"]
@@ -36,8 +32,6 @@ mod restore;
 mod revisions;
 #[path = "suite/slack_events.rs"]
 mod slack_events;
-#[path = "suite/source.rs"]
-mod source;
 #[path = "suite/team_example.rs"]
 mod team_example;
 #[path = "suite/tool_env.rs"]

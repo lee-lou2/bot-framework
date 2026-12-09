@@ -343,7 +343,6 @@ pub struct SearchHit {
 pub enum AbstainReason {
     LowConfidence,
     OracleUnavailable,
-    ScopeDenied,
     NoResults,
 }
 
@@ -380,11 +379,6 @@ impl QueryRequest {
             limit: 8,
             relation_hops: None,
         }
-    }
-
-    pub fn with_scope(mut self, scope: impl Into<String>) -> Self {
-        self.scope = Some(scope.into());
-        self
     }
 
     pub fn with_limit(mut self, limit: usize) -> Self {

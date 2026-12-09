@@ -23,10 +23,6 @@ mod driver_logs;
 mod gateway_process;
 #[path = "suite/http_listen.rs"]
 mod http_listen;
-#[path = "suite/legacy_skill_pg.rs"]
-mod legacy_skill_pg;
-#[path = "suite/legacy_skill_prompt.rs"]
-mod legacy_skill_prompt;
 #[path = "suite/log_content.rs"]
 mod log_content;
 #[path = "suite/mcp_http_long.rs"]

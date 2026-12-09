@@ -335,3 +335,106 @@ fn skill_body_size_limit_is_enforced_per_agent_excluding_front_matter() {
         err.message
     );
 }
+
+#[test]
+fn v2_bundle_restore_strips_skill_front_matter_and_rejects_v1_header_and_strict_violations() {
+    use bot_core::id::ProfileId;
+    use bot_profile::{Limits, from_bundle, revision_of};
+
+    let id = ProfileId("personal".into());
+    let limits = Limits::default();
+
+    // Both plain SKILL.md and front-matter SKILL.md encode as BOTPROFILE2 and restore identically.
+    let plain_set = crate::support::ok(&base());
+    let plain_bundle = plain_set.bundle(&id).unwrap();
+    assert!(plain_bundle.starts_with(b"BOTPROFILE2\n"));
+    let plain_snap = plain_set.profile(&id).unwrap();
+    let restored_plain = from_bundle(plain_bundle, &id, &plain_snap.revision, &limits).unwrap();
+    assert_eq!(format!("{restored_plain:?}"), format!("{:?}", **plain_snap));
+
+    let with_fm = edit(
+        base(),
+        SKILL_MD,
+        "Use list to view the schedule.\n",
+        "---\nname: agenda\ndescription: HEADER_SENTINEL\n---\nVisible stable paragraph.\n",
+    );
+    let fm_set = crate::support::ok(&with_fm);
+    let fm_bundle = fm_set.bundle(&id).unwrap();
+    assert!(fm_bundle.starts_with(b"BOTPROFILE2\n"));
+    let fm_snap = fm_set.profile(&id).unwrap();
+    let restored_fm = from_bundle(fm_bundle, &id, &fm_snap.revision, &limits).unwrap();
+    let restored_skill = &restored_fm.agents[&agent("main")].skills["agenda"];
+    assert_eq!(
+        restored_skill.description.as_deref(),
+        Some("HEADER_SENTINEL")
+    );
+    assert_eq!(
+        restored_skill.instructions.text,
+        "Visible stable paragraph."
+    );
+
+    // Legacy BOTPROFILE1 header is rejected on restore.
+    let mut v1_bytes = fm_bundle.to_vec();
+    v1_bytes.splice(0..12, *b"BOTPROFILE1\n");
+    let v1_err = from_bundle(&v1_bytes, &id, &revision_of(&v1_bytes), &limits).unwrap_err();
+    assert!(
+        v1_err.iter().any(|i| i.code == "bundle-invalid"),
+        "{v1_err:?}"
+    );
+
+    // Restoring a crafted BOTPROFILE2 bundle enforces the same strict SKILL.md / AGENT.md rules.
+    let oversized = "x".repeat(bot_profile::SKILL_MAX_BYTES + 1);
+    for (label, path, from, to, expected) in [
+        (
+            "unclosed skill",
+            SKILL_MD,
+            "Use list to view the schedule.\n",
+            "---\nname: agenda\nbody\n",
+            "front-matter-unclosed",
+        ),
+        (
+            "bare --- skill",
+            SKILL_MD,
+            "Use list to view the schedule.\n",
+            "---",
+            "front-matter-unclosed",
+        ),
+        (
+            "bare --- agent",
+            AGENT_MD,
+            "Check today's schedule and confirm the exact event before making changes.\n",
+            "---",
+            "front-matter-unclosed",
+        ),
+        (
+            "allowed-tools",
+            SKILL_MD,
+            "Use list to view the schedule.\n",
+            "---\nallowed-tools: noop\n---\nbody\n",
+            "skill-allowed-tools",
+        ),
+        (
+            "name mismatch",
+            SKILL_MD,
+            "Use list to view the schedule.\n",
+            "---\nname: other\n---\nbody\n",
+            "skill-name-mismatch",
+        ),
+        (
+            "oversized skill",
+            SKILL_MD,
+            "Use list to view the schedule.\n",
+            oversized.as_str(),
+            "skill-too-large",
+        ),
+    ] {
+        let bad_files = edit(base(), path, from, to);
+        let bundle = crate::support::raw_bundle(&bad_files);
+        let issues = from_bundle(&bundle, &id, &revision_of(&bundle), &limits)
+            .expect_err(&format!("{label}: BOTPROFILE2 restore must fail"));
+        assert!(
+            issues.iter().any(|i| i.code == expected),
+            "{label}: expected {expected}, got {issues:?}"
+        );
+    }
+}

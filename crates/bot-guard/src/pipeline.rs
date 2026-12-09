@@ -59,10 +59,6 @@ impl GuardReport {
     pub fn has_hard_violation(&self) -> bool {
         self.violations.iter().any(|v| v.severity == Severity::Hard)
     }
-
-    pub fn codes(&self) -> Vec<&str> {
-        self.violations.iter().map(|v| v.code.as_str()).collect()
-    }
 }
 
 /// Fail-closed verdict returned by `check_pre_send` immediately before outbound delivery.
@@ -187,17 +183,7 @@ impl GuardPipeline {
 
     /// Evaluates all L1 hard-floor checks on one or more outbound message bubbles.
     pub fn check_draft(&self, bubbles: &[&str], corpus: &TrustedCorpus) -> GuardReport {
-        self.check_draft_with_recent(bubbles, corpus, &[])
-    }
-
-    /// Evaluates all L1 hard-floor checks with additional per-conversation recent assistant turns.
-    pub fn check_draft_with_recent(
-        &self,
-        bubbles: &[&str],
-        corpus: &TrustedCorpus,
-        recent_turns: &[String],
-    ) -> GuardReport {
-        self.check_draft_with_context(bubbles, corpus, recent_turns, &[])
+        self.check_draft_with_context(bubbles, corpus, &[], &[])
     }
 
     /// Evaluates all L1 hard-floor checks with per-conversation recent assistant turns and
