@@ -7,7 +7,7 @@ use crate::{
     intake::{RequestKey, RequestState, RunProgress},
     state::*,
 };
-use std::{future::Future, path::Path, pin::Pin};
+use std::{future::Future, pin::Pin};
 
 #[derive(Debug)]
 pub enum Error {
@@ -21,10 +21,6 @@ pub enum Error {
 }
 
 pub type Reply<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
-
-pub trait ProfileSource: Send + Sync {
-    fn validate<'a>(&'a self, root: &'a Path) -> Reply<'a, Revision>;
-}
 
 pub trait RunStore: Send + Sync {
     fn accept(&self, command: Accept) -> Reply<'_, RunId> {

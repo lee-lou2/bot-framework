@@ -132,7 +132,7 @@ async fn both_dialects_share_only_the_owners_memory_after_private_approval() {
                 bot_core::profile::ActiveRevisions::current(&*w.pg.store)
                     .await
                     .unwrap(),
-                Revision(format!("set-seed-{i}")),
+                Revision("set-1".into()),
                 profiles,
                 vec![MemorySeed {
                     profile: ProfileId("personal".into()),

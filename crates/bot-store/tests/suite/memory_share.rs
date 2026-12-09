@@ -145,8 +145,10 @@ async fn sharing_commits_approval_visibility_call_and_audit_in_one_step() {
     assert_eq!(visibility(&db, &id).await, "profile");
     assert_eq!(approval_state(&db, "n1").await, "consumed");
     assert_eq!(
-        db.scalar::<String>("select state || ':' || result from bot_calls")
-            .await,
+        db.scalar::<String>(
+            "select state || ':' || result from bot_calls where tool = 'memory.share'"
+        )
+        .await,
         format!(r#"done:{{"id":"{}"}}"#, id.0),
         "call result records only the memory ID"
     );
@@ -228,7 +230,8 @@ async fn a_changed_body_conflicts_and_leaves_the_approval_unconsumed() {
     );
     assert_eq!(visibility(&db, &id).await, "private");
     assert_eq!(
-        db.scalar::<String>("select state from bot_calls").await,
+        db.scalar::<String>("select state from bot_calls where tool = 'memory.share'")
+            .await,
         "open"
     );
     // Matching is by body fingerprint rather than timestamp, so restoring the exact text succeeds.

@@ -244,8 +244,10 @@ async fn old_id_only_share_approvals_are_voided_unconsumed_and_their_runs_woken(
     );
     assert_eq!(state_of_run(&db, &cli.attempt.run).await, "waiting");
     assert_eq!(
-        db.scalar::<i64>("select count(*) from bot_calls where state in ('started', 'done')")
-            .await,
+        db.scalar::<i64>(
+            "select count(*) from bot_calls where tool = 'memory.share' and state in ('started', 'done')"
+        )
+        .await,
         0
     );
 }
