@@ -3,7 +3,7 @@
 use crate::support::{admin::*, *};
 use bot_admin::{AdminConfig, AdminDeps, StaticTokens, fake, router};
 use bot_core::{
-    command::{Completion, Delegate, Failure},
+    command::{Completion, Delegate, Failure, RunOutcome},
     id::{AgentId, Attempt, Revision, RunId},
     ledger::{FinishCall, Outcome},
     port::DelegationStore,
@@ -323,7 +323,11 @@ async fn cancellation_checks_the_claim_epoch_even_when_the_generation_is_unchang
     let picked = runs(&db).claim().await.unwrap().unwrap();
     assert_eq!(picked.attempt.run, child);
     runs(&db)
-        .finish(picked.attempt, done("research result"))
+        .finish_with(
+            picked.attempt,
+            done("research result"),
+            RunOutcome::default(),
+        )
         .await
         .unwrap();
     let next = runs(&db).claim().await.unwrap().unwrap();
@@ -345,7 +349,7 @@ async fn cancellation_checks_the_claim_epoch_even_when_the_generation_is_unchang
     }
     assert_eq!(
         runs(&db)
-            .finish(next.attempt, done("too late"))
+            .finish_with(next.attempt, done("too late"), RunOutcome::default())
             .await
             .unwrap(),
         Completion::Cancelled

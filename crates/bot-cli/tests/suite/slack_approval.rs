@@ -107,13 +107,18 @@ async fn rig() -> Option<Rig> {
     }
     let catalog = Arc::new(FakeCatalog::new());
     catalog.publish(snap);
-    bot_core::profile::ActiveRevisions::replace(
+    let profiles = BTreeMap::from([(ProfileId("personal".into()), Revision("r1".into()))]);
+    let prepared = bot_core::profile::ProfileBundles::pinned_revisions(&store, &profiles)
+        .await
+        .unwrap();
+    bot_core::profile::ActiveRevisions::replace_live(
         &store,
         None,
         Revision("set-1".into()),
-        BTreeMap::from([(ProfileId("personal".into()), Revision("r1".into()))]),
+        profiles,
         vec![],
         Default::default(),
+        prepared,
     )
     .await
     .unwrap();

@@ -46,8 +46,7 @@ fn the_relay_goes_where_the_anchor_confirmed_and_nowhere_else() {
 fn the_host_config_becomes_a_firewalled_adapter_config_with_this_workers_name() {
     let img = format!("img@sha256:{}", digest());
     let apple = Apple {
-        image: Some(img.clone()),
-        images: Default::default(),
+        images: [("claude".into(), img.clone())].into_iter().collect(),
         network: "bot-internal".into(),
         relay_bind: None,
         work_root: None,
@@ -125,7 +124,7 @@ fn operational_parts_need_the_vm_config_and_never_fall_back_to_another_sandbox()
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path().join("models");
     let configured = host_with(&format!(
-        r#", "sandbox": {{"apple": {{"image": "img@sha256:{}", "network": "bot-internal", "relay_bind": "192.168.64.1:9300",
+        r#", "sandbox": {{"apple": {{"images": {{"claude": "img@sha256:{}"}}, "network": "bot-internal", "relay_bind": "192.168.64.1:9300",
             "work_root": "{}", "instance": "worker-b"}}}}"#,
         digest(),
         work.display()
@@ -145,7 +144,7 @@ fn operational_parts_need_the_vm_config_and_never_fall_back_to_another_sandbox()
 
     let installs = dir.path().join("state/installs");
     let defaults = host_with(&format!(
-        r#", "sandbox": {{"apple": {{"image": "img@sha256:{}", "network": "n"}}}}"#,
+        r#", "sandbox": {{"apple": {{"images": {{"claude": "img@sha256:{}"}}, "network": "n"}}}}"#,
         digest()
     ));
     let parts = operational(&defaults, Some(&installs), me()).unwrap();
@@ -155,11 +154,11 @@ fn operational_parts_need_the_vm_config_and_never_fall_back_to_another_sandbox()
     };
     assert_eq!(relay_bind, None);
 
-    // Codex alias requires explicit `sandbox.apple.images.codex` (never falls back to legacy `image`).
+    // Codex alias requires explicit `sandbox.apple.images.codex`.
     let codex_missing = host::parse(&format!(
         r#"{{"version": 1, "models": {{"personal": ["codex"]}},
             "providers": {{"codex": {{"kind": "codex-cli", "model": "gpt-5", "endpoint": "https://api.openai.com/v1", "secret": "k"}}}},
-            "sandbox": {{"apple": {{"image": "claude@sha256:{}", "network": "n"}}}}}}"#,
+            "sandbox": {{"apple": {{"images": {{"claude": "claude@sha256:{}"}}, "network": "n"}}}}}}"#,
         digest()
     ))
     .unwrap();

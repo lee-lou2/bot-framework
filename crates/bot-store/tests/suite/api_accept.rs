@@ -262,7 +262,7 @@ async fn the_fixed_values_and_the_activation_fence_survive_a_later_revision_and_
         (ProfileId("personal".into()), Revision("r2".into())),
         (ProfileId("work".into()), Revision("r1".into())),
     ]);
-    bot_core::profile::ActiveRevisions::replace(
+    replace_active(
         &db.store,
         Some(Revision("set-1".into())),
         Revision("set-2".into()),

@@ -366,13 +366,30 @@ impl ActiveRevisions for MemoryActive {
         })
     }
 
-    fn replace(
+    fn replace_granted(
+        &self,
+        expected: Option<Revision>,
+        next: Revision,
+        profiles: BTreeMap<ProfileId, Revision>,
+        seeds: Vec<MemorySeed>,
+        schedules: BTreeMap<ProfileId, Vec<TriggerSpec>>,
+        plan: bot_core::grant::GrantPlan,
+    ) -> Reply<'_, Vec<(bot_core::grant::GrantId, bot_core::grant::GrantSpec)>> {
+        if !plan.grants.is_empty() {
+            return unavailable();
+        }
+        let done = self.replace_live(expected, next, profiles, seeds, schedules, plan.prepared);
+        Box::pin(async move { done.await.map(|()| Vec::new()) })
+    }
+
+    fn replace_live(
         &self,
         expected: Option<Revision>,
         next: Revision,
         profiles: BTreeMap<ProfileId, Revision>,
         _: Vec<MemorySeed>,
         schedules: BTreeMap<ProfileId, Vec<TriggerSpec>>,
+        _: std::collections::BTreeSet<(ProfileId, Revision)>,
     ) -> Reply<'_, ()> {
         let mut current = self.current.lock().unwrap();
         let result = if schedules
@@ -387,46 +404,6 @@ impl ActiveRevisions for MemoryActive {
             Err(Error::Conflict)
         };
         Box::pin(std::future::ready(result))
-    }
-
-    fn replace_prepared(
-        &self,
-        expected: Option<Revision>,
-        next: Revision,
-        profiles: BTreeMap<ProfileId, Revision>,
-        seeds: Vec<MemorySeed>,
-        schedules: BTreeMap<ProfileId, Vec<TriggerSpec>>,
-        _: std::collections::BTreeSet<(ProfileId, Revision)>,
-    ) -> Reply<'_, ()> {
-        self.replace(expected, next, profiles, seeds, schedules)
-    }
-
-    fn replace_granted(
-        &self,
-        expected: Option<Revision>,
-        next: Revision,
-        profiles: BTreeMap<ProfileId, Revision>,
-        seeds: Vec<MemorySeed>,
-        schedules: BTreeMap<ProfileId, Vec<TriggerSpec>>,
-        plan: bot_core::grant::GrantPlan,
-    ) -> Reply<'_, Vec<(bot_core::grant::GrantId, bot_core::grant::GrantSpec)>> {
-        if !plan.grants.is_empty() {
-            return unavailable();
-        }
-        let done = self.replace_prepared(expected, next, profiles, seeds, schedules, plan.prepared);
-        Box::pin(async move { done.await.map(|()| Vec::new()) })
-    }
-
-    fn replace_live(
-        &self,
-        expected: Option<Revision>,
-        next: Revision,
-        profiles: BTreeMap<ProfileId, Revision>,
-        seeds: Vec<MemorySeed>,
-        schedules: BTreeMap<ProfileId, Vec<TriggerSpec>>,
-        prepared: std::collections::BTreeSet<(ProfileId, Revision)>,
-    ) -> Reply<'_, ()> {
-        self.replace_prepared(expected, next, profiles, seeds, schedules, prepared)
     }
 }
 

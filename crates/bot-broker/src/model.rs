@@ -40,15 +40,14 @@ use crate::{
     resolve::HostPort,
     sys::Clock,
 };
+#[cfg(any(test, feature = "testing"))]
+use bot_core::{auth::StaticAuthResolver, port::SecretStore};
 use bot_core::{
-    auth::{
-        AuthError, AuthResolver, AuthSource, CallerSurface, HeaderMode, StaticAuthResolver,
-        apply_auth_headers,
-    },
+    auth::{AuthError, AuthResolver, AuthSource, CallerSurface, HeaderMode, apply_auth_headers},
     command::JsonPayload,
     id::*,
     ledger::CallLedger,
-    port::{Error, Reply, SecretStore},
+    port::{Error, Reply},
 };
 use serde_json::Value;
 use std::{
@@ -218,6 +217,7 @@ pub(super) fn upstream_error_body(protocol: Protocol, status: u16) -> String {
 }
 
 impl ModelProxy {
+    #[cfg(any(test, feature = "testing"))]
     pub fn new(
         host: ModelHost,
         ledger: Arc<dyn CallLedger>,

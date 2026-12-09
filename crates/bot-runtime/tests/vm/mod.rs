@@ -161,6 +161,7 @@ impl Env {
 
     pub fn firewalled(&self, image: &str) -> ContainerConfig {
         let mut config = ContainerConfig::new(image, &self.network, &self.root)
+            .with_image_for("claude", image)
             .named(&self.instance)
             .with_lock_dir(self.root.join("locks"))
             .with_subnet(self.subnet())

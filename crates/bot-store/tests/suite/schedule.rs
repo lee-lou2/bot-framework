@@ -368,7 +368,10 @@ async fn beat_coalesces_pending_runs_and_keeps_the_last_signal() {
     );
     assert_eq!(run_count(&db).await, 2);
 
-    db.store.finish(running.attempt, done("ok")).await.unwrap();
+    db.store
+        .finish_with(running.attempt, done("ok"), RunOutcome::default())
+        .await
+        .unwrap();
     let next = db.store.claim().await.unwrap().unwrap();
     assert_eq!(next.attempt.run, b);
     assert_eq!(
@@ -437,7 +440,7 @@ async fn expired_beat_and_unrelated_work_both_progress() {
     );
     assert_eq!(healthy.attempt.run, ordinary);
     db.store
-        .finish(healthy.attempt, done("done"))
+        .finish_with(healthy.attempt, done("done"), RunOutcome::default())
         .await
         .unwrap();
     assert!(peer.claim().await.unwrap().is_none());

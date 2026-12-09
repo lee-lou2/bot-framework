@@ -103,12 +103,13 @@ async fn reply(runs: &dyn RunStore, sender: &BoundSender) {
         .unwrap();
     let ctx = runs.claim().await.unwrap().unwrap();
     assert_eq!(ctx.attempt.run, run);
-    runs.finish(
+    runs.finish_with(
         ctx.attempt,
         Finish {
             result: body.clone(),
             answers: vec![body],
         },
+        bot_core::command::RunOutcome::default(),
     )
     .await
     .unwrap();
@@ -134,13 +135,18 @@ async fn exercise(partitioned: bool) {
             .unwrap(),
     );
     store.migrate().await.unwrap();
+    let profiles = BTreeMap::from([(ProfileId("personal".into()), Revision("r1".into()))]);
+    let prepared = bot_core::profile::ProfileBundles::pinned_revisions(&*store, &profiles)
+        .await
+        .unwrap();
     store
-        .replace(
+        .replace_live(
             None,
             Revision("set-1".into()),
-            BTreeMap::from([(ProfileId("personal".into()), Revision("r1".into()))]),
+            profiles,
             vec![],
             BTreeMap::new(),
+            prepared,
         )
         .await
         .unwrap();

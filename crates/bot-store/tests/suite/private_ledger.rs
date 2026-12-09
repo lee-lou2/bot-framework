@@ -2,9 +2,7 @@
 //! release/reclaim, lease-expiry hold, and rejection of private attempts on general store paths.
 
 use crate::support::{private::*, *};
-use bot_core::{
-    command::*, id::*, ledger::*, port::*, profile::ActiveRevisions, state::ConversationKind,
-};
+use bot_core::{command::*, id::*, ledger::*, port::*, state::ConversationKind};
 use std::collections::BTreeMap;
 
 #[tokio::test]
@@ -51,16 +49,16 @@ async fn only_a_new_key_is_checked_against_the_active_revision() {
 
     let at = reserve(&db, "r1", 1).await;
     // Redelivery after a revision swap is not a fresh key, so begin succeeds while start checks active revision.
-    db.store
-        .replace(
-            Some(Revision("set-1".into())),
-            Revision("set-2".into()),
-            BTreeMap::from([(profile_id(), Revision("r2".into()))]),
-            Vec::new(),
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(Revision("set-1".into())),
+        Revision("set-2".into()),
+        BTreeMap::from([(profile_id(), Revision("r2".into()))]),
+        Vec::new(),
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert!(matches!(
         ledger(&db).begin(request("r1", 1)).await.unwrap(),
         PrivatePermit::InProgress
@@ -138,16 +136,16 @@ async fn start_is_refused_when_the_profile_is_not_in_the_active_set() {
         return;
     };
     let at = reserve(&db, "r1", 1).await;
-    db.store
-        .replace(
-            Some(Revision("set-1".into())),
-            Revision("set-2".into()),
-            BTreeMap::from([(ProfileId("work".into()), Revision("r1".into()))]),
-            Vec::new(),
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(Revision("set-1".into())),
+        Revision("set-2".into()),
+        BTreeMap::from([(ProfileId("work".into()), Revision("r1".into()))]),
+        Vec::new(),
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert!(matches!(
         ledger(&db).start(start_of(&at, 1)).await,
         Err(Error::Stale)
@@ -364,7 +362,9 @@ async fn a_private_attempt_cannot_use_any_general_path() {
         Err(Error::Denied)
     ));
     assert!(matches!(
-        runs(&db).finish(at.clone(), done("x")).await,
+        runs(&db)
+            .finish_with(at.clone(), done("x"), RunOutcome::default())
+            .await,
         Err(Error::Denied)
     ));
     assert!(matches!(
@@ -391,12 +391,9 @@ async fn a_private_attempt_cannot_use_any_general_path() {
             .await
             .is_err_and(|e| denied(&e))
     );
-    let change = bot_core::command::MemoryChange::Delete {
-        id: MemoryId("m-1".into()),
-    };
     assert!(
         memories(&db)
-            .change(at.clone(), change)
+            .forget(start_call(&at, "f-1", None), MemoryId("m-1".into()))
             .await
             .is_err_and(|e| denied(&e))
     );

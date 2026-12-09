@@ -15,10 +15,7 @@ use crate::{
     sys::Entropy,
     text::hex,
 };
-use bot_core::{
-    install::ServerState,
-    port::{Error, Reply},
-};
+use bot_core::port::{Error, Reply};
 use env::carry_script;
 pub use env::forbidden_env_name;
 #[cfg(test)]
@@ -68,20 +65,11 @@ const PROXY_VARS: [&str; 6] = [
     "all_proxy",
 ];
 
-/// Exhaustive check for whether `srt` can satisfy a server's persistent-state requirement.
-pub fn supports_state(state: ServerState) -> bool {
-    match state {
-        ServerState::Ephemeral => true,
-        ServerState::Required => false,
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct ServerCommand {
     pub argv: Vec<String>,
     pub revision: String,
     pub install_dir: PathBuf,
-    pub state: ServerState,
 }
 
 #[derive(Clone, Debug)]
@@ -247,9 +235,6 @@ impl SrtSandbox {
             .get(server)
             .filter(|s| s.revision == image)
             .ok_or(Error::Denied)?;
-        if !supports_state(found.state) {
-            return Err(Error::Denied);
-        }
         Ok(found.clone())
     }
 

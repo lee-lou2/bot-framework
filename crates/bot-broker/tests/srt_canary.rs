@@ -47,7 +47,6 @@ async fn canary(command: &str) -> Option<Canary> {
                 argv: vec!["/bin/sh".into(), "-c".into(), command.into()],
                 revision: "img1".into(),
                 install_dir: install,
-                state: bot_core::install::ServerState::Ephemeral,
             },
         )]
         .into(),

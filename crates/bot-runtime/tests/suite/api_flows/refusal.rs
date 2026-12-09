@@ -155,13 +155,18 @@ async fn changing_the_active_revision_keeps_a_model_call_retryable_on_the_same_c
     let Some(w) = world().await else { return };
     let run = w.accept("call-revision", "List agenda").await;
     let ctx = w.pg.store.claim().await.unwrap().unwrap();
+    let profiles = BTreeMap::from([(ProfileId("personal".into()), Revision("r2".into()))]);
+    let prepared = bot_core::profile::ProfileBundles::pinned_revisions(&*w.pg.store, &profiles)
+        .await
+        .unwrap();
     w.pg.store
-        .replace(
+        .replace_live(
             Some(Revision("set-1".into())),
             Revision("set-2".into()),
-            BTreeMap::from([(ProfileId("personal".into()), Revision("r2".into()))]),
+            profiles,
             Vec::new(),
             Default::default(),
+            prepared,
         )
         .await
         .unwrap();

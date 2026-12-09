@@ -48,13 +48,18 @@ impl ScheduledReplies for ReplacedBeforeTheDraft {
     ) -> Reply<'_, Option<DeliveryDraft>> {
         Box::pin(async move {
             if !self.done.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                let profiles = BTreeMap::from([(ProfileId("personal".into()), rev("r1"))]);
+                let prepared =
+                    bot_core::profile::ProfileBundles::pinned_revisions(&*self.world, &profiles)
+                        .await?;
                 self.world
-                    .replace(
+                    .replace_live(
                         Some(rev("set-1")),
                         rev("set-2"),
-                        BTreeMap::from([(ProfileId("personal".into()), rev("r1"))]),
+                        profiles,
                         Vec::new(),
                         Default::default(),
+                        prepared,
                     )
                     .await?;
             }
@@ -192,13 +197,18 @@ async fn a_run_already_taken_over_or_held_by_a_current_worker_is_left_alone() {
     ));
     assert_eq!(w.pg.state_of(&run).await, "leased");
 
+    let profiles = BTreeMap::from([(ProfileId("personal".into()), rev("r1"))]);
+    let prepared = bot_core::profile::ProfileBundles::pinned_revisions(&*w.pg.store, &profiles)
+        .await
+        .unwrap();
     w.pg.store
-        .replace(
+        .replace_live(
             Some(rev("set-1")),
             rev("set-2"),
-            BTreeMap::from([(ProfileId("personal".into()), rev("r1"))]),
+            profiles,
             Vec::new(),
             Default::default(),
+            prepared,
         )
         .await
         .unwrap();

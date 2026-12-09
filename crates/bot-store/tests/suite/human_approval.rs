@@ -417,7 +417,7 @@ async fn the_evidence_only_starts_the_first_candidates_direct_call_and_both_snap
     let current = bot_core::profile::ActiveRevisions::current(&r.db.store)
         .await
         .unwrap();
-    bot_core::profile::ActiveRevisions::replace(
+    replace_active(
         &r.db.store,
         current,
         Revision("set-2".into()),

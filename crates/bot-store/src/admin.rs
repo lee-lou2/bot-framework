@@ -1,7 +1,7 @@
 //! Operator run controls: dead-letter resume and cancellation, with idempotent receipt checks via audit rows.
 
 use crate::{
-    audit::{self, Entry, OwnedEntry},
+    audit::{self, OwnedEntry},
     codec::{ids_ok, target_from},
     db::{R, Store, Tx},
     finish::*,
@@ -131,38 +131,6 @@ impl Store {
         audit::append_many(&mut tx, &audits).await?;
         tx.commit().await?;
         Ok(RunCommandOutcome::Applied)
-    }
-
-    /// Resumes a dead-letter run, resetting attempts while preserving logical run/effect keys; generation advances on next claim.
-    pub(crate) async fn resume_run(
-        &self,
-        profile: &ProfileId,
-        run: &RunId,
-        actor: &PrincipalId,
-        reason: &str,
-    ) -> R<()> {
-        let mut tx = self.begin_authorized().await?;
-        if !move_dead_run(&mut tx, &profile.0, &run.0).await? {
-            let exists: bool = sqlx::query_scalar("select exists (select 1 from bot_runs where profile = $1 and id = $2 and not private)")
-                .bind(&profile.0)
-                .bind(&run.0)
-                .fetch_one(&mut *tx)
-                .await?;
-            return Err(if exists {
-                Error::Conflict
-            } else {
-                Error::Missing
-            }
-            .into());
-        }
-        audit::append(
-            &mut tx,
-            &profile.0,
-            &Entry::new(&actor.0, "run.resume", &run.0, &short(reason)),
-        )
-        .await?;
-        tx.commit().await?;
-        Ok(())
     }
 
     /// Cancels queued/waiting runs immediately and flags leased runs to stop before their next external effect. Lock order: parent -> child.

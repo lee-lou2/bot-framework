@@ -4,6 +4,9 @@
 //! initial acceptance, and re-verify current binding membership plus active revision immediately before releasing
 //! any status or result body.
 mod openai;
+#[cfg(not(any(test, feature = "testing")))]
+use openai::Probe;
+#[cfg(any(test, feature = "testing"))]
 pub use openai::{Passed, Probe};
 mod reply;
 pub mod token;
@@ -50,6 +53,7 @@ use wire::{
     split_endpoint, state_name, stored_mode, terminal, unauthorized, unavailable,
 };
 
+#[cfg(any(test, feature = "testing"))]
 pub const KEEP_ALIVE_DEFAULT: Duration = openai::KEEP_ALIVE_EVERY;
 const KEY_TTL: Duration = Duration::from_secs(30);
 const MAX_IN_FLIGHT: usize = 256;
@@ -105,6 +109,7 @@ impl HttpGateway {
         }
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub fn with_auth_failure_limit(
         mut self,
         max: usize,
@@ -115,21 +120,25 @@ impl HttpGateway {
         self
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub fn with_probe(mut self, probe: Probe) -> Self {
         self.probe = Some(probe);
         self
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub fn with_models_budget(mut self, budget: Duration) -> Self {
         self.models_budget = budget;
         self
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub fn with_connection_limit(mut self, limit: usize) -> Self {
         self.in_flight = Arc::new(Semaphore::new(limit));
         self
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub fn with_keep_alive(mut self, every: Duration) -> Self {
         self.keep_alive = every;
         self
@@ -141,6 +150,7 @@ impl HttpGateway {
         self
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub fn with_clock(mut self, clock: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
         self.clock = Box::new(clock);
         self

@@ -182,15 +182,10 @@ async fn an_edit_after_the_card_makes_the_same_call_id_conflict_and_leaves_the_a
     else {
         panic!("expected Awaiting approval")
     };
-    let editor = share_run(&db, "r2").await;
-    memories(&db)
-        .change(
-            editor.attempt.clone(),
-            MemoryChange::Edit {
-                id: id.clone(),
-                text: "body changed after card".into(),
-            },
-        )
+    sqlx::query("update bot_memories set body = $2, visibility = 'private', updated_ms = bot_now_ms() where id = $1")
+        .bind(&id.0)
+        .bind("body changed after card")
+        .execute(db.store.pool())
         .await
         .unwrap();
     broker
@@ -252,14 +247,10 @@ async fn a_finished_share_replays_its_receipt_through_edits_deletes_and_activati
             .await,
         Err(Error::Conflict)
     ));
-    memories(&db)
-        .change(
-            resumed.attempt.clone(),
-            MemoryChange::Edit {
-                id: id.clone(),
-                text: "changed after approval".into(),
-            },
-        )
+    sqlx::query("update bot_memories set body = $2, visibility = 'private', updated_ms = bot_now_ms() where id = $1")
+        .bind(&id.0)
+        .bind("changed after approval")
+        .execute(db.store.pool())
         .await
         .unwrap();
     let edited = broker.call(share_call(&resumed.attempt, "s1", &id)).await;
@@ -268,11 +259,7 @@ async fn a_finished_share_replays_its_receipt_through_edits_deletes_and_activati
         "edited replay: {edited:?}"
     );
     assert_eq!(visibility(&db, &id).await, "private");
-    memories(&db)
-        .change(
-            resumed.attempt.clone(),
-            MemoryChange::Delete { id: id.clone() },
-        )
+    forget_memory(&db, &resumed.attempt, id.clone())
         .await
         .unwrap();
     let deleted = broker.call(share_call(&resumed.attempt, "s1", &id)).await;
@@ -283,32 +270,31 @@ async fn a_finished_share_replays_its_receipt_through_edits_deletes_and_activati
     assert_eq!(shares().await, 1);
 
     // Active revision mismatch refuses cached receipt (Conflict); inactive profile returns Denied.
-    use bot_core::profile::ActiveRevisions;
     let personal = ProfileId("personal".to_string());
-    db.store
-        .replace(
-            Some(Revision("set-1".into())),
-            Revision("set-2".into()),
-            [(personal, Revision("r2".into()))].into(),
-            vec![],
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(Revision("set-1".into())),
+        Revision("set-2".into()),
+        [(personal, Revision("r2".into()))].into(),
+        vec![],
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert!(matches!(
         broker.call(share_call(&resumed.attempt, "s1", &id)).await,
         Err(Error::Conflict)
     ));
-    db.store
-        .replace(
-            Some(Revision("set-2".into())),
-            Revision("set-3".into()),
-            Default::default(),
-            vec![],
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(Revision("set-2".into())),
+        Revision("set-3".into()),
+        Default::default(),
+        vec![],
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert!(matches!(
         broker.call(share_call(&resumed.attempt, "s1", &id)).await,
         Err(Error::Denied)

@@ -366,15 +366,27 @@ async fn a_dead_letter_resumes_as_the_same_logical_run_after_the_operator_acts()
     assert!(matches!(worker.run_once().await, Some(Outcome::Failed(_))));
     assert_eq!(w.status("req-dead").await.state, RunState::Dead);
     *lock(&model.0) = true;
-    w.pg.store
-        .resume(
-            ProfileId("personal".into()),
-            run.clone(),
-            PrincipalId("local:admin".into()),
-            "Fixed model config".into(),
-        )
-        .await
-        .unwrap();
+    let (generation, claim_epoch): (i64, i64) =
+        sqlx::query_as("select generation, claim_epoch from bot_runs where id = $1")
+            .bind(&run.0)
+            .fetch_one(w.pg.store.pool())
+            .await
+            .unwrap();
+    bot_core::admin::AdminAct::control_run(
+        &*w.pg.store,
+        PrincipalId("local:admin".into()),
+        bot_core::admin::RunCommand {
+            id: "cmd-resume-dead".into(),
+            profile: ProfileId("personal".into()),
+            run: run.clone(),
+            action: bot_core::admin::RunAction::Resume,
+            state: RunState::Dead,
+            generation: Generation(generation as u64),
+            claim_epoch: ClaimEpoch(claim_epoch as u64),
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(worker.run_once().await, Some(Outcome::Succeeded));
     let state = w.status("req-dead").await;
     assert_eq!(state.run, run);

@@ -264,7 +264,10 @@ async fn a_reaction_chain_that_passes_everywhere_calls_the_default_agent_once_ev
     }
     let last = runs(&db).claim().await.unwrap().unwrap();
     assert_eq!(last.work.target, default);
-    runs(&db).finish(last.attempt, done("ok")).await.unwrap();
+    runs(&db)
+        .finish_with(last.attempt, done("ok"), RunOutcome::default())
+        .await
+        .unwrap();
     assert_eq!(run_state(&db, &run).await.0, "succeeded");
 
     // Redelivery under a renamed binding converges to the same run without re-running candidates.

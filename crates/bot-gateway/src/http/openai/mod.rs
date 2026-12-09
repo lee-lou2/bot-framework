@@ -12,6 +12,9 @@ mod strict;
 
 pub(super) use models::BUDGET as MODELS_BUDGET;
 pub(super) use stream::KEEP_ALIVE_EVERY;
+#[cfg(not(any(test, feature = "testing")))]
+pub(super) use stream::Probe;
+#[cfg(any(test, feature = "testing"))]
 pub use stream::{Passed, Probe};
 
 use super::HttpGateway;

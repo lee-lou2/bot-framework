@@ -53,11 +53,12 @@ async fn an_undecodable_target_is_quarantined_and_the_next_run_claims() {
     assert_eq!(db.scalar::<i64>("select count(*) from bot_audit where action = 'run.dead' and verdict = 'invalid_target'").await, 1);
 
     let resume = || {
-        db.store.resume(
+        resume_dead(
+            &db.store,
+            &db,
             profile_id(),
             bad.clone(),
             PrincipalId("operator".into()),
-            "checked".into(),
         )
     };
     assert!(matches!(resume().await, Err(Error::Invalid)));

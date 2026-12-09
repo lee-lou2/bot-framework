@@ -66,29 +66,6 @@ mod tests {
             Box::pin(std::future::ready(Ok(current)))
         }
 
-        fn replace(
-            &self,
-            _: Option<Revision>,
-            _: Revision,
-            _: BTreeMap<ProfileId, Revision>,
-            _: Vec<MemorySeed>,
-            _: BTreeMap<ProfileId, Vec<TriggerSpec>>,
-        ) -> Reply<'_, ()> {
-            Box::pin(std::future::ready(Err(Error::Unavailable)))
-        }
-
-        fn replace_prepared(
-            &self,
-            _: Option<Revision>,
-            _: Revision,
-            _: BTreeMap<ProfileId, Revision>,
-            _: Vec<MemorySeed>,
-            _: BTreeMap<ProfileId, Vec<TriggerSpec>>,
-            _: BTreeSet<(ProfileId, Revision)>,
-        ) -> Reply<'_, ()> {
-            Box::pin(std::future::ready(Err(Error::Unavailable)))
-        }
-
         fn replace_granted(
             &self,
             _: Option<Revision>,

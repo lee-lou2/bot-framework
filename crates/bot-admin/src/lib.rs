@@ -136,11 +136,12 @@ impl AdminConfig {
     }
 
     /// Blocks responses containing known secret values by scanning decoded JSON strings (avoiding escape bypasses).
+    #[cfg(any(test, feature = "testing"))]
     pub fn leak_values(self, values: impl IntoIterator<Item = String>) -> Self {
         self.leak_redactor(trace::Redactor::new(values))
     }
 
-    /// Like `leak_values`, sharing a live `Redactor` so rotated secrets added later are caught immediately.
+    /// Blocks responses containing known secret values using a live `Redactor` so rotated secrets are caught immediately.
     pub fn leak_redactor(mut self, red: trace::Redactor) -> Self {
         self.leak_check = Some(Arc::new(move |v| !holds_secret(&red, v)));
         self

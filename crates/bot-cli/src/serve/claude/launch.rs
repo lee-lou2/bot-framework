@@ -95,9 +95,9 @@ pub fn operational(
 }
 
 fn container_config(apple: &Apple, workspace: &Path) -> Result<ContainerConfig, String> {
-    let anchor = apple.anchor_image().ok_or_else(|| {
-        "sandbox.apple is missing a digest-pinned VM image (`image` or `images`)".to_owned()
-    })?;
+    let anchor = apple
+        .anchor_image()
+        .ok_or_else(|| "sandbox.apple is missing a digest-pinned VM image (`images`)".to_owned())?;
     let mut config =
         ContainerConfig::new(anchor, &apple.network, workspace).with_entry(Entry::model_image());
     for kind in [CliKind::Claude, CliKind::Codex, CliKind::Agy] {

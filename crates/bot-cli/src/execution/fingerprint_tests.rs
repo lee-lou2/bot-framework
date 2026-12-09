@@ -168,20 +168,16 @@ fn codex_and_agy_cli_kinds_have_distinct_stable_fingerprint_tags_and_apple_image
         )
     };
     let hex = |bytes: [u8; 32]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
-    let legacy = fp(json!({"apple": {"image": digest_a, "network": "net"}}));
+    let claude_img = fp(json!({"apple": {"images": {"claude": digest_a}, "network": "net"}}));
     let multi = fp(json!({"apple": {"images": {"codex": digest_a}, "network": "net"}}));
     let multi_changed = fp(json!({"apple": {"images": {"codex": digest_b}, "network": "net"}}));
     let multi_both =
         fp(json!({"apple": {"images": {"codex": digest_a, "agy": digest_b}, "network": "net"}}));
     assert_eq!(
-        hex(legacy),
-        "4638d136a15ae0b212f30bb4c898e02c6b874223a0cfdae85be521ed0ecbfd14"
-    );
-    assert_eq!(
         hex(multi),
         "3d3945b01c2995d21919505e7b680598647fcc7404792d538bb4bd9aeecdd121"
     );
-    assert_ne!(legacy, multi);
+    assert_ne!(claude_img, multi);
     assert_ne!(multi, multi_changed);
     assert_ne!(multi, multi_both);
 }

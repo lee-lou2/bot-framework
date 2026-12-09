@@ -24,7 +24,7 @@ use bot_core::{
 };
 
 mod args;
-use args::{Create, Reject, legacy_create_sha256, parse_cancel, parse_list, render_list};
+use args::{Create, Reject, parse_cancel, parse_list, render_list};
 
 pub use bot_core::builtin::{CANCEL_TOOL, CREATE_TOOL, DELIVER_TOOL, LIST_TOOL, REVISION};
 
@@ -163,14 +163,12 @@ impl BrokerService {
     }
 
     /// Replays a completed receipt after re-verifying claim and active revision.
-    /// `legacy` matches old-format create fingerprints only for already-`Done` records, never open/started calls.
     async fn replayed_schedule(
         &self,
         attempt: &Attempt,
         call: &CallId,
         tool: &ToolId,
         sha256: [u8; 32],
-        legacy: Option<[u8; 32]>,
         current: &Snapshot,
     ) -> Result<Option<JsonPayload>, Error> {
         let Some(record) = self
@@ -181,9 +179,7 @@ impl BrokerService {
         else {
             return Ok(None);
         };
-        let done = matches!(record.phase, CallPhase::Done(_));
-        let same = record.args_sha256 == sha256 || (done && legacy == Some(record.args_sha256));
-        if record.tool != *tool || !same {
+        if record.tool != *tool || record.args_sha256 != sha256 {
             return Err(Error::Conflict);
         }
         let CallPhase::Done(result) = record.phase else {
@@ -312,11 +308,8 @@ impl BrokerService {
             }
         };
         // Check completed replay before time-dependent validation so late redeliveries still return their receipt.
-        let legacy = (tool.0 == CREATE_TOOL)
-            .then(|| legacy_create_sha256(&args, &pinned.timezone))
-            .flatten();
         if let Some(done) = self
-            .replayed_schedule(&attempt, &call, &tool, sealed.sha256, legacy, &current)
+            .replayed_schedule(&attempt, &call, &tool, sealed.sha256, &current)
             .await?
         {
             return Ok(CallResult::Done(done));

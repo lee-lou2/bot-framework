@@ -379,37 +379,35 @@ async fn a_message_is_admitted_under_the_table_that_proved_its_owner() {
 }
 
 #[tokio::test]
-async fn an_unvalidated_http_receive_declaration_stops_the_gateway_instead_of_being_read_as_socket()
-{
-    let declared = |receive: Option<&str>| {
+async fn an_unvalidated_workspace_config_stops_the_gateway_before_calling_slack() {
+    let declared = |with_app_token: bool| {
         let mut home = json!({"team_id": "T1", "app_id": "A1", "dm": true,
-            "bot_token": "bot-token", "app_token": "app-token", "signing_secret": "signing",
+            "bot_token": "bot-token", "receive": "socket",
             "channels": {"planning": "C1"}});
-        if let Some(receive) = receive {
-            home["receive"] = json!(receive);
+        if with_app_token {
+            home["app_token"] = json!("app-token");
         }
         json!({"slack": {"workspaces": {"home": home}}})
     };
     // Bypass `HostConfig::from_value` to verify `SlackGateway::plan` enforces validation before calling Slack.
-    let config: bot_gateway::host::HostConfig =
-        serde_json::from_value(declared(Some("http"))).unwrap();
+    let config: bot_gateway::host::HostConfig = serde_json::from_value(declared(false)).unwrap();
     assert!(
         config.validate().is_err(),
-        "config validation must reject http receive"
+        "config validation must reject workspace missing app_token"
     );
     let mut rig = rig_with(vec![personal()], default_secrets(), config, |_| {}).await;
     let error = startup_failure(&mut rig).await;
     assert!(
         error
             .0
-            .starts_with("gateway.slack.workspaces.home.receive: "),
+            .starts_with("gateway.slack.workspaces.home: app_token is required"),
         "{error}"
     );
     assert!(
         rig.slack.all_calls().is_empty(),
         "must not call Slack before validation fails"
     );
-    let config = bot_gateway::host::HostConfig::from_value(declared(None)).unwrap();
+    let config = bot_gateway::host::HostConfig::from_value(declared(true)).unwrap();
     let rig = rig_with(vec![personal()], default_secrets(), config, |_| {}).await;
     assert!(rig.slack.connected().await);
 }

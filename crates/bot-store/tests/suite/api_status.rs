@@ -85,7 +85,11 @@ async fn the_status_reports_the_real_wait_kind_the_stored_result_and_the_failure
     let ctx = claimed(&db).await;
     assert_eq!(ctx.attempt.run, plain.run);
     runs(&db)
-        .finish(ctx.attempt.clone(), done("short reply"))
+        .finish_with(
+            ctx.attempt.clone(),
+            done("short reply"),
+            RunOutcome::default(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -150,12 +154,13 @@ async fn a_stored_approval_block_replaces_the_model_text_but_never_a_pending_app
             why.code()
         );
         runs(&db)
-            .finish(
+            .finish_with(
                 ctx.attempt.clone(),
                 Finish {
                     result: JsonPayload(r#"{"text":"all done"}"#.into()),
                     answers: vec![],
                 },
+                RunOutcome::default(),
             )
             .await
             .unwrap();

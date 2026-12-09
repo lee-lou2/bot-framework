@@ -22,8 +22,6 @@ pub struct Srt {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Apple {
-    /// Legacy single digest-pinned VM image (`<name>@sha256:<64 hex>`, used for `claude-cli`).
-    pub image: Option<String>,
     /// Per-CLI digest-pinned VM images keyed by `"claude"`, `"codex"`, or `"agy"`.
     pub images: BTreeMap<String, String>,
     pub network: String,
@@ -35,25 +33,17 @@ pub struct Apple {
 }
 
 impl Apple {
-    /// Resolves the digest-pinned VM image for `kind`; `codex` and `agy` require explicit `images.<cli>` entries.
+    /// Resolves the digest-pinned VM image for `kind` from `images.<cli>`.
     pub fn image_for(&self, kind: CliKind) -> Option<&str> {
-        match kind {
-            CliKind::Claude => self
-                .images
-                .get("claude")
-                .map(String::as_str)
-                .or(self.image.as_deref()),
-            CliKind::Codex => self.images.get("codex").map(String::as_str),
-            CliKind::Agy => self.images.get("agy").map(String::as_str),
-        }
+        self.images.get(kind.program()).map(String::as_str)
     }
 
     /// Selects the digest-pinned image used to boot the shared anchor VM (`bot-anchor`).
     pub fn anchor_image(&self) -> Option<&str> {
-        self.image
-            .as_deref()
-            .or_else(|| self.images.get("claude").map(String::as_str))
-            .or_else(|| self.images.values().next().map(String::as_str))
+        self.images
+            .get("claude")
+            .or_else(|| self.images.values().next())
+            .map(String::as_str)
     }
 }
 
@@ -168,7 +158,6 @@ pub fn parse_sandbox(value: &Value) -> Result<Sandbox, String> {
             only(
                 fields,
                 &[
-                    "image",
                     "images",
                     "network",
                     "relay_bind",
@@ -178,19 +167,6 @@ pub fn parse_sandbox(value: &Value) -> Result<Sandbox, String> {
                 ],
                 "sandbox.apple",
             )?;
-            let image = match fields.get("image") {
-                None => None,
-                Some(_) => {
-                    let value = text(fields, "image", "sandbox.apple")?;
-                    if !image_pinned(value) {
-                        return Err(
-                            "sandbox.apple.image: must be pinned to a digest (`name@sha256:<64 hex chars>`)"
-                                .to_owned(),
-                        );
-                    }
-                    Some(value.to_owned())
-                }
-            };
             let mut images = BTreeMap::new();
             if let Some(raw_images) = fields.get("images") {
                 let map = object(raw_images, "sandbox.apple.images")?;
@@ -205,9 +181,9 @@ pub fn parse_sandbox(value: &Value) -> Result<Sandbox, String> {
                     images.insert(key.clone(), value.to_owned());
                 }
             }
-            if image.is_none() && images.is_empty() {
+            if images.is_empty() {
                 return Err(
-                    "sandbox.apple: must set `image` or a non-empty `images` map (`claude`, `codex`, `agy`)"
+                    "sandbox.apple: must set a non-empty `images` map (`claude`, `codex`, `agy`)"
                         .to_owned(),
                 );
             }
@@ -250,7 +226,6 @@ pub fn parse_sandbox(value: &Value) -> Result<Sandbox, String> {
                 }
             };
             Some(Apple {
-                image,
                 images,
                 network: text(fields, "network", "sandbox.apple")?.to_owned(),
                 relay_bind,
@@ -316,30 +291,15 @@ pub fn authority_fingerprint(
     }
     hash.update(b"vm");
     match &sandbox.apple {
-        // Legacy configs without `images` keep the exact v1 byte layout (tag `1`) to avoid re-activation.
-        Some(apple) if apple.images.is_empty() => {
-            hash.update([1]);
-            field(
-                &mut hash,
-                apple.image.as_deref().unwrap_or_default().as_bytes(),
-            );
-            // The host-only VM network is part of isolation; changing it must trigger re-activation.
-            field(&mut hash, apple.network.as_bytes());
-        }
         Some(apple) => {
-            hash.update([2]);
-            match &apple.image {
-                Some(img) => {
-                    hash.update([1]);
-                    field(&mut hash, img.as_bytes());
-                }
-                None => hash.update([0]),
-            }
+            // Retained tag `2` + empty legacy image marker (`0`) preserve existing `images`-only deployment fingerprints.
+            hash.update([2, 0]);
             count(&mut hash, apple.images.len());
             for (cli, img) in &apple.images {
                 field(&mut hash, cli.as_bytes());
                 field(&mut hash, img.as_bytes());
             }
+            // The host-only VM network is part of isolation; changing it must trigger re-activation.
             field(&mut hash, apple.network.as_bytes());
         }
         None => hash.update([0]),

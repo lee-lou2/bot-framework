@@ -323,12 +323,13 @@ async fn a_reply_hold_closed_by_a_late_receipt_cannot_be_judged_afterwards() {
     };
     let run = leased_in(&db, "reply", ConversationKind::Direct).await;
     runs(&db)
-        .finish(
+        .finish_with(
             run.attempt.clone(),
             Finish {
                 result: JsonPayload("{}".into()),
                 answers: vec![JsonPayload(r#"{"text":"first"}"#.into())],
             },
+            RunOutcome::default(),
         )
         .await
         .unwrap();
@@ -418,12 +419,13 @@ async fn upgrading_gives_every_unresolved_old_hold_an_id_and_skips_judged_ones()
         .unwrap();
     let reply_run = leased_in(&db, "reply", ConversationKind::Direct).await;
     runs(&db)
-        .finish(
+        .finish_with(
             reply_run.attempt.clone(),
             Finish {
                 result: JsonPayload("{}".into()),
                 answers: vec![JsonPayload(r#"{"text":"first"}"#.into())],
             },
+            RunOutcome::default(),
         )
         .await
         .unwrap();
@@ -491,12 +493,13 @@ async fn a_listing_never_mixes_one_holds_reason_with_the_next_holds_id() {
     };
     let run = leased_in(&db, "race", ConversationKind::Direct).await;
     runs(&db)
-        .finish(
+        .finish_with(
             run.attempt.clone(),
             Finish {
                 result: JsonPayload("{}".into()),
                 answers: vec![JsonPayload(r#"{"text":"first"}"#.into())],
             },
+            RunOutcome::default(),
         )
         .await
         .unwrap();

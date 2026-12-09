@@ -25,7 +25,10 @@ async fn redelivery_keeps_the_original_transport() {
     );
     let ctx = runs(&db).claim().await.unwrap().unwrap();
     assert_eq!(first, ctx.attempt.run);
-    runs(&db).finish(ctx.attempt, done("reply")).await.unwrap();
+    runs(&db)
+        .finish_with(ctx.attempt, done("reply"), RunOutcome::default())
+        .await
+        .unwrap();
     assert!(
         ob(&db)
             .claim(&DeliveryScope::all(other), 1)
@@ -337,7 +340,10 @@ async fn missing_transport_reply_is_held_with_open_hold_and_does_not_block_later
 
     // Run completion succeeds and records the reply directly as `held` instead of failing the queue.
     assert_eq!(
-        runs(&db).finish(ctx.attempt, done("reply")).await.unwrap(),
+        runs(&db)
+            .finish_with(ctx.attempt, done("reply"), RunOutcome::default())
+            .await
+            .unwrap(),
         Completion::Succeeded
     );
     assert_eq!(state_of_run(&db, &run).await, "succeeded");
@@ -417,7 +423,10 @@ async fn resolve_reply_refuses_not_executed_for_empty_transport_but_allows_confi
     .execute(db.store.pool())
     .await
     .unwrap();
-    runs(&db).finish(ctx.attempt, done("reply")).await.unwrap();
+    runs(&db)
+        .finish_with(ctx.attempt, done("reply"), RunOutcome::default())
+        .await
+        .unwrap();
 
     let view = AdminRead::holds(
         &db.store,

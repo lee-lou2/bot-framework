@@ -1,6 +1,6 @@
 use crate::support::*;
 use bot_core::{
-    command::{AcceptExtras, Delegate, HttpRoute, JsonPayload},
+    command::{AcceptExtras, Delegate, HttpRoute, JsonPayload, RunOutcome},
     id::{AgentId, Revision},
     intake::PushTransportId,
     port::{DelegationStore, RunStore},
@@ -77,7 +77,10 @@ async fn slack_message_ts_and_attachments_load_on_root_and_delegated_children() 
         Some("1700000000.000250")
     );
     assert_eq!(child.work.attachments, vec!["slack:work/F001".to_owned()]);
-    db.store.finish(child.attempt, done("ok")).await.unwrap();
+    db.store
+        .finish_with(child.attempt, done("ok"), RunOutcome::default())
+        .await
+        .unwrap();
 
     // Reaction events do not carry a message_ts in slack_key.
     let mut react = accept_as(
@@ -106,7 +109,10 @@ async fn slack_message_ts_and_attachments_load_on_root_and_delegated_children() 
     // Claim resumes parent first; finish parent, then claim reaction run.
     let resumed = db.store.claim().await.unwrap().unwrap();
     assert_eq!(resumed.attempt.run, root);
-    db.store.finish(resumed.attempt, done("ok")).await.unwrap();
+    db.store
+        .finish_with(resumed.attempt, done("ok"), RunOutcome::default())
+        .await
+        .unwrap();
     let claimed_react = db.store.claim().await.unwrap().unwrap();
     assert_eq!(claimed_react.attempt.run, react_run);
     assert!(claimed_react.intake.message_ts.is_none());
@@ -157,9 +163,15 @@ async fn http_webhook_route_loads_and_inherits_while_openai_api_keeps_route_sepa
         child.intake.http_route,
         Some(("POST".to_owned(), "/agenda".to_owned()))
     );
-    db.store.finish(child.attempt, done("ok")).await.unwrap();
+    db.store
+        .finish_with(child.attempt, done("ok"), RunOutcome::default())
+        .await
+        .unwrap();
     let resumed = db.store.claim().await.unwrap().unwrap();
-    db.store.finish(resumed.attempt, done("ok")).await.unwrap();
+    db.store
+        .finish_with(resumed.attempt, done("ok"), RunOutcome::default())
+        .await
+        .unwrap();
 
     // OpenAI-compatible API runs populate `api` and keep `intake.http_route` empty.
     let _ = crate::support::api::accepted(
@@ -223,9 +235,15 @@ async fn telegram_message_and_reply_ids_persist_inherit_on_delegation_and_ignore
     assert_eq!(child.attempt.run, child_id);
     assert_eq!(child.intake.message_id.as_deref(), Some("205"));
     assert_eq!(child.intake.reply_to_message_id.as_deref(), Some("201"));
-    db.store.finish(child.attempt, done("ok")).await.unwrap();
+    db.store
+        .finish_with(child.attempt, done("ok"), RunOutcome::default())
+        .await
+        .unwrap();
     let resumed = db.store.claim().await.unwrap().unwrap();
-    db.store.finish(resumed.attempt, done("ok")).await.unwrap();
+    db.store
+        .finish_with(resumed.attempt, done("ok"), RunOutcome::default())
+        .await
+        .unwrap();
 
     // 2) Plain DM without reply sets `message_id` only; legacy pre-upgrade row recovers `message_id` from request ID.
     let mut dm_plain = accept_as(
@@ -243,7 +261,7 @@ async fn telegram_message_and_reply_ids_persist_inherit_on_delegation_and_ignore
     assert_eq!(claimed_dm.intake.message_id.as_deref(), Some("310"));
     assert!(claimed_dm.intake.reply_to_message_id.is_none());
     db.store
-        .finish(claimed_dm.attempt, done("ok"))
+        .finish_with(claimed_dm.attempt, done("ok"), RunOutcome::default())
         .await
         .unwrap();
 
@@ -360,13 +378,17 @@ async fn http_knowledge_scope_persists_inherits_detects_conflicts_and_threads_hi
         Some("tenant-alpha")
     );
     db.store
-        .finish(child.attempt, done("3000 KRW"))
+        .finish_with(child.attempt, done("3000 KRW"), RunOutcome::default())
         .await
         .unwrap();
 
     let parent_resumed = db.store.claim().await.unwrap().unwrap();
     db.store
-        .finish(parent_resumed.attempt, done("Shipping is 3000 KRW."))
+        .finish_with(
+            parent_resumed.attempt,
+            done("Shipping is 3000 KRW."),
+            RunOutcome::default(),
+        )
         .await
         .unwrap();
 
@@ -404,7 +426,7 @@ async fn http_knowledge_scope_persists_inherits_detects_conflicts_and_threads_hi
         vec!["What is the shipping fee?", "Shipping is 3000 KRW."]
     );
     db.store
-        .finish(t2.attempt, done("Free returns."))
+        .finish_with(t2.attempt, done("Free returns."), RunOutcome::default())
         .await
         .unwrap();
 

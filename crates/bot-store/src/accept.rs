@@ -175,13 +175,6 @@ impl Store {
             .map(crate::slack_events::key_of)
             .transpose()?;
         let mut tx = self.begin_authorized().await?;
-        // Adopt legacy pre-`slack_key` rows so redeliveries converge on the original run.
-        if let (Some(source), Some(key)) = (&extras.source, &slack_key)
-            && let Some(run) = crate::slack_events::adopt_legacy(&mut tx, source, key).await?
-        {
-            tx.commit().await?;
-            return Ok(run);
-        }
         let run: String = sqlx::query_scalar("select gen_random_uuid()::text")
             .fetch_one(&mut *tx)
             .await?;

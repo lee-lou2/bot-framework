@@ -187,7 +187,7 @@ pub enum Adapter {
     TelegramGroups {
         bot: String,
     },
-    /// Legacy webhook ingress (`kind: webhook`).
+    /// Signed JWT HTTP webhook ingress (`kind: webhook`).
     Http {
         endpoint: String,
     },
@@ -340,30 +340,8 @@ pub trait ProfileCatalog: Send + Sync {
 pub trait ActiveRevisions: Send + Sync {
     /// Last published set revision, or `None` before initial activation.
     fn current(&self) -> crate::port::Reply<'_, Option<Revision>>;
-    /// Atomically commits CAS, memory seeds, static cron windows (bounded by one DB timestamp), and audit.
-    /// Profiles omitted from `schedules` get 0 static triggers; keys outside `profiles` fail with `Invalid`. User schedules are independent.
-    fn replace(
-        &self,
-        expected: Option<Revision>,
-        next: Revision,
-        profiles: BTreeMap<ProfileId, Revision>,
-        seeds: Vec<crate::command::MemorySeed>,
-        schedules: BTreeMap<ProfileId, Vec<crate::command::TriggerSpec>>,
-    ) -> crate::port::Reply<'_, ()>;
-
-    /// Like `replace`, but re-reads pinned revisions under the active row lock and returns `Stale` without writing if any is missing from `prepared`.
-    fn replace_prepared(
-        &self,
-        expected: Option<Revision>,
-        next: Revision,
-        profiles: BTreeMap<ProfileId, Revision>,
-        seeds: Vec<crate::command::MemorySeed>,
-        schedules: BTreeMap<ProfileId, Vec<crate::command::TriggerSpec>>,
-        prepared: BTreeSet<(ProfileId, Revision)>,
-    ) -> crate::port::Reply<'_, ()>;
-
-    /// Like `replace_prepared`, also syncing pre-approval grants in the same transaction (preserving matching fingerprints, revoking removed/changed ones permanently).
-    /// Returns newly issued grants.
+    /// Atomically commits CAS, pinned-revision check against `plan.prepared`, memory seeds, static cron windows, pre-approval grants, and audit.
+    /// Profiles omitted from `schedules` get 0 static triggers; keys outside `profiles` fail with `Invalid`. Returns newly issued grants.
     fn replace_granted(
         &self,
         expected: Option<Revision>,
@@ -374,7 +352,7 @@ pub trait ActiveRevisions: Send + Sync {
         plan: crate::grant::GrantPlan,
     ) -> crate::port::Reply<'_, Vec<(crate::grant::GrantId, crate::grant::GrantSpec)>>;
 
-    /// Immediate activation for live skill/MCP edits: like `replace_prepared`, without issuing or revoking `bot_grants`.
+    /// Immediate activation for live skill/MCP edits: like `replace_granted`, re-checking pinned revisions against `prepared` without issuing or revoking `bot_grants`.
     fn replace_live(
         &self,
         expected: Option<Revision>,

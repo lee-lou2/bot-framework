@@ -1,7 +1,7 @@
 //! OAuth 2.0 PKCE S256, RFC 9728/8414/7591 discovery and registration, refresh, and callback capture.
 
 use super::{
-    http::{AuthHttp, form_encode, percent_encode},
+    http::{AuthHttp, form_encode},
     payload::{BodyFormat, token_value_ok},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -548,10 +548,6 @@ fn percent_decode(input: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
-}
-
-pub fn encoded_state_hint(state: &str) -> String {
-    percent_encode(state)
 }
 
 #[cfg(test)]

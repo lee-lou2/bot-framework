@@ -126,7 +126,7 @@ pub struct ModelRequest {
     pub builtin: BTreeSet<Builtin>,
     /// Per-attempt broker front channel (`Loop` only; required for CLI model/tool egress).
     pub relay: Option<RelayChannel>,
-    /// Optional durable session port for approval/delegation resume (`ClaudeCodeRunner` only).
+    /// Optional durable session port for approval/delegation resume (`ClaudeCodeRunner` and `CodexRunner`).
     pub session: Option<Session>,
 }
 

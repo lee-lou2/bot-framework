@@ -41,11 +41,6 @@ pub(crate) const DELIVERIES: &str = concat!(
     "unsent_receipt, unsent_activation, unsent_nonce, unsent_ms"
 );
 
-pub(crate) const MEMORIES: &str = concat!(
-    "profile, id, agent, owner, visibility, body, seed_path, seed_sha256, created_ms, ",
-    "updated_ms, deleted_ms"
-);
-
 pub(crate) const USER_SCHEDULES: &str = concat!(
     "profile, id, owner, agent, origin_run, origin_call, origin_binding, origin_kind, ",
     "origin_id, origin_thread, origin_private_read, approver, ceiling, dest_binding, ",

@@ -2,9 +2,7 @@
 //! root private-memory flagging, and accepting receipts of already-started effects after cancellation.
 
 use crate::support::*;
-use bot_core::{
-    command::*, id::*, intake::*, ledger::*, port::*, profile::ActiveRevisions, state::*,
-};
+use bot_core::{command::*, id::*, intake::*, ledger::*, port::*, state::*};
 use sqlx::Connection;
 use std::{collections::BTreeMap, time::Duration};
 
@@ -75,7 +73,10 @@ async fn a_revision_change_in_flight_blocks_a_send_until_it_commits_and_then_rej
     );
     runs(&db).accept(dm).await.unwrap();
     let got = runs(&db).claim().await.unwrap().unwrap();
-    runs(&db).finish(got.attempt, done("reply")).await.unwrap();
+    runs(&db)
+        .finish_with(got.attempt, done("reply"), RunOutcome::default())
+        .await
+        .unwrap();
     let key = outbox(&db)
         .claim(
             &bot_core::intake::DeliveryScope::all(bot_core::intake::PushTransportId::SLACK),
@@ -279,16 +280,16 @@ async fn an_active_set_published_later_does_not_resurrect_a_revoked_profile() {
     };
     let run = leased(&db, "r").await;
     begin_call(&db, &run.attempt, "c1").await;
-    db.store
-        .replace(
-            Some(rev("set-1")),
-            rev("set-2"),
-            BTreeMap::from([(ProfileId("work".into()), rev("w1"))]),
-            Vec::new(),
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(rev("set-1")),
+        rev("set-2"),
+        BTreeMap::from([(ProfileId("work".into()), rev("w1"))]),
+        Vec::new(),
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert!(matches!(
         calls(&db).start(start_call(&run.attempt, "c1", None)).await,
         Err(Error::Stale)

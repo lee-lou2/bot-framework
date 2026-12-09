@@ -108,10 +108,6 @@ impl RunStore for UxStore {
         self.inner.checkpoint_batch(attempt, steps)
     }
 
-    fn finish(&self, attempt: Attempt, done: Finish) -> Reply<'_, Completion> {
-        self.inner.finish(attempt, done)
-    }
-
     fn finish_with(&self, a: Attempt, done: Finish, outcome: RunOutcome) -> Reply<'_, Completion> {
         self.inner.finish_with(a, done, outcome)
     }
@@ -154,10 +150,6 @@ impl FakeAdmin {
 }
 
 impl RunAdmin for FakeAdmin {
-    fn resume(&self, _: ProfileId, _: RunId, _: PrincipalId, _: String) -> Reply<'_, ()> {
-        Box::pin(std::future::ready(Ok(())))
-    }
-
     fn cancel(
         &self,
         profile: ProfileId,

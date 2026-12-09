@@ -240,7 +240,7 @@ pub struct PauseOutcome {
 
 #[derive(Clone, Debug, Default)]
 pub struct GrantPlan {
-    /// Prepared `(profile, revision)` set matching `ActiveRevisions::replace_prepared`.
+    /// Prepared `(profile, revision)` set re-checked under the active row lock during activation.
     pub prepared: std::collections::BTreeSet<(ProfileId, Revision)>,
     /// One entry per pre-approved trigger in the new set; empty revokes all grants.
     pub grants: Vec<GrantSpec>,

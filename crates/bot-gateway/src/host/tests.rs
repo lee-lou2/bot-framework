@@ -101,12 +101,12 @@ fn rejects_unknown_fields_and_bad_shapes_without_echoing_values() {
             "app_token is required",
         ),
         (
-            r#"{"slack":{"workspaces":{"home":{"team_id":"T1","bot_token":"b","receive":"http"}}}}"#,
-            "slack.workspaces.home.receive: http receive is not supported yet",
+            r#"{"slack":{"workspaces":{"home":{"team_id":"T1","bot_token":"b","app_token":"a","receive":"http"}}}}"#,
+            "unknown variant `http`, expected `socket`",
         ),
         (
-            r#"{"slack":{"workspaces":{"home":{"team_id":"T1","bot_token":"b","app_token":"a","signing_secret":"s","receive":"http"}}}}"#,
-            "slack.workspaces.home.receive: http receive is not supported yet",
+            r#"{"slack":{"workspaces":{"home":{"team_id":"T1","bot_token":"b","app_token":"a","signing_secret":"s"}}}}"#,
+            "unknown field `signing_secret`",
         ),
         (
             r#"{"slack":{"workspaces":{"home":{"team_id":"T1","bot_token":"b","app_token":"a","channels":{"dm":"D123"}}}}}"#,

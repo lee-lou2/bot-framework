@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Test-only activation-pinning helpers (`Store::for_activation`); omitted from release builds.
+testing = []
+
 [dependencies]
 bot-core.workspace = true
 chrono-tz.workspace = true
@@ -16,6 +20,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 bot-admin = { workspace = true, features = ["testing"] }
+bot-store = { path = ".", features = ["testing"] }
 reqwest.workspace = true
 # Integration test running BrokerService against the PG ledger (tests/broker_flow.rs); excluded from production builds.
 bot-broker = { workspace = true, features = ["testing"] }

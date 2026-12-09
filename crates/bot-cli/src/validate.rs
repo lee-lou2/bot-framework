@@ -227,15 +227,6 @@ pub fn unsupported_builtin_tools(snapshot: &Snapshot, host: &HostFile) -> Vec<St
     problems
 }
 
-pub async fn missing_secrets(
-    store: &dyn SecretStore,
-    snapshot: &Snapshot,
-    host: &HostFile,
-    kind: &SecretsKind,
-) -> Vec<String> {
-    missing_named(store, &snapshot.id, needed_secrets(snapshot, host), kind).await
-}
-
 pub async fn missing_named(
     store: &dyn SecretStore,
     profile: &ProfileId,

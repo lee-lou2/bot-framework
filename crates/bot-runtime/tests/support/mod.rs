@@ -232,13 +232,18 @@ pub async fn world_with_routes(
     routes: Option<Arc<dyn bot_core::schedule::ScheduleRoutes>>,
 ) -> Option<World> {
     let mut pg = Pg::new().await?;
+    let profiles = BTreeMap::from([(ProfileId("personal".into()), Revision("r1".into()))]);
+    let prepared = bot_core::profile::ProfileBundles::pinned_revisions(&*pg.store, &profiles)
+        .await
+        .unwrap();
     pg.store
-        .replace(
+        .replace_live(
             None,
             Revision("set-1".into()),
-            BTreeMap::from([(ProfileId("personal".into()), Revision("r1".into()))]),
+            profiles,
             Vec::new(),
             Default::default(),
+            prepared,
         )
         .await
         .unwrap();

@@ -5,9 +5,15 @@
 mod support;
 
 use bot_broker::testing::FakeUpstream;
-use bot_core::{command::MemorySeed, id::*, port::MemoryStore, state::Visibility};
+use bot_core::{
+    command::MemorySeed,
+    id::*,
+    profile::{ActiveRevisions, ProfileBundles},
+    state::Visibility,
+};
 use bot_runtime::{Outcome, context::REFERENCE_HEADER};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::{sync::Arc, time::Duration};
 use support::{cli::*, view::*, *};
 
@@ -57,18 +63,20 @@ async fn recalled_memory_is_marked_reference_in_the_user_message_and_never_in_th
         .instructions = TRUSTED.into();
     w.catalog.publish(Arc::new(snapshot));
     let store = w.pg.store.clone();
+    let profiles = BTreeMap::from([(ProfileId("personal".into()), Revision("r1".into()))]);
+    let prepared = store.pinned_revisions(&profiles).await.unwrap();
     store
-        .seed(seed(
-            "m/shared.md",
-            "local:alice",
-            Visibility::Profile,
-            SHARED,
-            1,
-        ))
-        .await
-        .unwrap();
-    store
-        .seed(seed("m/own.md", OWNER, Visibility::Private, OWN, 2))
+        .replace_live(
+            store.current().await.unwrap(),
+            Revision("set-seed".into()),
+            profiles,
+            vec![
+                seed("m/shared.md", "local:alice", Visibility::Profile, SHARED, 1),
+                seed("m/own.md", OWNER, Visibility::Private, OWN, 2),
+            ],
+            Default::default(),
+            prepared,
+        )
         .await
         .unwrap();
     let upstream = Arc::new(FakeUpstream::new());

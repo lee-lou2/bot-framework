@@ -199,7 +199,6 @@ impl HostFile {
                 ServerSpec {
                     root,
                     command: vec!["bin/server".to_owned(), "--stdio".to_owned()],
-                    state: Default::default(),
                 },
             );
         }
@@ -404,7 +403,7 @@ mod tests {
         assert!(bare.providers.is_empty() && bare.sandbox == Sandbox::default());
         for bad in [
             r#"{"version": 1, "providers": {"a": {"kind": "pi"}}}"#,
-            r#"{"version": 1, "sandbox": {"apple": {"image": "x", "network": "n", "relay_bind": "0.0.0.0:1"}}}"#,
+            r#"{"version": 1, "sandbox": {"apple": {"images": {"claude": "x"}, "network": "n", "relay_bind": "0.0.0.0:1"}}}"#,
             r#"{"version": 1, "sandbox": {"srt": {"binary": "srt", "work_root": "/w"}}}"#,
         ] {
             assert!(parse(bad).is_err(), "{bad}");

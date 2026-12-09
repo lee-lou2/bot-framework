@@ -98,7 +98,11 @@ async fn delegation_parks_the_parent_and_wakes_it_once_with_the_child_result() {
     );
 
     db.store
-        .finish(got.attempt.clone(), done("research result"))
+        .finish_with(
+            got.attempt.clone(),
+            done("research result"),
+            RunOutcome::default(),
+        )
         .await
         .unwrap();
     assert_eq!(state_of(&db, &parent.attempt.run).await, "ready");
@@ -112,7 +116,9 @@ async fn delegation_parks_the_parent_and_wakes_it_once_with_the_child_result() {
     );
 
     assert!(matches!(
-        db.store.finish(got.attempt, done("again")).await,
+        db.store
+            .finish_with(got.attempt, done("again"), RunOutcome::default())
+            .await,
         Err(Error::Stale)
     ));
     assert_eq!(db.scalar::<i64>("select count(*) from bot_steps").await, 1);
@@ -131,7 +137,10 @@ async fn resumed_parent_gets_the_same_child_for_the_same_step() {
     };
     let (parent, child) = delegated(&db).await;
     let got = db.store.claim().await.unwrap().unwrap();
-    db.store.finish(got.attempt, done("x")).await.unwrap();
+    db.store
+        .finish_with(got.attempt, done("x"), RunOutcome::default())
+        .await
+        .unwrap();
     let resumed = db.store.claim().await.unwrap().unwrap();
     let again = db
         .store
@@ -233,20 +242,16 @@ async fn resuming_a_dead_child_never_wakes_the_parent_twice() {
     let resumed = db.store.claim().await.unwrap().unwrap();
     assert_eq!(resumed.attempt.run, parent.attempt.run);
 
-    // Resuming a dead child and finishing it must not wake the parent a second time.
-    db.store
-        .resume(
-            profile(),
-            child.clone(),
-            PrincipalId("local:owner".into()),
-            "fixed".into(),
-        )
-        .await
-        .unwrap();
+    // Re-queueing a dead child and finishing it must not wake the parent a second time.
+    db.sql(&format!(
+        "update bot_runs set state = 'ready', attempts = 0, error = null, not_before_ms = bot_now_ms(), updated_ms = bot_now_ms() where profile = 'personal' and id = '{}'",
+        child.0
+    ))
+    .await;
     let retry = db.store.claim().await.unwrap().unwrap();
     assert_eq!(retry.attempt.run, child);
     db.store
-        .finish(retry.attempt, done("succeeded now"))
+        .finish_with(retry.attempt, done("succeeded now"), RunOutcome::default())
         .await
         .unwrap();
     assert_eq!(
@@ -383,7 +388,7 @@ async fn child_answers_are_not_delivered() {
         .unwrap();
     let got = db.store.claim().await.unwrap().unwrap();
     db.store
-        .finish(got.attempt, done("child reply"))
+        .finish_with(got.attempt, done("child reply"), RunOutcome::default())
         .await
         .unwrap();
     assert_eq!(
@@ -393,7 +398,7 @@ async fn child_answers_are_not_delivered() {
     );
     let resumed = db.store.claim().await.unwrap().unwrap();
     db.store
-        .finish(resumed.attempt, done("parent reply"))
+        .finish_with(resumed.attempt, done("parent reply"), RunOutcome::default())
         .await
         .unwrap();
     assert_eq!(db.scalar::<i64>("select count(*) from bot_outbox").await, 1);
@@ -520,15 +525,11 @@ async fn cancelling_a_subtree_leaves_its_sibling_alone() {
         ))
         .await
         .unwrap();
-    db.store
-        .resume(
-            profile(),
-            first.clone(),
-            PrincipalId("operator".into()),
-            "resume".into(),
-        )
-        .await
-        .unwrap();
+    db.sql(&format!(
+        "update bot_runs set state = 'ready', attempts = 0, error = null, not_before_ms = bot_now_ms(), updated_ms = bot_now_ms() where profile = 'personal' and id = '{}'",
+        first.0
+    ))
+    .await;
     db.store
         .cancel(
             profile(),

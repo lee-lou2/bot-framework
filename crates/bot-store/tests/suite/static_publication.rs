@@ -1,4 +1,4 @@
-use crate::support::{TestDb, trigger_spec};
+use crate::support::{TestDb, replace_active, trigger_spec};
 use bot_core::{
     command::TriggerSpec,
     id::{ProfileId, Revision},
@@ -25,9 +25,15 @@ async fn publish(
         .iter()
         .map(|(profile, specs)| (ProfileId((*profile).into()), specs.clone()))
         .collect();
-    db.store
-        .replace(expected, revision(version), profiles, vec![], schedules)
-        .await
+    replace_active(
+        &db.store,
+        expected,
+        revision(version),
+        profiles,
+        vec![],
+        schedules,
+    )
+    .await
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 use crate::support::{schedule::*, *};
 use bot_core::{
-    command::{Delegate, JsonPayload},
+    command::{Delegate, JsonPayload, RunOutcome},
     id::{AgentId, Revision, ScheduleId},
     port::{DelegationStore, RunStore},
     schedule::{AdvanceSchedule, NextOccurrence, Wake},
@@ -44,7 +44,10 @@ async fn only_the_authenticated_chat_entry_can_set_message() {
         let ctx = db.store.claim().await.unwrap().unwrap();
         assert_eq!(ctx.attempt.run, run);
         assert_eq!(ctx.origin, origin);
-        db.store.finish(ctx.attempt, done("ok")).await.unwrap();
+        db.store
+            .finish_with(ctx.attempt, done("ok"), RunOutcome::default())
+            .await
+            .unwrap();
     }
 }
 
@@ -100,7 +103,7 @@ async fn a_human_conversation_can_receive_both_kinds_of_automatic_run_and_the_ch
         .await
         .unwrap();
     db.store
-        .finish(owner.attempt.clone(), done("saved"))
+        .finish_with(owner.attempt.clone(), done("saved"), RunOutcome::default())
         .await
         .unwrap();
     for (id, origin) in [(schedule, RunOrigin::Schedule), (wake, RunOrigin::Wake)] {
@@ -125,12 +128,15 @@ async fn a_human_conversation_can_receive_both_kinds_of_automatic_run_and_the_ch
         let child = db.store.claim().await.unwrap().unwrap();
         assert_eq!(child.attempt.run, delegated);
         assert_eq!(child.origin, origin);
-        db.store.finish(child.attempt, done("done")).await.unwrap();
+        db.store
+            .finish_with(child.attempt, done("done"), RunOutcome::default())
+            .await
+            .unwrap();
         let resumed = db.store.claim().await.unwrap().unwrap();
         assert_eq!(resumed.attempt.run, fired);
         assert_eq!(resumed.origin, origin);
         db.store
-            .finish(resumed.attempt, done("done"))
+            .finish_with(resumed.attempt, done("done"), RunOutcome::default())
             .await
             .unwrap();
     }
@@ -156,7 +162,10 @@ async fn upgrading_existing_runs_and_schedules_never_labels_them_as_human_input(
     db.reconnect().await;
     let old = calls(&db).context(owner.attempt.clone()).await.unwrap();
     assert_eq!(old.origin, RunOrigin::Unknown);
-    db.store.finish(owner.attempt, done("ok")).await.unwrap();
+    db.store
+        .finish_with(owner.attempt, done("ok"), RunOutcome::default())
+        .await
+        .unwrap();
     let fired = fire(&db, &schedule).await;
     let old_schedule = db.store.claim().await.unwrap().unwrap();
     assert_eq!(old_schedule.attempt.run, fired);

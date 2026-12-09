@@ -152,19 +152,4 @@ impl Credentials {
             .as_ref()?;
         self.fetch(profile, name).await
     }
-
-    pub async fn signing_secret(
-        &self,
-        profile: &ProfileId,
-        workspace: &str,
-    ) -> Option<Arc<String>> {
-        let name = self
-            .host
-            .slack
-            .workspaces
-            .get(workspace)?
-            .signing_secret
-            .as_ref()?;
-        self.fetch(profile, name).await
-    }
 }

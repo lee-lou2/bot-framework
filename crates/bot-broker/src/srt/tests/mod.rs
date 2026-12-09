@@ -36,7 +36,6 @@ pub(super) fn config(dir: &Path, binary: PathBuf) -> SrtConfig {
                 argv: vec!["/bin/sh".into(), "-c".into(), SERVER.into()],
                 revision: "img1".into(),
                 install_dir: dir.join("install"),
-                state: bot_core::install::ServerState::Ephemeral,
             },
         )]
         .into(),

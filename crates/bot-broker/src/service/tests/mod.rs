@@ -9,7 +9,6 @@ mod destination;
 mod env;
 mod knowledge;
 mod ledger;
-mod legacy;
 mod limited;
 mod manage;
 mod memory;

@@ -18,38 +18,38 @@ async fn replaces_the_active_set_only_when_the_expectation_matches() {
     let Some(db) = TestDb::bare().await else {
         return;
     };
-    db.store
-        .replace(
-            None,
-            rev("set-1"),
-            set(&[("personal", "r1"), ("work", "w1")]),
-            Vec::new(),
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        None,
+        rev("set-1"),
+        set(&[("personal", "r1"), ("work", "w1")]),
+        Vec::new(),
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert!(matches!(
-        db.store
-            .replace(
-                None,
-                rev("set-2"),
-                set(&[("personal", "r2")]),
-                Vec::new(),
-                Default::default()
-            )
-            .await,
+        replace_active(
+            &db.store,
+            None,
+            rev("set-2"),
+            set(&[("personal", "r2")]),
+            Vec::new(),
+            Default::default()
+        )
+        .await,
         Err(Error::Conflict)
     ));
     assert!(matches!(
-        db.store
-            .replace(
-                Some(rev("other")),
-                rev("set-2"),
-                set(&[("personal", "r2")]),
-                Vec::new(),
-                Default::default()
-            )
-            .await,
+        replace_active(
+            &db.store,
+            Some(rev("other")),
+            rev("set-2"),
+            set(&[("personal", "r2")]),
+            Vec::new(),
+            Default::default()
+        )
+        .await,
         Err(Error::Conflict)
     ));
     assert_eq!(
@@ -58,16 +58,16 @@ async fn replaces_the_active_set_only_when_the_expectation_matches() {
         2
     );
 
-    db.store
-        .replace(
-            Some(rev("set-1")),
-            rev("set-2"),
-            set(&[("personal", "r2")]),
-            Vec::new(),
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(rev("set-1")),
+        rev("set-2"),
+        set(&[("personal", "r2")]),
+        Vec::new(),
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         db.scalar::<String>("select revision from bot_active_profiles where profile = 'personal'")
             .await,
@@ -99,16 +99,16 @@ async fn racing_replacements_let_exactly_one_win() {
     for n in 0..6 {
         let store = db.peer(&format!("host-{n}")).await;
         tasks.push(tokio::spawn(async move {
-            store
-                .replace(
-                    None,
-                    rev(&format!("set-{n}")),
-                    set(&[("personal", "r1")]),
-                    Vec::new(),
-                    Default::default(),
-                )
-                .await
-                .is_ok()
+            replace_active(
+                &store,
+                None,
+                rev(&format!("set-{n}")),
+                set(&[("personal", "r1")]),
+                Vec::new(),
+                Default::default(),
+            )
+            .await
+            .is_ok()
         }));
     }
     let mut wins = 0;
@@ -128,26 +128,26 @@ async fn current_reports_the_last_published_set() {
         None,
         "none before first publish"
     );
-    db.store
-        .replace(
-            None,
-            rev("set-1"),
-            set(&[("personal", "r1")]),
-            Vec::new(),
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        None,
+        rev("set-1"),
+        set(&[("personal", "r1")]),
+        Vec::new(),
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(db.store.current().await.unwrap(), Some(rev("set-1")));
-    db.store
-        .replace(
-            Some(rev("set-1")),
-            rev("set-2"),
-            set(&[("personal", "r2")]),
-            Vec::new(),
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(rev("set-1")),
+        rev("set-2"),
+        set(&[("personal", "r2")]),
+        Vec::new(),
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(db.store.current().await.unwrap(), Some(rev("set-2")));
 }

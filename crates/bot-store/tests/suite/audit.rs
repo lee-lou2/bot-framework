@@ -9,7 +9,10 @@ async fn some_traffic(db: &TestDb, n: usize) {
             .unwrap();
     }
     let got = db.store.claim().await.unwrap().unwrap();
-    db.store.finish(got.attempt, done("ok")).await.unwrap();
+    db.store
+        .finish_with(got.attempt, done("ok"), RunOutcome::default())
+        .await
+        .unwrap();
 }
 
 fn profile() -> ProfileId {
@@ -233,7 +236,6 @@ async fn batched_commit_tail_audits_preserve_valid_chain_across_multi_entry_path
     use bot_core::{
         intake::{DeliveryScope, PushTransportId},
         ledger::*,
-        profile::ActiveRevisions,
         state::ConversationKind,
     };
     use std::collections::BTreeMap;
@@ -243,7 +245,10 @@ async fn batched_commit_tail_audits_preserve_valid_chain_across_multi_entry_path
     // 1) outbox_claim: hold 2 expired sending items and claim 1 pending item in one commit.
     for req in ["ob-1", "ob-2", "ob-3"] {
         let run = leased_in(&db, req, ConversationKind::Direct).await;
-        runs(&db).finish(run.attempt, done("reply")).await.unwrap();
+        runs(&db)
+            .finish_with(run.attempt, done("reply"), RunOutcome::default())
+            .await
+            .unwrap();
     }
     let scope = DeliveryScope::all(PushTransportId::SLACK);
     let two = outbox(&db).claim(&scope, 2).await.unwrap();
@@ -322,8 +327,8 @@ async fn batched_commit_tail_audits_preserve_valid_chain_across_multi_entry_path
     .await
     .unwrap();
 
-    // 4) ActiveRevisions::replace across multiple profiles.
-    ActiveRevisions::replace(
+    // 4) Active-set publication across multiple profiles.
+    replace_active(
         &db.store,
         Some(Revision("set-1".into())),
         Revision("set-2".into()),

@@ -43,23 +43,10 @@ async fn protects_owner_memory() {
     let dm = run_in(&db, "dm", OWNER, ConversationKind::Direct).await;
     assert_eq!(texts(&db, &dm, "walk").await.len(), 1);
 
-    // Other principals cannot edit or delete another owner's memory.
+    // Other principals cannot supersede or delete another owner's memory.
     let guest = run_in(&db, "guest", GUEST, ConversationKind::Direct).await;
-    let edit = memories(&db)
-        .change(
-            guest.attempt.clone(),
-            MemoryChange::Edit {
-                id: id.clone(),
-                text: "changed".into(),
-            },
-        )
-        .await;
-    let delete = memories(&db)
-        .change(
-            guest.attempt.clone(),
-            MemoryChange::Delete { id: id.clone() },
-        )
-        .await;
+    let edit = save_memory(&db, &guest.attempt, "changed", Some(id.clone())).await;
+    let delete = forget_memory(&db, &guest.attempt, id.clone()).await;
     assert!(matches!(edit, Err(Error::Denied)) && matches!(delete, Err(Error::Denied)));
     assert_eq!(
         db.scalar::<String>(&format!(
@@ -89,42 +76,33 @@ async fn owner_edits_and_deletes_only_where_the_memory_is_readable() {
     let cli = run_in(&db, "cli", OWNER, ConversationKind::Cli).await;
     let id = create(&db, &cli, "secret note").await;
     let channel = run_in(&db, "channel", OWNER, ConversationKind::Channel).await;
-    for change in [
-        MemoryChange::Edit {
-            id: id.clone(),
-            text: "x".into(),
-        },
-        MemoryChange::Delete { id: id.clone() },
-    ] {
-        assert!(matches!(
-            memories(&db).change(channel.attempt.clone(), change).await,
-            Err(Error::Denied)
-        ));
-    }
-    memories(&db)
-        .change(
-            cli.attempt.clone(),
-            MemoryChange::Edit {
-                id: id.clone(),
-                text: "updated note".into(),
-            },
-        )
+    assert!(matches!(
+        save_memory(&db, &channel.attempt, "x", Some(id.clone())).await,
+        Err(Error::Denied)
+    ));
+    assert!(matches!(
+        forget_memory(&db, &channel.attempt, id.clone()).await,
+        Err(Error::Denied)
+    ));
+    let updated = save_memory(&db, &cli.attempt, "updated note", Some(id.clone()))
         .await
-        .unwrap();
+        .unwrap()
+        .id;
     assert_eq!(texts(&db, &cli, "updated").await, ["updated note"]);
-    memories(&db)
-        .change(cli.attempt.clone(), MemoryChange::Delete { id: id.clone() })
+    forget_memory(&db, &cli.attempt, updated.clone())
         .await
         .unwrap();
     assert!(texts(&db, &cli, "").await.is_empty());
     assert_eq!(
-        db.scalar::<String>("select body from bot_memories").await,
+        db.scalar::<String>(&format!(
+            "select body from bot_memories where id = '{}'",
+            updated.0
+        ))
+        .await,
         "",
         "deletion clears the stored body"
     );
-    let again = memories(&db)
-        .change(cli.attempt.clone(), MemoryChange::Delete { id })
-        .await;
+    let again = forget_memory(&db, &cli.attempt, updated).await;
     assert!(matches!(again, Err(Error::Missing)));
 }
 
@@ -178,7 +156,7 @@ async fn memories_are_scoped_to_the_creating_agent_and_its_descendants() {
 
     // Parent cannot read child memories; descendants can read ancestor memories.
     runs(&db)
-        .finish(child.attempt.clone(), done("x"))
+        .finish_with(child.attempt.clone(), done("x"), RunOutcome::default())
         .await
         .unwrap();
     let resumed = runs(&db).claim().await.unwrap().unwrap();
@@ -211,31 +189,56 @@ async fn seeds_register_once_per_path_and_hash_and_stay_deleted() {
         visibility: vis,
         text: text.into(),
     };
-    memories(&db)
-        .seed(seed("memory/a.md", 1, Visibility::Private, "seed one"))
-        .await
-        .unwrap();
-    memories(&db)
-        .seed(seed("memory/a.md", 1, Visibility::Private, "seed one"))
-        .await
-        .unwrap();
-    memories(&db)
-        .seed(seed("memory/b.md", 2, Visibility::Profile, "shared seed"))
-        .await
-        .unwrap();
+    let profiles = || {
+        std::collections::BTreeMap::from([
+            (ProfileId("personal".into()), Revision("r1".into())),
+            (ProfileId("work".into()), Revision("r1".into())),
+        ])
+    };
+    let apply_seed = |next: &str, item: MemorySeed| {
+        let db = &db;
+        let next = next.to_owned();
+        let profiles = profiles();
+        async move {
+            let expected = bot_core::profile::ActiveRevisions::current(&db.store)
+                .await
+                .unwrap();
+            replace_active(
+                &db.store,
+                expected,
+                Revision(next),
+                profiles,
+                vec![item],
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        }
+    };
+    apply_seed(
+        "set-s1",
+        seed("memory/a.md", 1, Visibility::Private, "seed one"),
+    )
+    .await;
+    apply_seed(
+        "set-s2",
+        seed("memory/a.md", 1, Visibility::Private, "seed one"),
+    )
+    .await;
+    apply_seed(
+        "set-s3",
+        seed("memory/b.md", 2, Visibility::Profile, "shared seed"),
+    )
+    .await;
     assert_eq!(
         db.scalar::<i64>("select count(*) from bot_memories").await,
         2
     );
-    memories(&db)
-        .seed(seed(
-            "memory/a.md",
-            3,
-            Visibility::Private,
-            "seed one revised",
-        ))
-        .await
-        .unwrap();
+    apply_seed(
+        "set-s4",
+        seed("memory/a.md", 3, Visibility::Private, "seed one revised"),
+    )
+    .await;
     assert_eq!(
         db.scalar::<i64>("select count(*) from bot_memories").await,
         3,
@@ -254,19 +257,14 @@ async fn seeds_register_once_per_path_and_hash_and_stay_deleted() {
 
     // Deleting a seed leaves a tombstone so re-seeding the same path+hash does not resurrect it.
     let first = db.scalar::<String>("select id from bot_memories where seed_path = 'memory/a.md' and seed_sha256 = decode(repeat('01', 32), 'hex')").await;
-    memories(&db)
-        .change(
-            cli.attempt.clone(),
-            MemoryChange::Delete {
-                id: MemoryId(first),
-            },
-        )
+    forget_memory(&db, &cli.attempt, MemoryId(first))
         .await
         .unwrap();
-    memories(&db)
-        .seed(seed("memory/a.md", 1, Visibility::Private, "seed one"))
-        .await
-        .unwrap();
+    apply_seed(
+        "set-s5",
+        seed("memory/a.md", 1, Visibility::Private, "seed one"),
+    )
+    .await;
     assert_eq!(
         db.scalar::<i64>("select count(*) from bot_memories").await,
         3,
@@ -335,31 +333,13 @@ async fn expired_or_replaced_owners_cannot_read_or_write_memory() {
             .map(|_| ())
     ));
     assert!(stale(
-        memories(&db)
-            .change(
-                old.attempt.clone(),
-                MemoryChange::Create { text: "x".into() }
-            )
-            .await
-            .map(|_| ())
+        save_memory(&db, &old.attempt, "x", None).await.map(|_| ())
     ));
     assert_eq!(texts(&db, &new, "note").await.len(), 1);
     for text in ["", "   ", "\0"] {
-        let bad = memories(&db)
-            .change(
-                new.attempt.clone(),
-                MemoryChange::Create { text: text.into() },
-            )
-            .await;
+        let bad = save_memory(&db, &new.attempt, text, None).await;
         assert!(matches!(bad, Err(Error::Invalid)), "{text:?}");
     }
-    let huge = memories(&db)
-        .change(
-            new.attempt.clone(),
-            MemoryChange::Create {
-                text: "x".repeat(9000),
-            },
-        )
-        .await;
+    let huge = save_memory(&db, &new.attempt, &"x".repeat(9000), None).await;
     assert!(matches!(huge, Err(Error::Invalid)));
 }

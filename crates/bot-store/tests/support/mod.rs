@@ -7,10 +7,13 @@ pub mod api;
 pub mod cards;
 pub mod delivery;
 pub mod human;
+pub mod memory;
 pub mod pass;
 pub mod preapproval;
 pub mod private;
 pub mod schedule;
+
+pub use memory::{forget_memory, replace_active, resume_dead, save_memory};
 
 use bot_core::{command::*, id::*, ledger::*, state::*};
 use bot_store::{Config, Store};
@@ -455,15 +458,15 @@ impl TestDb {
             (ProfileId("work".into()), Revision("r1".into())),
             (set.profile.clone(), set.revision),
         ]);
-        self.store
-            .replace(
-                expected,
-                next,
-                profiles,
-                vec![],
-                BTreeMap::from([(set.profile, set.triggers)]),
-            )
-            .await
+        replace_active(
+            &self.store,
+            expected,
+            next,
+            profiles,
+            vec![],
+            BTreeMap::from([(set.profile, set.triggers)]),
+        )
+        .await
     }
 
     pub async fn publish(&self) {
@@ -472,7 +475,7 @@ impl TestDb {
                 (ProfileId("personal".into()), Revision("r1".into())),
                 (ProfileId("work".into()), Revision("r1".into())),
             ]);
-            bot_core::profile::ActiveRevisions::replace(
+            replace_active(
                 &self.store,
                 None,
                 Revision("set-1".into()),
@@ -533,13 +536,7 @@ pub async fn run_in(
 }
 
 pub async fn create(db: &TestDb, run: &RunContext, text: &str) -> MemoryId {
-    memories(db)
-        .change(
-            run.attempt.clone(),
-            MemoryChange::Create { text: text.into() },
-        )
-        .await
-        .unwrap()
+    save_memory(db, &run.attempt, text, None).await.unwrap().id
 }
 
 pub async fn texts(db: &TestDb, run: &RunContext, query: &str) -> Vec<String> {

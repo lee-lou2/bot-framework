@@ -3,7 +3,7 @@
 use super::MemLedger;
 use crate::canon::sha256;
 use bot_core::{
-    command::{MemoryChange, MemoryHit, MemoryPreview, MemorySeed, memory_share_hash},
+    command::{MemoryHit, MemoryPreview, memory_share_hash},
     id::*,
     ledger::{CallLedger, StartCall},
     memory::{MemoryQuery, MemorySave, MemorySaved, forget_seal, save_seal},
@@ -176,10 +176,6 @@ impl MemoryStore for MemMemory {
         })
     }
 
-    fn change(&self, _: Attempt, _: MemoryChange) -> Reply<'_, MemoryId> {
-        Box::pin(async { Err(Error::Unavailable) })
-    }
-
     fn save(&self, start: StartCall, spec: MemorySave) -> Reply<'_, MemorySaved> {
         Box::pin(async move {
             let (_, expected) =
@@ -275,10 +271,6 @@ impl MemoryStore for MemMemory {
             lock(&self.shared).push(id.clone());
             Ok(id)
         })
-    }
-
-    fn seed(&self, _: MemorySeed) -> Reply<'_, ()> {
-        Box::pin(async { Err(Error::Unavailable) })
     }
 }
 

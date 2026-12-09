@@ -29,6 +29,7 @@ impl SecretAdmin {
         Ok(Self { backend })
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub fn from_sops(store: Arc<SopsStore>) -> Self {
         Self {
             backend: Backend::Sops(store),

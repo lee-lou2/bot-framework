@@ -21,6 +21,12 @@ async fn accepted(db: &TestDb, request: &str) -> RunId {
         .unwrap()
 }
 
+async fn finish(db: &TestDb, attempt: Attempt, body: Finish) -> Result<Completion, Error> {
+    db.store
+        .finish_with(attempt, body, RunOutcome::default())
+        .await
+}
+
 async fn state_of(db: &TestDb, run: &RunId) -> String {
     db.scalar::<String>(&format!(
         "select state from bot_runs where id = '{}'",
@@ -117,7 +123,10 @@ async fn due_retry_precedes_newer_ready_arrivals() {
         accepted(&db, &format!("fresh-{i}")).await;
         let got = db.store.claim().await.unwrap().unwrap();
         assert_eq!(&got.attempt.run, expected);
-        db.store.finish(got.attempt, done("done")).await.unwrap();
+        db.store
+            .finish_with(got.attempt, done("done"), RunOutcome::default())
+            .await
+            .unwrap();
     }
     tx.rollback().await.unwrap();
     assert_eq!(db.store.claim().await.unwrap().unwrap().attempt.run, locked);
@@ -142,15 +151,15 @@ async fn resuming_an_old_run_puts_it_behind_an_already_due_retry() {
         .await;
     db.sql("update bot_runs set not_before_ms = bot_now_ms() - 1000 where state = 'retry'")
         .await;
-    db.store
-        .resume(
-            old.attempt.profile,
-            old.attempt.run.clone(),
-            PrincipalId("local:owner".into()),
-            "check".into(),
-        )
-        .await
-        .unwrap();
+    resume_dead(
+        &db.store,
+        &db,
+        old.attempt.profile,
+        old.attempt.run.clone(),
+        PrincipalId("local:owner".into()),
+    )
+    .await
+    .unwrap();
     let got = db.store.claim().await.unwrap().unwrap();
     assert_eq!(got.attempt.run, retry.attempt.run);
     assert_eq!(
@@ -210,14 +219,16 @@ async fn rejects_writes_from_expired_owner() {
             .await
     ));
     assert!(stale(
-        db.store.finish(old.attempt.clone(), done("late")).await
+        db.store
+            .finish_with(old.attempt.clone(), done("late"), RunOutcome::default())
+            .await
     ));
     assert!(stale(db.store.history(old.attempt.clone(), 5).await));
     assert_eq!(state_of(&db, &run).await, "leased");
     assert_eq!(db.scalar::<i64>("select count(*) from bot_outbox").await, 0);
 
     worker_b
-        .finish(new.attempt.clone(), done("fresh"))
+        .finish_with(new.attempt.clone(), done("fresh"), RunOutcome::default())
         .await
         .unwrap();
     assert_eq!(state_of(&db, &run).await, "succeeded");
@@ -334,7 +345,11 @@ async fn permanent_failure_goes_dead_at_once() {
     assert_eq!(state_of(&db, &run).await, "dead");
     assert!(db.store.claim().await.unwrap().is_none());
     assert!(
-        stale(db.store.finish(got.attempt.clone(), done("x")).await),
+        stale(
+            db.store
+                .finish_with(got.attempt.clone(), done("x"), RunOutcome::default())
+                .await
+        ),
         "finished run must reject further writes"
     );
 }
@@ -436,7 +451,10 @@ async fn finish_records_result_and_reply_in_one_commit() {
             JsonPayload(r#"{"text":"b"}"#.into()),
         ],
     };
-    db.store.finish(got.attempt.clone(), two).await.unwrap();
+    db.store
+        .finish_with(got.attempt.clone(), two, RunOutcome::default())
+        .await
+        .unwrap();
     assert_eq!(state_of(&db, &run).await, "succeeded");
     let rows = db.scalar::<i64>("select count(*) from bot_outbox where state = 'pending' and conv_kind = 'direct' and binding = 'desk'").await;
     assert_eq!(rows, 2);
@@ -446,7 +464,11 @@ async fn finish_records_result_and_reply_in_one_commit() {
         format!("reply:{}:1", run.0)
     );
     assert!(
-        stale(db.store.finish(got.attempt.clone(), done("again")).await),
+        stale(
+            db.store
+                .finish_with(got.attempt.clone(), done("again"), RunOutcome::default())
+                .await
+        ),
         "duplicate finish must be rejected"
     );
     assert_eq!(db.scalar::<i64>("select count(*) from bot_outbox").await, 2);
@@ -465,7 +487,10 @@ async fn finish_records_result_and_reply_in_one_commit() {
         let pull = accept_as("personal", request, "local:owner", kind, "c1", "go");
         db.store.accept(pull).await.unwrap();
         let got = db.store.claim().await.unwrap().unwrap();
-        db.store.finish(got.attempt, done("x")).await.unwrap();
+        db.store
+            .finish_with(got.attempt, done("x"), RunOutcome::default())
+            .await
+            .unwrap();
     }
     assert_eq!(db.scalar::<i64>("select count(*) from bot_outbox").await, 2);
 }
@@ -502,22 +527,17 @@ async fn finish_rejects_malformed_replies_and_keeps_the_lease() {
             result: JsonPayload("{}".into()),
             answers: vec![JsonPayload(body.into())],
         };
-        let result = db.store.finish(got.attempt.clone(), attempt).await;
+        let result = finish(&db, got.attempt.clone(), attempt).await;
         assert!(matches!(result, Err(Error::Invalid)), "{body}");
     }
     assert_eq!(state_of(&db, &run).await, "leased");
     let fine =
         r#"{"text":"ok","attachments":[{"name":"a.txt","type":"text/plain","data":"aGVsbG8="}]}"#;
-    db.store
-        .finish(
-            got.attempt,
-            Finish {
-                result: JsonPayload("{}".into()),
-                answers: vec![JsonPayload(fine.into())],
-            },
-        )
-        .await
-        .unwrap();
+    let body = Finish {
+        result: JsonPayload("{}".into()),
+        answers: vec![JsonPayload(fine.into())],
+    };
+    finish(&db, got.attempt, body).await.unwrap();
     assert_eq!(db.scalar::<i64>("select count(*) from bot_outbox").await, 1);
 }
 
@@ -564,8 +584,7 @@ async fn history_reads_only_the_same_conversation() {
             .trim_start_matches("{\"text\":\"")
             .trim_end_matches("\"}")
             .to_owned();
-        db.store
-            .finish(got.attempt, done(&format!("reply: {text}")))
+        finish(&db, got.attempt, done(&format!("reply: {text}")))
             .await
             .unwrap();
     }

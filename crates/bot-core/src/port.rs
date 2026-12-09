@@ -46,7 +46,6 @@ pub trait RunStore: Send + Sync {
     /// #   fn release_for_shutdown(&self, _: Attempt) -> Reply<'_, ()> { unimplemented!() }
     /// #   fn renew(&self, _: Attempt) -> Reply<'_, Beat> { unimplemented!() }
     /// #   fn checkpoint_batch(&self, _: Attempt, _: Vec<Step>) -> Reply<'_, ()> { unimplemented!() }
-    /// #   fn finish(&self, _: Attempt, _: Finish) -> Reply<'_, Completion> { unimplemented!() }
     /// #   fn finish_with(&self, _: Attempt, _: Finish, _: RunOutcome) -> Reply<'_, Completion> { unimplemented!() }
     /// #   fn fail(&self, _: Attempt, _: Failure) -> Reply<'_, Retry> { unimplemented!() }
     /// #   fn history(&self, _: Attempt, _: u32) -> Reply<'_, Vec<Turn>> { unimplemented!() }
@@ -70,9 +69,7 @@ pub trait RunStore: Send + Sync {
     }
     /// Atomically checkpoints steps for the current claim; idempotent on identical keys, rolls back all on content mismatch.
     fn checkpoint_batch(&self, attempt: Attempt, steps: Vec<Step>) -> Reply<'_, ()>;
-    /// Atomically records result, reply outbox, and parent wake; if already cancelled, drops replies and returns cancelled status.
-    fn finish(&self, attempt: Attempt, done: Finish) -> Reply<'_, Completion>;
-    /// Same as `finish`, recording execution metrics (`RunOutcome`) in the same commit.
+    /// Atomically records result, reply outbox, parent wake, and execution metrics (`RunOutcome`); if already cancelled, drops replies and returns cancelled status.
     fn finish_with(
         &self,
         attempt: Attempt,
@@ -87,14 +84,6 @@ pub trait RunStore: Send + Sync {
 
 /// Operator controls; all actions are audited.
 pub trait RunAdmin: Send + Sync {
-    /// Resumes a dead-letter run while keeping its logical run and effect keys, resetting attempts only.
-    fn resume(
-        &self,
-        profile: ProfileId,
-        run: RunId,
-        actor: PrincipalId,
-        reason: String,
-    ) -> Reply<'_, ()>;
     /// Requests cancellation for the run and its children; stops active runs before the next external effect.
     fn cancel(
         &self,
@@ -118,7 +107,6 @@ pub trait MemoryStore: Send + Sync {
     }
     /// Fetches one entry under `search` visibility rules, recording `private_memory_read` before returning private content.
     fn preview(&self, attempt: Attempt, id: MemoryId) -> Reply<'_, MemoryPreview>;
-    fn change(&self, attempt: Attempt, change: MemoryChange) -> Reply<'_, MemoryId>;
     /// Atomically verifies approval, owner, quota, and idempotency, then persists (or deduplicates/supersedes)
     /// a private memory entry, completes the call, and audits in one commit.
     fn save(
@@ -173,7 +161,6 @@ pub trait MemoryStore: Send + Sync {
     /// Atomically verifies approval, owner, and content digest, then consumes approval, shares, completes the call, and audits;
     /// digest mismatch returns `Conflict` and retries of completed calls do not alter visibility.
     fn share(&self, start: crate::ledger::StartCall, id: MemoryId) -> Reply<'_, MemoryId>;
-    fn seed(&self, seed: MemorySeed) -> Reply<'_, ()>;
 }
 
 /// Profile-scoped secret handle; callers never pass paths or profile IDs.

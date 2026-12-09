@@ -386,22 +386,26 @@ fn a_required_state_server_fails_the_way_the_worker_refuses_it() {
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let root = fs::canonicalize(server.path()).unwrap();
     let env = [("BOT_DATABASE_URL", "postgres://u@localhost/db")];
-    for (state, ok) in [("required", false), ("ephemeral", true)] {
-        with_host_keys(&work, |host| {
-            host["servers"] = serde_json::json!({"stateful": {
-                "root": root.to_str().unwrap(), "command": ["bin/server"], "state": state
-            }});
-        });
-        let out = work.doctor(&env, &[]);
-        let shown = text(&out);
-        assert_eq!(out.status.success(), ok, "{state}: {shown}");
-        if ok {
-            assert!(shown.contains("[PASS] Tool servers"), "{shown}");
-        } else {
-            assert!(shown.contains("[FAIL] Tool servers"), "{shown}");
-            assert!(shown.contains("servers.stateful.state=required"), "{shown}");
-        }
-    }
+    with_host_keys(&work, |host| {
+        host["servers"] = serde_json::json!({"stateful": {
+            "root": root.to_str().unwrap(), "command": ["bin/server"], "state": "required"
+        }});
+    });
+    let bad = work.doctor(&env, &[]);
+    let shown = text(&bad);
+    assert!(!bad.status.success(), "{shown}");
+    assert!(shown.contains("[FAIL] Host config"), "{shown}");
+    assert!(shown.contains("unknown key: state"), "{shown}");
+
+    with_host_keys(&work, |host| {
+        host["servers"] = serde_json::json!({"local": {
+            "root": root.to_str().unwrap(), "command": ["bin/server"]
+        }});
+    });
+    let ok = work.doctor(&env, &[]);
+    let shown = text(&ok);
+    assert!(ok.status.success(), "{shown}");
+    assert!(shown.contains("[PASS] Tool servers"), "{shown}");
 }
 
 #[test]

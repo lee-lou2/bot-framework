@@ -4,10 +4,10 @@
 
 use crate::support::*;
 use bot_core::{
+    command::RunOutcome,
     id::*,
     ledger::ApprovalState,
     port::{Error, RunStore},
-    profile::ActiveRevisions,
     state::RunContext,
 };
 use bot_store::{Config, Store};
@@ -128,12 +128,23 @@ async fn the_current_owner_returns_the_run_to_ready_and_the_next_claim_keeps_the
     let resumed = row(&db, &id).await;
     assert_eq!((resumed.attempts, resumed.keep_generation), (0, false));
     assert!(matches!(
-        RunStore::finish(&old, run.attempt.clone(), done("stale result")).await,
+        RunStore::finish_with(
+            &old,
+            run.attempt.clone(),
+            done("stale result"),
+            RunOutcome::default()
+        )
+        .await,
         Err(Error::Stale)
     ));
-    RunStore::finish(&new, again.attempt.clone(), done("finished after handoff"))
-        .await
-        .unwrap();
+    RunStore::finish_with(
+        &new,
+        again.attempt.clone(),
+        done("finished after handoff"),
+        RunOutcome::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(state_of_run(&db, &id).await, "succeeded");
 }
 
@@ -144,16 +155,16 @@ async fn a_handle_whose_active_set_was_replaced_can_still_release_its_own_claim(
     };
     let old = db.peer("old-worker").await.for_activation(rev("set-1"));
     let run = claimed_by(&db, &old, "r1").await;
-    db.store
-        .replace(
-            Some(rev("set-1")),
-            rev("set-2"),
-            BTreeMap::from([(profile_id(), rev("r1"))]),
-            vec![],
-            BTreeMap::new(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(rev("set-1")),
+        rev("set-2"),
+        BTreeMap::from([(profile_id(), rev("r1"))]),
+        vec![],
+        BTreeMap::new(),
+    )
+    .await
+    .unwrap();
     RunStore::release_for_shutdown(&old, run.attempt.clone())
         .await
         .expect("live owner must be able to release regardless of active set");
@@ -213,9 +224,14 @@ async fn only_the_live_owner_may_release_and_nobody_else_is_touched() {
     assert_eq!(row(&db, &id).await.state, "leased");
 
     let next = db.takeover(&id).await;
-    RunStore::finish(&old, next.attempt.clone(), done("done"))
-        .await
-        .unwrap();
+    RunStore::finish_with(
+        &old,
+        next.attempt.clone(),
+        done("done"),
+        RunOutcome::default(),
+    )
+    .await
+    .unwrap();
     assert!(matches!(
         RunStore::release_for_shutdown(&old, next.attempt.clone()).await,
         Err(Error::Stale)

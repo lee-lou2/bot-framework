@@ -74,7 +74,10 @@ async fn passes_walk_the_candidates_once_each_and_the_default_runs_exactly_once(
         (Some(2), &default_target())
     );
     assert_eq!(rig.runner.jobs().len(), 2, "each candidate runs once");
-    runs(&db).finish(last.attempt, done("hello")).await.unwrap();
+    runs(&db)
+        .finish_with(last.attempt, done("hello"), RunOutcome::default())
+        .await
+        .unwrap();
     assert_eq!(run_state(&db, &run).await.0, "succeeded");
     assert!(
         runs(&db).claim().await.unwrap().is_none(),
@@ -209,7 +212,7 @@ async fn an_ordinary_result_stops_the_chain_and_a_chain_without_a_default_ends_q
     assert!(matches!(call_at(&rig, &ctx).await, Ok(CallResult::Done(_))));
     assert_eq!(run_state(&db, &run).await.1, Some(0));
     runs(&db)
-        .finish(ctx.attempt, done("handled"))
+        .finish_with(ctx.attempt, done("handled"), RunOutcome::default())
         .await
         .unwrap();
     assert!(runs(&db).claim().await.unwrap().is_none());

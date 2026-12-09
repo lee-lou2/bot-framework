@@ -193,10 +193,6 @@ const MODEL_TOOLS: &[ModelTool] = &[
     MCP_REMOVE,
 ];
 
-pub fn model_tools(scopes: &Scopes) -> impl Iterator<Item = &'static ModelTool> {
-    model_tools_for(scopes, false)
-}
-
 /// Filters built-in tools by agent scope ceiling and super-admin status; the broker re-checks requester and revision permissions on each call.
 pub fn model_tools_for(
     scopes: &Scopes,
@@ -211,15 +207,6 @@ pub fn manage_tool(id: &str) -> Option<&'static ModelTool> {
     MODEL_TOOLS
         .iter()
         .find(|spec| spec.super_admin && spec.id == id)
-}
-
-pub fn memory_tool(id: &str) -> Option<&'static ModelTool> {
-    match id {
-        MEMORY_SEARCH_TOOL => Some(&MEMORY_SEARCH),
-        MEMORY_SAVE_TOOL => Some(&MEMORY_SAVE),
-        MEMORY_FORGET_TOOL => Some(&MEMORY_FORGET),
-        _ => None,
-    }
 }
 
 /// Host-only tool for owner approval of scheduled delivery drafts.

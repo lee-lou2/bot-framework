@@ -28,5 +28,5 @@ tracing.workspace = true
 bot-broker = { workspace = true, features = ["testing"] }
 bot-profile.workspace = true
 bot-runtime = { workspace = true, features = ["testing"] }
-bot-store.workspace = true
+bot-store = { workspace = true, features = ["testing"] }
 sqlx.workspace = true

@@ -7,7 +7,7 @@
 use bot_broker::mcp::remote::Remote;
 use bot_core::{
     id::{Revision, SecretName},
-    install::{InstallEntry, ServerState, server_revision},
+    install::{InstallEntry, server_revision},
 };
 use serde_json::Value;
 use std::{
@@ -33,8 +33,6 @@ pub struct ServerSpec {
     pub root: PathBuf,
     /// `command[0]` is a relative path inside `root`; remaining items are passed without shell expansion.
     pub command: Vec<String>,
-    /// `required` folds into the server revision so stateful servers bind to approvals and activation.
-    pub state: ServerState,
 }
 
 fn relative_ok(path: &str) -> bool {
@@ -168,14 +166,9 @@ pub fn parse_servers(value: &Value) -> Result<BTreeMap<String, ServerSpec>, Stri
         }
         if let Some(unknown) = fields
             .keys()
-            .find(|k| !matches!(k.as_str(), "root" | "command" | "state" | "transport"))
+            .find(|k| !matches!(k.as_str(), "root" | "command" | "transport"))
         {
-            let hint = if unknown == "revision" {
-                " (revisions are computed automatically from installed contents)"
-            } else {
-                ""
-            };
-            return Err(format!("servers.{alias}: unknown key: {unknown}{hint}"));
+            return Err(format!("servers.{alias}: unknown key: {unknown}"));
         }
         let root = fields
             .get("root")
@@ -216,22 +209,11 @@ pub fn parse_servers(value: &Value) -> Result<BTreeMap<String, ServerSpec>, Stri
                 "servers.{alias}.command[0]: must be a relative path under root (no leading `/` or `..`)"
             ));
         }
-        let state = match fields.get("state") {
-            None => ServerState::default(),
-            Some(Value::String(text)) if text == "ephemeral" => ServerState::Ephemeral,
-            Some(Value::String(text)) if text == "required" => ServerState::Required,
-            Some(_) => {
-                return Err(format!(
-                    "servers.{alias}.state: must be \"ephemeral\" (default) or \"required\""
-                ));
-            }
-        };
         out.insert(
             alias.clone(),
             ServerSpec {
                 root: PathBuf::from(root),
                 command,
-                state,
             },
         );
     }
@@ -243,7 +225,7 @@ fn revision_of(
     spec: &ServerSpec,
     entries: &BTreeMap<String, InstallEntry>,
 ) -> Result<Revision, String> {
-    server_revision(&spec.command, entries, spec.state).map_err(|_| {
+    server_revision(&spec.command, entries).map_err(|_| {
         format!(
             "servers.{alias}: command[0] ({}) must be an executable regular file under root",
             spec.command[0]
@@ -277,7 +259,6 @@ pub fn measure(specs: &BTreeMap<String, ServerSpec>) -> Result<BTreeMap<String, 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Installed {
     pub revision: Revision,
-    pub state: ServerState,
     pub dir: PathBuf,
     pub argv: Vec<String>,
 }

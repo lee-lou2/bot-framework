@@ -1,7 +1,6 @@
 //! `bot serve` role assembly, preflight validation, activation publication, and coordinated shutdown.
 //!
-//! Assembles `gateway`, `scheduler`, `worker`, and `admin` (`all` runs all four). Broker runs
-//! in-process inside `worker`, so `--role broker` is rejected before starting anything.
+//! Assembles `gateway`, `scheduler`, `worker`, and `admin` (`all` runs all four); broker runs in-process inside `worker`.
 
 mod activation;
 mod admin;
@@ -29,7 +28,6 @@ pub(crate) mod watched;
 mod worker;
 
 use self::activation::{commit_with_refresh, plan_activation};
-pub(crate) use self::runner::refuse_required_state;
 #[cfg(any(test, feature = "testing"))]
 use crate::secrets::admin::SecretAdmin;
 use crate::{
@@ -80,15 +78,6 @@ pub(crate) fn check_model_aliases(host: &HostFile) -> Result<(), String> {
         gate: Arc::new(Open),
     };
     models::build(host, &cli_runners, Some(&api)).map(|_| ())
-}
-
-fn not_assembled(role: Role) -> Option<&'static str> {
-    match role {
-        Role::Broker => Some(
-            "broker (tool execution and approvals) runs inside worker — use --role worker instead",
-        ),
-        Role::All | Role::Gateway | Role::Scheduler | Role::Worker | Role::Admin => None,
-    }
 }
 
 fn explain(error: Error) -> &'static str {
@@ -227,16 +216,6 @@ async fn run_inner(
     #[cfg(any(test, feature = "testing"))] overrides: Overrides,
 ) -> Result<(), String> {
     let roles = Role::expand(roles);
-    let blocked: Vec<String> = roles
-        .iter()
-        .filter_map(|role| not_assembled(*role).map(|why| format!("  {}: {why}", role.name())))
-        .collect();
-    if !blocked.is_empty() {
-        return Err(format!(
-            "cannot start requested role(s); nothing was started:\n{}",
-            blocked.join("\n")
-        ));
-    }
     let loaded = load(settings)?;
     check_entrances(loaded.set.active().clone(), &loaded.host)?;
     if loaded.host.demo {

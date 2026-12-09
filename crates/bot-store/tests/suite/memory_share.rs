@@ -6,7 +6,6 @@ use bot_core::{
     id::*,
     ledger::*,
     port::*,
-    profile::ActiveRevisions,
     state::{Approval, ConversationKind, RunContext, Visibility},
 };
 use sha2::{Digest, Sha256};
@@ -79,15 +78,11 @@ async fn approval_state(db: &TestDb, nonce: &str) -> String {
     .await
 }
 
-async fn edit(db: &TestDb, run: &RunContext, id: &MemoryId, text: &str) {
-    memories(db)
-        .change(
-            run.attempt.clone(),
-            MemoryChange::Edit {
-                id: id.clone(),
-                text: text.into(),
-            },
-        )
+async fn edit(db: &TestDb, _run: &RunContext, id: &MemoryId, text: &str) {
+    sqlx::query("update bot_memories set body = $2, visibility = 'private', updated_ms = bot_now_ms() where id = $1")
+        .bind(&id.0)
+        .bind(text)
+        .execute(db.store.pool())
         .await
         .unwrap();
 }
@@ -314,19 +309,19 @@ async fn a_replaced_active_revision_refuses_the_share_before_consuming_the_appro
     let body = "card shown before revision swap";
     let id = create(&db, &cli, body).await;
     let resumed = approved_share(&db, &cli, &id, body, "n1").await;
-    db.store
-        .replace(
-            Some(Revision("set-1".into())),
-            Revision("set-2".into()),
-            BTreeMap::from([
-                (profile_id(), Revision("r2".into())),
-                (ProfileId("work".into()), Revision("r1".into())),
-            ]),
-            Vec::new(),
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(Revision("set-1".into())),
+        Revision("set-2".into()),
+        BTreeMap::from([
+            (profile_id(), Revision("r2".into())),
+            (ProfileId("work".into()), Revision("r1".into())),
+        ]),
+        Vec::new(),
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert!(matches!(
         memories(&db)
             .share(share_start(&resumed, &id, body, "n1"), id.clone())

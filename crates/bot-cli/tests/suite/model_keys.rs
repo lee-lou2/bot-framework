@@ -32,7 +32,7 @@ fn validate_fails_without_the_model_service_key_and_names_where_to_put_it() {
     let providers = r#", "providers": {"assistant": {"kind": "claude-cli", "model": "model-large",
                 "endpoint": "https://api.example", "secret": "model-key"}}"#;
     let vm = format!(
-        r#", "sandbox": {{"apple": {{"image": "img@sha256:{}", "network": "bot-internal"}}}}"#,
+        r#", "sandbox": {{"apple": {{"images": {{"claude": "img@sha256:{}"}}, "network": "bot-internal"}}}}"#,
         "a".repeat(64)
     );
     let host = dir.path().join("host.json");

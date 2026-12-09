@@ -310,9 +310,6 @@ pub enum Role {
     Gateway,
     Scheduler,
     Worker,
-    // Hidden from help; selecting it parses so serve can reject with a clear explanation that broker runs inside worker.
-    #[value(hide = true)]
-    Broker,
     Admin,
 }
 
@@ -323,7 +320,6 @@ impl Role {
             Role::Gateway => "gateway",
             Role::Scheduler => "scheduler",
             Role::Worker => "worker",
-            Role::Broker => "broker",
             Role::Admin => "admin",
         }
     }
@@ -506,14 +502,8 @@ mod tests {
         assert_eq!(
             hidden,
             ["all", "gateway", "scheduler", "worker", "admin"],
-            "broker must stay hidden from help"
+            "expected active serve roles"
         );
-        match Cli::try_parse_from(["bot", "serve", "--role", "broker"])
-            .unwrap()
-            .command
-        {
-            Command::Serve(args) => assert_eq!(args.role, [Role::Broker]),
-            _ => panic!(),
-        }
+        assert!(Cli::try_parse_from(["bot", "serve", "--role", "broker"]).is_err());
     }
 }

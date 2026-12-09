@@ -29,13 +29,18 @@ fn every_ten_minutes(beat: bool) -> ScheduleSet {
 async fn publish(w: &World, set: ScheduleSet) {
     let store = &w.pg.store;
     let next = Revision(format!("static-{}", set.revision.0));
+    let profiles = BTreeMap::from([(set.profile.clone(), set.revision)]);
+    let prepared = bot_core::profile::ProfileBundles::pinned_revisions(&**store, &profiles)
+        .await
+        .unwrap();
     store
-        .replace(
+        .replace_live(
             store.current().await.unwrap(),
             next,
-            BTreeMap::from([(set.profile.clone(), set.revision)]),
+            profiles,
             vec![],
             BTreeMap::from([(set.profile, set.triggers)]),
+            prepared,
         )
         .await
         .unwrap();

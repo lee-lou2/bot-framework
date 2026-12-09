@@ -43,7 +43,7 @@ async fn a_resumed_run_rejects_the_previous_claim_even_with_the_same_generation(
     ));
     assert!(stale(
         runs(&db)
-            .finish(old.attempt.clone(), done("late"))
+            .finish_with(old.attempt.clone(), done("late"), RunOutcome::default())
             .await
             .map(|_| ())
     ));

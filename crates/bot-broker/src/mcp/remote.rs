@@ -41,6 +41,7 @@ impl Remote {
         Self::parse_parts(url, bearer, None, None)
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub fn parse_oauth(url: &str, credential: SecretName) -> Result<Self, String> {
         Self::parse_parts(url, None, Some(credential), None)
     }

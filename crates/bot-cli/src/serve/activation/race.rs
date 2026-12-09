@@ -8,7 +8,7 @@ use bot_core::{
     command::{Accept, Envelope, JsonPayload, Target},
     id::*,
     port::RunStore,
-    profile::ProfileCatalog,
+    profile::{ProfileBundles, ProfileCatalog},
     state::{Conversation, ConversationKind},
 };
 use bot_profile::{HostCatalog, Limits};
@@ -276,25 +276,32 @@ async fn a_losing_host_that_cannot_restore_what_was_pinned_meanwhile_refuses_to_
     let old_set = deploy(&old_registry, root.path(), "\nold rev.\n");
     let r1 = old_set.profile(&personal()).unwrap().revision.clone();
     let old_profiles = publication(&old_set, "act-1").profiles;
+    let old_prepared = old_store.pinned_revisions(&old_profiles).await.unwrap();
     old_store
-        .replace(
+        .replace_live(
             None,
             act("act-1"),
             old_profiles,
             Vec::new(),
             BTreeMap::new(),
+            old_prepared,
         )
         .await
         .unwrap();
     let mut b = Host::prepare(&db, root.path(), "\nnew rev.\n", "act-2").await;
     old_store.accept(accept("late", &r1)).await.unwrap();
+    let next_prepared = old_store
+        .pinned_revisions(&b.publication.profiles)
+        .await
+        .unwrap();
     old_store
-        .replace(
+        .replace_live(
             Some(act("act-1")),
             act("act-2"),
             b.publication.profiles.clone(),
             Vec::new(),
             BTreeMap::new(),
+            next_prepared,
         )
         .await
         .unwrap();

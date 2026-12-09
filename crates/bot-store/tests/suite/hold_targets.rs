@@ -6,6 +6,7 @@ mod final_result;
 use crate::support::{admin::*, *};
 use bot_core::{
     admin::{AdminAct, AdminRead, HoldDecision, HoldKind, HoldRef, HoldVerdict},
+    command::RunOutcome,
     id::*,
     ledger::{FinishCall, Outcome},
     port::{Error, RunAdmin},
@@ -69,7 +70,7 @@ async fn a_receipt_is_applied_only_to_the_stored_target_of_that_hold_id() {
     let run = leased_in(&db, "reply", ConversationKind::Direct).await;
     begin_call(&db, &run.attempt, "c1").await;
     runs(&db)
-        .finish(run.attempt.clone(), done("answer"))
+        .finish_with(run.attempt.clone(), done("answer"), RunOutcome::default())
         .await
         .unwrap();
     db.sql("update bot_outbox set state = 'held'").await;
@@ -133,7 +134,7 @@ async fn upgrading_a_db_with_both_kinds_held_under_one_call_id_opens_two_holds_t
     let run = leased_in(&db, "both", ConversationKind::Direct).await;
     begin_call(&db, &run.attempt, "c1").await;
     runs(&db)
-        .finish(run.attempt.clone(), done("answer"))
+        .finish_with(run.attempt.clone(), done("answer"), RunOutcome::default())
         .await
         .unwrap();
     let reply = db.scalar::<String>("select call from bot_outbox").await;

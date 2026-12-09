@@ -113,10 +113,6 @@ impl RunStore for GuardedRuns {
         self.inner.checkpoint_batch(attempt, steps)
     }
 
-    fn finish(&self, attempt: Attempt, done: Finish) -> Reply<'_, Completion> {
-        self.inner.finish(attempt, done)
-    }
-
     fn finish_with(
         &self,
         attempt: Attempt,
