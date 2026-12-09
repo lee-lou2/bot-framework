@@ -41,9 +41,9 @@ hmac = "=0.12.1"
 reqwest = { version = "=0.12.28", default-features = false, features = ["json", "rustls-tls-native-roots"] }
 ring = "=0.17.14"
 rustix = { version = "=1.1.6", default-features = false, features = ["fs", "std"] }
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 # Approval and replay use the same IEEE-754 rounding in every role.
-serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 sha2 = "=0.10.9"
 sqlx = { version = "=0.8.6", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "migrate"] }
 tempfile = "=3.27.0"
