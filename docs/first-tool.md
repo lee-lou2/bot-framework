@@ -13,7 +13,7 @@ All four items must align for `bot validate` and runtime execution to succeed:
 | Step | Location | What to configure |
 |---|---|---|
 | 1 | Server directory + `host.json` (`servers.<alias>`) | Executable MCP stdio binary/script (`chmod +x`), absolute `root`, and `command` args |
-| 2 | Skill `tools.yaml` | `server`, `id`, `class`, `scopes`, and `input` via `bot add tool <skill>.<tool>` (or `tools.lock.yaml` for remote HTTP) |
+| 2 | Skill `tools.yaml` | `server`, `id`, `class`, `scopes`, and `input` via `bot add tool <skill>.<tool>` (or `tools.lock.yaml` via `bot mcp sync` for local stdio or remote HTTP) |
 | 3 | `profile.yaml` (`roles`, `policy`) | Grant scopes in `roles`, allow them in `policy.scopes` and `policy.agents`, and add to `policy.approve` if gating writes |
 | 4 | Optional (`env.yaml`, `secrets`, `egress`) | Non-secret config (`env.yaml` + tool `env`), secret names (`profile.yaml` `secrets` + tool `secrets` + secret store), outbound `egress` |
 
@@ -103,7 +103,7 @@ tools:
 ```
 
 - If the server exposes a non-kebab name such as `get_note`, add `name: get_note` to the tool entry ([plugins.md](plugins.md#tool-definition-locking-toolslockyaml)).
-- For an existing remote Streamable HTTP MCP server, omit `input` and run `bot mcp sync <profile>/skills/notes` to generate `tools.lock.yaml`.
+- For either a local `stdio` server (run inside `srt` with zero egress and zero secrets) or a remote Streamable HTTP MCP server, you may omit `input` and run `bot mcp sync <profile>/skills/notes` to generate `tools.lock.yaml`.
 
 ## Step 3: Wire `host.json`, `profile.yaml`, and Optional Config
 

@@ -27,7 +27,7 @@ Rust 변경은 필요 없습니다. MCP 서버를 만들고 설정 4곳을 갱�
 ## 모델 프로바이더
 
 - **OpenAI 호환 서버:** Rust 변경 없음 — `host.json`에 `kind: "openai-api"`로 `providers.<alias>`를 정의합니다([아키텍처](architecture.md)).
-- **새 API 와이어 프로토콜** (예: 네이티브 Gemini):
+- **새 API 와이어 프로토콜** (예: Anthropic, OpenAI Chat/Responses, Gemini 외 새 벤더 와이어 형식):
   - **컴파일러:** `crates/bot-runtime/src/model/api/wire.rs`(모든 `ApiKind` 분기)와 `crates/bot-cli/src/execution/provider.rs`(종류 라벨, 활성화 핑거프린트 태그 바이트, `parse_api` 키).
   - **새 파일:** `crates/bot-runtime/src/model/api/wire/` 아래 요청/응답 코덱.
   - **조용한 누락:** `parse_providers`(`provider.rs`)의 `kind` 문자열 `match`와 `docs/architecture.md`.
@@ -76,7 +76,7 @@ Rust 변경은 필요 없습니다. MCP 서버를 만들고 설정 4곳을 갱�
 ## 샌드박스 백엔드
 
 - **도구 서버:** `crates/bot-broker/` 아래에 `bot_broker::sandbox::Sandbox`(`crates/bot-broker/src/sandbox.rs`)를 구현하고(`srt.rs` 참고) `crates/bot-broker/src/lib.rs`에서 `pub mod`로 노출합니다.
-  - **조용한 누락:** `local_sandbox`(`crates/bot-cli/src/serve/runner.rs`)가 `SrtSandbox`를 생성하고, `Sandbox`와 `parse_sandbox`(`crates/bot-cli/src/execution.rs`)는 `srt`와 `apple`만 가집니다. 기동 사전 점검 `refuse_required_state`는 호출별 `admit`에 맞춰 `srt::supports_state`를 호출하므로 선택한 백엔드로 분기해야 합니다. `crates/bot-cli/src/doctor/host.rs`, [아키텍처](architecture.md), [보안](security.md), CI의 `tool-sandbox` 작업(`.github/workflows/ci.yml`)도 함께 갱신하세요.
+  - **조용한 누락:** `local_sandbox`(`crates/bot-cli/src/serve/runner.rs`)가 `SrtSandbox`를 생성하고, `Sandbox`와 `parse_sandbox`(`crates/bot-cli/src/execution.rs`)는 `srt`와 `apple`만 가집니다. `crates/bot-cli/src/doctor/host.rs`, [아키텍처](architecture.md), [보안](security.md), CI의 `tool-sandbox` 작업(`.github/workflows/ci.yml`)도 함께 갱신하세요.
   - 아직 백엔드가 하나뿐이라 호스트 설정 선택 테이블이 없습니다. 두 번째 백엔드를 선정하면 `local_sandbox`를 `Arc<dyn Sandbox>`로 바꾸고 선택기를 추가하세요.
 - **모델 VM:** `bot_core::sandbox::Sandbox<ModelSpec>`의 구현은 하나뿐입니다(`crates/bot-runtime/src/model/container.rs`의 `ContainerSandbox`). 연결 코드(`crates/bot-cli/src/serve/claude.rs`)가 해당 구체 타입과 앵커 검증 게이트웨이 IPv4 릴레이 계약([아키텍처](architecture.md))에 의존하므로, 다른 VM 백엔드를 추가하려면 먼저 이 계약을 포트 트레이트로 끌어올려야 합니다.
 
@@ -93,7 +93,14 @@ Rust 변경은 필요 없습니다. MCP 서버를 만들고 설정 4곳을 갱�
 
 내장 도구는 승인과 PostgreSQL 트랜잭션에 직접 결합되므로 의도적으로 최소한만 유지합니다. ID, 설명, 스키마, `reserved`, `card_body`는 단일 테이블(`crates/bot-core/src/builtin.rs`)에 모여 있습니다.
 
-- **중앙 테이블과 분류:** `crates/bot-core/src/builtin.rs`(`model_tools`, `model_tools_for`, `reserved`, `card_body`, `owner_only_card`, `memory_tool`, `manage_tool`, `delegate_schema`). 프로필 검증(`crates/bot-profile/src/tools.rs`)과 스캐폴딩(`crates/bot-cli/src/scaffold/tool.rs`)은 `builtin::reserved`를 직접 참조합니다.
-- **모델 노출과 핸들러:** API 러너 `crates/bot-runtime/src/context.rs`와 `crates/bot-runtime/src/worker/calls.rs`, VM 릴레이 `crates/bot-broker/src/front/{mcp,delegate}.rs`, 브로커 분기/서비스 `crates/bot-broker/src/service/{call,preflight,share,memory,schedule,deliver,manage}.rs`.
+- **중앙 테이블과 분류:** `crates/bot-core/src/builtin.rs`(`model_tools_for`, `reserved`, `card_body`, `owner_only_card`, `manage_tool`, `delegate_schema`). 프로필 검증(`crates/bot-profile/src/tools.rs`)과 스캐폴딩(`crates/bot-cli/src/scaffold/tool.rs`)은 `builtin::reserved`를 직접 참조합니다.
+- **모델 노출과 핸들러:** API 러너 `crates/bot-runtime/src/context.rs`, `crates/bot-runtime/src/context/deferred.rs`, `crates/bot-runtime/src/worker/calls.rs`, VM 릴레이 `crates/bot-broker/src/front/{mcp,delegate}.rs`, 브로커 분기/서비스 `crates/bot-broker/src/service/{call,preflight,share,memory,schedule,deliver,manage,tool_search,knowledge}.rs`.
 - **스토어, 실시간 관리 및 승인 카드:** `crates/bot-store/src/{share,memory_ops,memory_search,memory_auto,user_schedule,delivery,admin_approvals}.rs`, `crates/bot-cli/src/serve/manage/`, `crates/bot-admin/src/json.rs`(스토어와 Admin은 소유자 전용 카드 본문 보호에 `builtin::owner_only_card`와 `builtin::card_body`를 공유).
 - **연결 및 문서:** `crates/bot-cli/src/serve/{tools,decide}.rs`, `docs/architecture.md`, `docs/plugins.md`, `docs/profile-spec.md`(`.github/scripts/docs_contract.py`가 `crates/bot-core/src/builtin.rs`의 모든 예약 ID가 문서화되었는지 검증).
+
+## 지식 및 가드레일 포트
+
+독립 리프 크레이트 `bot-knowledge`와 `bot-guard`는 내부 `bot-*` 의존성이 0개입니다. 중간 크레이트는 `bot-cli`가 배선하는 `bot-core` 포트 트레이트를 통해서만 이들과 통신합니다.
+
+- **`KnowledgePort`:** `crates/bot-core/src/knowledge.rs`의 트레이트이며, `crates/bot-cli/src/serve/knowledge.rs`의 호스트 어댑터 `HostKnowledge`가 `crates/bot-knowledge/src/`를 감싸 워커 프롬프트 조립과 브로커 `knowledge.search` / `knowledge.read`(`crates/bot-broker/src/service/knowledge.rs`; [지식](knowledge.md))를 제공합니다.
+- **`GuardPort`:** `crates/bot-core/src/guard.rs`의 트레이트이며, `crates/bot-cli/src/serve/guard_port.rs`의 호스트 어댑터 `HostGuard`가 `crates/bot-guard/src/`를 감싸 `crates/bot-runtime/src/worker/guard.rs` 내부에서 입력 정제, 초안 검사, 1회 0-도구 재작성, fail-closed 전송 전 게이트를 강제합니다([가드레일](guardrails.md)).

@@ -22,8 +22,13 @@ flowchart LR
   subgraph worker [워커 프로세스]
     W[워커]
     B[브로커]
+    K[HostKnowledge]
+    L1[HostGuard]
   end
   D --> W
+  W <--> K
+  W <--> L1
+  B <--> K
   W --> A[모델 샌드박스]
   A -->|릴레이 HTTP| B
   W -->|직접 도구 호출| B
@@ -44,7 +49,7 @@ flowchart LR
 
 한 호스트에서 `bot serve --role all`로 네 역할을 함께 실행하거나, `--role gateway`, `--role scheduler`, `--role worker`, `--role admin`으로 프로세스를 분리할 수 있습니다. 브로커는 워커 프로세스 내부에서 동작합니다.
 
-- **Gateway:** CLI, Slack, HTTP 요청을 검증하고 신원·프로필·요청 ID·응답 대상으로 정규화한 뒤, PostgreSQL 커밋이 완료된 후에만 수락(ack)을 반환합니다. 아웃박스 응답을 전달할 때는 `SecretStore`에서 자체 어댑터 자격 증명을 읽습니다.
+- **Gateway:** CLI, Slack, Telegram(DM 및 그룹), HTTP(OpenAI 호환 및 `bot_scope`·`X-Bot-Thread` 지원 서명 JWT 웹훅) 요청을 검증하고 신원·프로필·요청 ID·응답 대상으로 정규화한 뒤, PostgreSQL 커밋이 완료된 후에만 수락(ack)을 반환합니다. 아웃박스 응답을 전달할 때는 `SecretStore`에서 자체 어댑터 자격 증명을 읽습니다.
 - **Scheduler:** 도래한 각 스케줄 틱마다 실행을 커밋합니다.
 - **Worker:** 대기 중인 실행을 선점(claim)하고 모델 턴 또는 직접 도구 호출을 실행합니다. 자식 위임 시에는 원래 주체(principal)와 응답 대상을 유지하되 스코프를 좁혀 전달하며, 부모는 대기 중 리스를 반납했다가 자식의 완료·실패·취소 시 재개합니다.
 - **Broker:** 단일 권한 검증·승인·감사 게이트(`Broker::call`)입니다. 로컬 MCP 서버를 `srt` 안에서 실행하거나 호스트에 등록된 원격 Streamable HTTP 서버에 직접 연결합니다([MCP 도구](plugins.md)). 또한 VM 기반 CLI의 업스트림 모델 호출을 프록시합니다.
@@ -56,7 +61,7 @@ flowchart LR
 
 VM CLI 모드(`claude-cli`, `codex-cli`, `agy-cli`)에서 워커는 공유 앵커 VM을 통해 호스트 전용 네트워크를 유지하고, 릴레이 리스너의 실제 IP와 TCP 포트를 모델 VM 내부의 신뢰할 수 있는 `bot-init`에 전달합니다. 사설 네트워크는 다른 호스트 포트나 피어 VM에도 도달할 수 있으므로, `bot-init`은 먼저 VM 방화벽을 설정하고 권한을 강등한 뒤 고정된 모델 CLI를 실행합니다. 모든 릴레이 요청은 현재 실행의 활성 리스(`claim`)와 해당 별칭의 와이어 프로토콜에 바인딩된 세션 토큰으로 인증됩니다.
 
-워커는 프로바이더 KV 캐시가 턴 사이에 유지되도록 정적 섹션(에이전트 지침, 스킬 본문, 운영자 지식 문서)을 앞에 두고 요청별 동적 섹션(호스트가 인증한 `## Request Context` — 채널·기원, 대화·스레드·메시지 식별자, HTTP 경로 또는 API 모델, 요청자, 첨부 참조, 위임된 자식에게 자동 상속 — 과 `## Current Time`)을 뒤에 배치해 읽기 전용 `/bot/AGENTS.md`로 조합합니다(`claude-cli`는 `--append-system-prompt-file /bot/AGENTS.md`로, `codex-cli`와 `agy-cli`는 `/bot`에서 자동 로드하며 `agy-cli`는 24 KB 규칙 제한을 넘기지 않도록 필요 시 도구 스키마를 stdin으로 넘깁니다). 회상된 메모리는 구성원이 편집할 수 있으므로 출처 태그를 붙여 신뢰된 시스템 지침이 아닌 사용자 입력으로 주입합니다.
+워커는 프로바이더 KV 캐시가 턴 사이에 유지되도록 정적 섹션(에이전트 지침, 스킬 본문, `knowledge/knowledge.yaml` 활성 시 `GUIDE.md` 기반 `## Knowledge Guide`, `inline_cached` 컬렉션 또는 일반 `knowledge/*.md` 정적 문서 기반 `## Knowledge`, `tool_exposure` 지연 모드 시 `## Deferred Tools`)을 앞에 두고 요청별 동적 섹션(호스트가 인증한 `## Request Context` — 채널·기원, 대화·스레드·메시지 식별자, HTTP 경로 또는 API 모델, 요청자, 첨부 참조, 위임된 자식에게 자동 상속 — 과 일반·선언형 지식 실행 모두에서 항상 출력되는 `## Current Time` 기준 시각 프레이밍)을 뒤에 배치해 읽기 전용 `/bot/AGENTS.md`로 조합합니다(`claude-cli`는 `--append-system-prompt-file /bot/AGENTS.md`로, `codex-cli`와 `agy-cli`는 `/bot`에서 자동 로드하며 `agy-cli`는 24 KB 규칙 제한을 넘기지 않도록 필요 시 도구 스키마를 stdin으로 넘깁니다). 회상된 메모리는 구성원이 편집할 수 있으므로 출처 태그를 붙여 신뢰된 시스템 지침이 아닌 사용자 입력으로 주입합니다.
 
 | CLI 러너 | 모델 릴레이 경로 | 도구 릴레이 및 인증 | 복구 및 재개 |
 |---|---|---|---|
@@ -92,8 +97,8 @@ VM CLI 모드(`claude-cli`, `codex-cli`, `agy-cli`)에서 워커는 공유 앵�
 
 단계별(staged) 워커는 각 턴에서 계획된 도구 호출을 저장합니다. 호출 중 하나가 승인을 대기하면 재개 시 동일한 계획을 재생하고, 실행 전 거부는 호출 ID 기준으로 재생합니다. 위임 외의 도구는 CLI 프런트와 같은 `Broker::call` 게이트를 통과합니다. 긴 도구 결과는 JSON 구조(`"isError"`, `"structuredContent"`와 꼬리 오류 로그)를 보존하는 60/40 앞뒤 절단으로 `8,000`자 이내로 제한하고, 과거 대화 턴은 턴당 24 KiB 앞뒤 상한을 두며(퇴출 시 고아 선두 assistant 턴 제거), `context_limit` 오류 시 저장된 체크포인트를 변경하지 않고 이전 교환만 메모리에서 1회 압축해 재시도합니다. ([신뢰성](reliability.md))
 
-- **엔드포인트 및 파라미터:** `anthropic-api`는 `POST {endpoint}/v1/messages`(Anthropic Messages)로 요청하며 최대 3개의 `cache_control: {"type":"ephemeral"}` 프롬프트 캐시 지점(도구 정의 끝, 동적 `## Reference Documents`/`## Request Context`/`## Current Time` 앞의 정적 시스템 접두사, 멀티턴 교환 이력)을 설정하고 MCP `"isError": true`를 `tool_result.is_error`로 전달합니다. `openai-api`는 `POST {endpoint}/chat/completions`(`endpoint`에 `/v1` 포함; OpenAI, Gemini 호환, Ollama, vLLM 지원)로 요청합니다. `openai-responses`는 `POST {endpoint}/responses`(`endpoint`에 `/v1` 포함; `store: false`, `stream: true`, `instructions`, 암호화된 `reasoning` 연속성을 전송하며 SSE와 JSON 응답을 모두 파싱)로 요청합니다. `gemini-api`는 `POST {endpoint}/v1beta/models/{model}:generateContent`(정적 시크릿은 `x-goog-api-key`, 관리형 자격 증명은 `Bearer`, `thoughtSignature` 보존, JSON 및 SSE 응답 파싱)로 요청합니다. 예: `{"kind":"anthropic-api","model":"<upstream-id>","endpoint":"https://api.anthropic.com","secret":"<secret-name>","max_tokens":4096,"effort":"medium"}`.
-  - 출력 상한: `max_tokens`, 또는 `openai-api`에서는 `max_completion_tokens`(둘 중 최대 하나만 지정; 그대로 전송하므로 최신 OpenAI 모델은 `max_completion_tokens`, 호환 서버는 `max_tokens`를 사용 가능).
+- **엔드포인트 및 파라미터:** `anthropic-api`는 `POST {endpoint}/v1/messages`(Anthropic Messages)로 요청하며 최대 3개의 `cache_control: {"type":"ephemeral"}` 프롬프트 캐시 지점(도구 정의 끝, 동적 `## Untrusted Reference Data`/`## Reference Documents`/`## Request Context`/`## Current Time` 앞의 정적 시스템 접두사, 멀티턴 교환 이력)을 설정하고 MCP `"isError": true`를 `tool_result.is_error`로 전달합니다. `openai-api`는 `POST {endpoint}/chat/completions`(`endpoint`에 `/v1` 포함; OpenAI, Gemini 호환, Ollama, vLLM 지원)로 요청합니다. `openai-responses`는 `POST {endpoint}/responses`(`endpoint`에 `/v1` 포함; `store: false`, `stream: true`, `instructions`, 암호화된 `reasoning` 연속성을 전송하며 SSE와 JSON 응답을 모두 파싱)로 요청합니다. `gemini-api`는 `POST {endpoint}/v1beta/models/{model}:generateContent`(정적 시크릿은 `x-goog-api-key`, 관리형 자격 증명은 `Bearer`, `thoughtSignature` 보존, JSON 및 SSE 응답 파싱)로 요청합니다. 예: `{"kind":"anthropic-api","model":"<upstream-id>","endpoint":"https://api.anthropic.com","secret":"<secret-name>","max_tokens":4096,"effort":"medium"}`.
+  - 출력 상한: `max_tokens`, 또는 `openai-api`에서는 `max_completion_tokens`(둘 중 최대 하나만 지정; 그대로 전송하므로 최신 OpenAI 모델은 `max_completion_tokens`, 호환 서버는 `max_tokens`를 사용 가능). `anthropic-api`에서 `max_tokens`를 생략하면 `effort`에 따라 기본값이 조정됩니다: `4096`(`low` 또는 미설정), `8192`(`medium`), `16384`(`high`/`xhigh`/`max`).
   - 선택적 `effort`(`low`, `medium`, `high`, `xhigh`, `max`): `anthropic-api`에서는 `output_config.effort`, `openai-api`에서는 `reasoning_effort`, `openai-responses`에서는 `reasoning.effort`, `gemini-api`에서는 `generationConfig.thinkingConfig`로 매핑되며 미설정 시 생략됩니다.
   - 선택적 `cache_session`(`anthropic-api` 불리언, 기본 `false`): 프로바이더 지문과 프로필 ID의 해시로 결정론적 무-PII `metadata.user_id`를 전송해 풀링 프록시에서도 업스트림 KV 캐시 친화도를 유지하며 활성화 지문에는 영향을 주지 않습니다.
 - **대상 주소 및 구버전 리비전 가드:** `https`만 허용되며, 루프백 IP 리터럴(`127.0.0.0/8`, `::1`, 예: 로컬 Ollama)에 한해 `http`를 허용합니다. 호스트명 `localhost`, 사설 LAN `http`, 임베드된 자격 증명(`user@`), 쿼리, 프래그먼트는 설정 로드 시 거부되며, `secret`은 루프백에서만 선택 사항입니다. 프로바이더 `kind`, `model`, 전체 기본 `endpoint`, `secret` 이름은 활성화 지문에 포함됩니다(`max_tokens`, `max_completion_tokens`, `effort`는 미포함). 워커는 시크릿을 읽기 전과 전송 직전 **두 번** 스토어에서 활성 리비전을 검증합니다(프록시 경로의 `GuardedUpstream`과 동일하며 I/O 중 가드를 점유하지 않음). 구버전 워커는 읽은 키를 폐기하고 전송을 건너뛰며 일시적 오류 `stale_worker`를 보고해 큐가 깔끔하게 재할당하도록 합니다.
@@ -109,8 +114,8 @@ VM CLI 모드(`claude-cli`, `codex-cli`, `agy-cli`)에서 워커는 공유 앵�
 
 - **도구 이름 매핑 및 스키마 검증:** 요청마다 도구 ID는 `^[a-zA-Z0-9_-]{1,64}$` 범위로 가역 매핑됩니다. Anthropic Messages에서는 업스트림 호환성을 위해 `input_schema` 최상위의 `oneOf`/`allOf`/`anyOf` 조합자를 분기 속성과 공통 필수 키로 평탄화하지만, 브로커는 실제 호출 인자를 원래의 전체 스키마로 계속 검증합니다. 매핑되지 않은 이름(`unknown_tool`), 누락·비객체·크기 초과·중복 키 인자(`invalid_tool_args`), 과도한 호출 수(`too_many_calls`), 중복 업스트림 호출 ID(`invalid_response`), 또는 Anthropic이 `tool_use`로 종료하지 않았는데 `tool_use` 블록이 포함된 응답은 해당 턴의 호출을 하나도 실행하지 않고 영구 실패합니다(인자를 `{}`로 기본 채움하지 않음).
 - **신뢰 경계:** 조합된 시스템 지침만 system 역할에 들어가며, 사용자 메시지·`tool_result`/`tool` 출력·회상된 메모리는 user/tool 역할에 머뭅니다.
-- **사용량 집계:** 업스트림이 명시적으로 보고한 토큰만 기록합니다(0으로 채우지 않음). `claude-cli`는 `cache_read_input_tokens`와 `cache_creation_input_tokens`를 `input_tokens`에 합산합니다. 모든 모델 호출이 사용량을 보고했고, 실행이 첫 번째 claim이며, 위임이 실제로 자식을 생성하지 않았을 때만 총합을 저장합니다. 사용량을 보고하지 않은 호출은 `worker.model` 스팬에서 토큰 속성을 생략합니다. 턴별 카운트는 승인 체크포인트를 거쳐도 유지됩니다.
-- **불투명 프로바이더 상태:** 업스트림 호출 ID와 추론 상태(OpenAI 호환 Gemini의 `extra_content.google.thought_signature`, Anthropic의 `thinking`/`redacted_thinking` 블록과 `tool_use` ID)는 멱등 워커 호출 ID와 함께 불투명하게 저장되며 프로바이더 지문(`kind`, 기본 URL, `model`, `secret`)에 바인딩됩니다. 일시 중지 중 별칭 대상이 바뀌면 이전 프로바이더 상태는 새 업스트림으로 전달하지 않습니다. 크기 제한을 초과한 추론/서명 페이로드는 호출을 실행하기 전에 `unsupported_tool_signature`로 영구 실패합니다.
+- **사용량 집계:** 업스트림이 명시적으로 보고한 토큰만 기록합니다(0으로 채우지 않음). `claude-cli`와 `anthropic-api` 모두 `cache_read_input_tokens`와 `cache_creation_input_tokens`를 `input_tokens`에 합산하고, `openai-responses`는 `input_tokens`/`output_tokens`를 기록하며, `gemini-api`는 `candidatesTokenCount` + `thoughtsTokenCount`를 출력 토큰에 합산합니다. 모든 모델 호출이 사용량을 보고했고, 실행이 첫 번째 claim이며, 위임이 실제로 자식을 생성하지 않았을 때만 총합을 저장합니다. 사용량을 보고하지 않은 호출은 `worker.model` 스팬에서 토큰 속성을 생략합니다. 턴별 카운트는 승인 체크포인트를 거쳐도 유지됩니다.
+- **불투명 프로바이더 상태:** 업스트림 호출 ID와 추론 상태(`openai-responses`의 암호화된 `reasoning` 항목과 `call_id`, `gemini-api`의 `thoughtSignature`와 `functionCall.id`, OpenAI 호환 Gemini의 `extra_content.google.thought_signature`, `anthropic-api`의 `thinking`/`redacted_thinking` 블록과 `tool_use` ID)는 멱등 워커 호출 ID와 함께 불투명하게 저장되며 프로바이더 지문(`kind`, 기본 URL, `model`, `secret`)에 바인딩됩니다. 일시 중지 중 별칭 대상이 바뀌면 이전 프로바이더 상태는 새 업스트림으로 전달하지 않습니다. 크기 제한을 초과한 추론/서명 페이로드는 호출을 실행하기 전에 `unsupported_tool_signature`로 영구 실패합니다.
 
 ### 호스트 설정 요약
 
@@ -120,11 +125,13 @@ VM CLI 모드(`claude-cli`, `codex-cli`, `agy-cli`)에서 워커는 공유 앵�
 | `limits.tool_call_max_secs` | 도구별 `timeout_secs`의 선택적 상한(초 단위; 기본 `60`, 최대 `900`). 상한을 높여도 `timeout_secs`를 생략한 도구의 기본값 60초는 올라가지 않습니다. 활성화 지문에 포함됩니다. ([MCP 도구](plugins.md)) |
 | `embeddings` (`endpoint`, `model`, `secret`, `dimensions`) | 하이브리드 메모리 회상(유니코드 어휘·트라이그램 + 정규화된 IEEE-754 `f16` 코사인 + RRF + 최신성 가중치, 추가 확장 없는 기본 PostgreSQL 사용)을 위한 선택적 OpenAI 호환 `/embeddings` API 설정. 예: `{"endpoint":"https://generativelanguage.googleapis.com/v1beta/openai","model":"gemini-embedding-2","secret":"gemini-api-key","dimensions":3072}`. `dimensions` 기본값은 `3072`(`1..=4096`)이며, `secret`은 루프백 IP 엔드포인트에서만 생략할 수 있고, 미설정 시 어휘 회상으로 폴백합니다. 설정 시 활성화 지문에 포함됩니다. |
 | `memory_judge` (`endpoint`, `model`, `secret`) | 1:1 DM/CLI 사용자 메시지에서 생성 토큰 없이 저장·갱신(`supersede`)·삭제(`forget`) 여부를 자동 판단하는 선택적 System One 판단 모델 설정. Liquid AI(`{"endpoint":"https://api.liquid.ai/decisions/v1/systemone","model":"d1.2-ultra","secret":"liquid-api-key"}`) 및 TypeSafe Jev(`https://api.typesafe.ai/v1/systemone`, `jev-latest`)를 지원합니다. `secret`은 루프백 IP 엔드포인트에서만 생략 가능하며, 미설정 시 자동 저장은 비활성화됩니다(명시적 `memory.save`/`memory.forget` 도구는 계속 동작). 설정 시 활성화 지문에 포함됩니다. |
-| `sandbox.apple.image`, `sandbox.apple.images`, `sandbox.apple.network` | CLI 워커용 다이제스트 고정 VM 이미지와 호스트 전용 네트워크 이름(공유 앵커 VM 1대가 호스트 인터페이스를 유지). `sandbox.apple.images`는 CLI별 키(`claude`, `codex`, `agy`)를 다이제스트 고정 참조에 매핑합니다(`claude`는 `sandbox.apple.image`로 폴백하며 `codex`와 `agy`는 명시적 키가 필요). 활성화 지문에 포함됩니다. |
+| `sandbox.apple.images`, `sandbox.apple.network` | CLI 워커용 다이제스트 고정 VM 이미지 맵(`claude`, `codex`, `agy`; 비어 있지 않아야 함)과 호스트 전용 네트워크 이름(공유 앵커 VM 1대가 호스트 인터페이스를 유지). 활성화 지문에 포함됩니다. |
 | `sandbox.apple.relay_bind` | 선택적 워커 로컬 릴레이 바인드 주소. 기본값은 앵커 VM 게이트웨이 IPv4 + OS 할당 포트이며, 지정 시 해당 게이트웨이 IP와 일치해야 합니다. |
 | `sandbox.apple.work_root` | 선택적 워커 로컬 모델 작업 디렉터리 절대 경로(`0700`). 기본값은 `<tool-root-parent>/work/models`입니다. |
 | `sandbox.apple.instance` | 선택적 워커 로컬 VM 이름 접두사(기본값 `botvm`). |
 | `sandbox.apple.binary` | 선택적 워커 로컬 Apple `container` 바이너리 절대 경로(기본값 `container`). |
+| `allow_subscription_auth` | 구독 OAuth 벤더(`claude`, `codex`; Google 및 미지원 벤더 거부)를 허용하는 선택적 프로필별 목록. 비어 있지 않으면 활성화 지문에 포함됩니다. ([인증](auth.md)) |
+| `gateway.slack.workspaces.<alias>.all_channels`, `gateway.telegram.bots.<alias>.groups` | 선택적 채널 범위 활성화: `all_channels: true`는 봇이 초대된 모든 Slack 채널의 멘션을 수락하고, `groups: true`는 1:1 DM과 함께 Telegram 그룹/슈퍼그룹 접수를 활성화합니다. ([게이트웨이](gateway.md)) |
 | `private_egress` | 이미 허용된 이그레스 대상에 대해 로컬 샌드박스 도구가 사용할 선택적 프로필별 `host:port -> IP:port` 매핑. 비어 있지 않으면 활성화 지문에 포함됩니다. |
 | `super_admins` | 실시간 `skill.*` 및 `mcp.*` 작성 도구 사용을 허용할 프로필별 비서비스 사람 주체 목록. 비어 있지 않으면 활성화 지문에 포함됩니다. |
 | `admin.trace`, `admin.logs`, `admin.issues` | OTLP 트레이스/로그 및 Sentry 호환 이슈 익스포터 설정(엔드포인트, 헤더, 시크릿, 레벨, 콘텐츠 플래그, ID 형식, 샘플링 비율). 활성화 지문에 포함되므로 변경·제거 시 구버전 프로세스의 내보내기를 멈추기 위해 재활성화가 필요합니다. ([관리자 및 관측성](admin.md)) |
@@ -169,12 +176,18 @@ flowchart LR
 - **내장 메모리 도구:** `bot init` 기본 템플릿과 예시 프로필에 `memory.search`, `memory.save`, `memory.forget` 권한이 기본 포함되며, `memory.save` 스코프가 허용되면 런타임이 간결한 `## Memory` 지침을 주입합니다. `memory.save`는 1:1 DM/CLI에서 소유자 전용 비공개 항목을 저장(활성 500건 쿼터, 정확 및 `cos >= 0.94` 중복 생략, 비파괴 `supersedes`, 선택적 `policy.approve`)하며, `memory.share`는 `irreversible`로서 항상 소유자의 전문 확인 승인을 요구합니다.
 - **System One 자동 저장(`memory_judge`):** `host.json`에 `memory_judge`(예: Liquid `d1.2-ultra`, TypeSafe `jev-latest`)를 설정하면 워커가 턴 완료(`Flow::Done`) 이후에만 실행해(실패·취소·승인 대기 턴은 원문과 비공개 기억을 외부로 전송하지 않음) 생성 토큰 없는 호출로 인증된 사람의 1:1 DM/CLI 원문 메시지와 본인 회상 비공개 기억만 평가해 저장·갱신·삭제·무시(`save`, `supersede`, `forget`, `none`; `spans` 미지원 엔드포인트는 클라이언트당 HTTP `422` 폴백을 캐시) 여부를 결정합니다. 로컬 패턴 및 `contains_secret`으로 자격 증명을 차단하고, 모델이 이미 `memory.save`/`memory.forget`을 실행한 턴은 건너뛰며, `embeddings`가 설정된 경우 새 항목을 배치 임베딩(기본 `3072`차원)해 본인 `private` 행으로만 커밋합니다(일시 오류 시 응답을 중단하지 않음).
 
+## 지식, 가드레일 및 지연 도구
+
+- **선언형 지식 (`bot-knowledge` / `HostKnowledge`):** `knowledge/knowledge.yaml`을 선언한 프로필이나 에이전트는 4가지 검색 전략(`inline_cached`, 1–2홉 관계를 지원하는 SQLite FTS5 `indexed_graph`, `decision_tree`, `synced_source`)을 `$BOT_INSTALLS/knowledge` 아래 읽기 전용 SQLite 사이드카로 컴파일합니다. 스코프 격리(HTTP의 경우 호스트가 검증한 JWT `bot_scope`에서 도출한 `knowledge_scope`)와 `Canonical > Policy > Faq > Mirror` 권한 우선순위가 프롬프트나 `knowledge.search` / `knowledge.read` 결과에 들어가기 전에 커널 내부에서 강제됩니다([지식](knowledge.md)).
+- **결정론적 L1 가드레일 (`bot-guard` / `HostGuard`):** `guard.yaml`을 선언한 프로필은 모든 최종 답변에 순수 Rust L1 파이프라인을 적용합니다. 입력은 프롬프트 인젝션 우회 정제를 거치고, 초안은 `check_draft`(PII/시크릿, 신뢰 코퍼스 사실 검증, 링크, 구조, 정책 규칙)를 통과하며, 위반 시 최대 **1회** 0-도구 교정 재작성을 수행하고, 복구 불가 시 PII 안전 `worker.guard` 트레이스와 함께 fail-closed `check_pre_send` 마스킹 또는 `fallback_message`로 대체됩니다([가드레일](guardrails.md)).
+- **지연 도구 노출 (`tool.search`):** `AGENT.md`에서 `tool_exposure`를 `deferred` 또는 `auto`(스킬 도구 `> 16`개일 때 지연)로 설정하면 `## Deferred Tools` 아래 간결한 요약만 유지하고, 브로커 이중 리비전 권한 검증 아래 `tool.search`로 필요한 도구 스키마만 온디맨드로 로드합니다([MCP 도구](plugins.md)).
+
 ## Rust 워크스페이스 크레이트
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../diagrams/crate-dependencies-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="../diagrams/crate-dependencies-light.svg">
-  <img alt="Rust 워크스페이스 크레이트 의존성 그래프 (8개 크레이트)" src="../diagrams/crate-dependencies-light.svg" width="100%">
+  <img alt="Rust 워크스페이스 크레이트 의존성 그래프 (10개 크레이트)" src="../diagrams/crate-dependencies-light.svg" width="100%">
 </picture>
 
 | 크레이트 | 책임 | 내부 런타임 의존성 |
@@ -186,10 +199,10 @@ flowchart LR
 | `bot-store` | PostgreSQL 큐, 하이브리드 `f16` 메모리, 호출/이펙트 원장, 승인, 아웃박스, 감사 체인 | `bot-core` |
 | `bot-runtime` | 워커 루프, 스케줄러, 위임, 임베딩·메모리 판단기, 직접 API(`anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`) 및 Apple `container` VM CLI 러너 | `bot-core` |
 | `bot-broker` | 도구 권한 검증, 승인, 모델 프록시, VM 릴레이, `srt` 샌드박스 MCP 러너 | `bot-core` |
-| `bot-gateway` | CLI, Slack, HTTP(OpenAI 호환) 접수 및 아웃박스 전달 | `bot-core` |
+| `bot-gateway` | CLI, Slack, Telegram(DM 및 그룹), HTTP(OpenAI 호환 및 JWT 웹훅) 접수 및 아웃박스 전달 | `bot-core` |
 | `bot-admin` | Admin API/UI 및 OTLP 트레이스/로그 + Sentry 호환 이슈 익스포터(모든 역할에서 사용) | `bot-core` |
 | `bot-cli` | `bot` 바이너리, 호스트 설정, `SecretStore` 구현, 역할 배선 | 위 9개 전체 |
 
-중간 6개 크레이트는 런타임 `[dependencies]`에서 서로 의존하지 않습니다(통합 테스트용 `[dev-dependencies]`에서만 동료 크레이트와 `testing` 테스트 더블을 연결). 공통 상위 트레이트가 없는 두 개의 독립된 샌드박스 포트가 존재합니다. `ContainerSandbox`는 모델 VM용 `bot_core::sandbox::Sandbox<ModelSpec>`을 구현하고, `SrtSandbox`는 MCP 도구용 `bot_broker::sandbox::Sandbox`를 구현하며, `bot-cli`가 각 어댑터를 독립적으로 주입합니다.
+독립 리프 크레이트 3개(`bot-core`, `bot-guard`, `bot-knowledge`)는 내부 `bot-*` 런타임 `[dependencies]`가 0개입니다. 중간 6개 크레이트는 `bot-core`에만 의존하며 런타임 `[dependencies]`에서 서로 의존하거나 `bot-guard`/`bot-knowledge`에 의존하지 않습니다(통합 테스트용 `[dev-dependencies]`에서만 동료 크레이트와 `testing` 테스트 더블을 연결). `bot-cli`가 `HostKnowledge`(`KnowledgePort`)와 `HostGuard`(`GuardPort`)를 포함해 위 9개 크레이트 전체를 배선합니다. 공통 상위 트레이트가 없는 두 개의 독립된 샌드박스 포트가 존재합니다. `ContainerSandbox`는 모델 VM용 `bot_core::sandbox::Sandbox<ModelSpec>`을 구현하고, `SrtSandbox`는 MCP 도구용 `bot_broker::sandbox::Sandbox`를 구현하며, `bot-cli`가 각 어댑터를 독립적으로 주입합니다.
 
 런타임 환경 변수는 `BOT_` 접두사를 사용하며, 프로필 디렉터리는 `BOT_PROFILES`로 지정합니다. 공개 워크스페이스에는 하드코딩된 프로필 이름, 경로, 비공개 식별자가 없습니다.

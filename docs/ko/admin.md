@@ -95,7 +95,7 @@ API로 결정하려면 `GET /v1/admin/me`에서 받은 `X-Bot-Csrf`, `Content-Ty
 
 ## 소유자 전용 승인 카드
 
-기본 `bot serve`는 로컬 운영자로 Admin UI에 로그인합니다. v2.0에서 Slack 소유자는 채널 기원 요청을 Slack 1:1 DM으로 승인하며, Admin UI는 Slack 로그인을 지원하지 않습니다([신뢰성](reliability.md)).
+기본 `bot serve`는 로컬 운영자로 Admin UI에 로그인합니다. Slack 채널 기원 및 Telegram 그룹 기원 요청은 지정된 소유자의 1:1 DM으로만 전체 승인 카드를 전달하고 원 채널/그룹에는 짧은 안내만 게시하며, Admin UI는 Slack이나 Telegram 로그인을 지원하지 않습니다([신뢰성](reliability.md)).
 
 메모리 공유/저장 카드(`memory.share`, `memory.save`)에는 비공개 메모리 본문이, 예약 전달 카드(`schedule.deliver`)에는 외부 발송 초안 전문이 담깁니다. 이 본문은 **뷰어 == 요청자 == 지정 승인자**일 때만(운영자 포함) 표시됩니다. 다른 모든 뷰어는 `render: []`와 `render_hidden: true`가 설정된 메타데이터만 받습니다. 실행 상세, 감사, 상태, 맵에는 카드 본문이 절대 포함되지 않습니다.
 
@@ -156,7 +156,7 @@ API로 결정하려면 `GET /v1/admin/me`에서 받은 `X-Bot-Csrf`, `Content-Ty
 워커, 브로커, 게이트웨이는 완료된 스팬을 차단이나 실패 없이 `bot_core::trace::Tracer`에 동기 제출합니다.
 
 - **결정적 Trace ID**: `(profile, run, generation)`에서 도출되므로 분리된 역할들이 IPC 전파 없이 상관관계를 맺습니다. 새 세대나 다른 프로필은 별개 트레이스가 됩니다.
-- **고정 어휘**: `gen_ai.*`, `bot.*`, `user.id`, `session.id`만 내보냅니다(논스, 원시 인자, 영수증, 비공개 DM 텍스트 제외). `worker.model`(`Client`)은 `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.response.model`, 토큰 수를 기록하고, `worker.run`은 `user.id`, `session.id`, `gen_ai.conversation.id`를 기록합니다(기본 가명화). HTTP 접수 스팬은 호출자가 보낸 경로가 아니라 매칭된 **등록 트리거**의 `http.request.method` / `http.route`(미매칭 시 `_OTHER` / `unmatched`)만 기록합니다.
+- **고정 어휘**: `gen_ai.*`, `bot.*`, `user.id`, `session.id`만 내보냅니다(논스, 원시 인자, 영수증, 비공개 DM 텍스트 제외). `worker.model`(`Client`)은 `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.response.model`, 토큰 수를 기록하고, `worker.guard`(`Internal`, `guard.yaml` 활성 시 기록)는 PII가 없는 `bot.guard.outcome`(`ok`, `rewritten_ok`, `blocked`)과 `bot.guard.codes`(차단 시 쉼표로 구분된 고정 위반 코드, 원문 초안·PII 제외)를 기록하며, `worker.run`은 `user.id`, `session.id`, `gen_ai.conversation.id`를 기록합니다(기본 가명화). HTTP 접수 스팬은 호출자가 보낸 경로가 아니라 매칭된 **등록 트리거**의 `http.request.method` / `http.route`(미매칭 시 `_OTHER` / `unmatched`)만 기록합니다.
 - **마스킹과 콘텐츠 정책**: 알 수 없는 키는 내보내기 시 버려집니다. 콘텐츠 속성은 프로필별 옵트인(`content: false` 기본값)이며 해당 프로필의 수집기로만 전송되고, 알려진 시크릿/토큰 패턴을 마스킹한 뒤 8 KiB로 제한합니다. 실시간 `Redactor`는 `SecretStore`에서 읽은 모든 시크릿을 사용 전에 등록하고, 선언된 모든 시크릿 이름(호스트 관측성 시크릿 포함)을 `BOT_SECRETS_REREAD_SECS`(기본 60초, `0` 비활성화; 읽기당 5초 타임아웃, 무응답 저장소 시 최대 10배 백오프)마다 갱신합니다. 교체된 시크릿과 다른 역할만 쓰는 시크릿도 한 번 읽히면 트레이스·로그·이슈·Admin API 응답 전반에서 마스킹되며, 이전 값도 프로세스 수명 동안 계속 마스킹되고, 배치 본문은 익스포터 인증 헤더를 읽은 *뒤*에 직렬화됩니다. `bot.private=true`는 `content: true`여도 콘텐츠를 억제합니다(플래그 자체는 내보내지 않음). 식별자는 기본적으로 프로필별 해시(`ids: "hash"`; 원문 유지 시 `ids: "plain"`)를 사용합니다.
 - **철회와 활성화 펜스**: `admin.trace`, `admin.logs`, `admin.issues`는 활성화 지문에 포함됩니다(비활성 섹션은 생략되므로 미사용 호스트의 지문은 변하지 않음; 표시용 `name`과 `link`는 제외). 관측성 변경이나 철회에는 `--activate`가 필요합니다. 구버전 프로세스는 대기 항목을 버리고(`dropped`, `last_error: stale`), 저장소 장애나 3초 타임아웃 시 안전 차단(fail-closed)합니다. 펜스는 배치마다 두 번—익스포터 자격 증명 읽기 전과 HTTP 전송 직전—검사합니다(이미 송신된 요청은 회수 불가).
 - **격리, 회복력, 샘플링**: 각 프로필은 독립된 유한 큐, 워커, 서킷 브레이커(1초–60초 지수 백오프), 전송 대상을 가집니다. 256 KiB를 초과한 스팬이나 큐 가득 참은 실행에 영향을 주지 않고 깔끔히 폐기합니다. 헤더 시크릿은 전송마다 해당 프로필의 `SecretStore`에서 읽습니다(오류 시 미인증 전송 안 함). 모든 `Exporter` 핸들이 드롭되면 대기 스팬을 플러시하고 저장소 참조를 해제합니다. Trace ID 기반 결정적 샘플링으로 분리 역할 간 일관성을 유지합니다.

@@ -8,12 +8,14 @@
 profiles/personal/
   profile.yaml
   rules.md
-  knowledge/
+  guard.yaml
+  knowledge/{knowledge.yaml,GUIDE.md}
   skills/
   agents/main/
     AGENT.md
     env.yaml
     triggers.yaml
+    guard.yaml
     memory/
     knowledge/
     skills/agenda/{SKILL.md,tools.yaml[,tools.lock.yaml]}
@@ -99,12 +101,12 @@ Locate relevant files and evidence in the provided workspace.
 |---|---|---|
 | 최상위 | `version`, `gateway`, `models`, `providers`, `servers`, `egress`, `private_egress`, `allow_subscription_auth`, `super_admins`, `sandbox`, `limits`, `embeddings`, `memory_judge`, `admin` | 호스트 권한 레지스트리(`models`, `egress`, `super_admins`, `private_egress`, `allow_subscription_auth`는 프로필 ID별 맵). |
 | `providers.<alias>` | `kind`, `model`, `endpoint`, `secret`, `auth`, `effort`, `max_tokens`, `max_completion_tokens`, `cache_session`, `fallback` | `kind`는 `demo`, `claude-cli`, `codex-cli`, `agy-cli`, `anthropic-api`, `openai-api`, `openai-responses`, `gemini-api` 중 하나. `secret`과 관리형 `auth`(`{"kind":"oauth"\|"service-account"\|"subscription-token","credential":"<name>"}`, [auth.md](auth.md) 참고)는 상호 배타적(`secret`은 루프백 직접 API 엔드포인트에서만 선택 사항; `subscription-token`은 `api.anthropic.com`을 향하는 `claude-cli` 전용). `effort`는 `low`/`medium`/`high`/`xhigh`/`max`. `max_tokens`(1..=1,000,000, 직접 API와 `claude-cli` 지원)와 OpenAI 전용 `max_completion_tokens`는 상호 배타적. 선택적 `cache_session`(불리언, `anthropic-api` 전용)은 업스트림 프롬프트 캐시 친화도를 위한 결정론적 무-PII `metadata.user_id`를 전송. 선택적 `fallback`은 주 모델이 비호환 단계를 커밋하기 전에 실패했을 때 시도할 다른 프로바이더 별칭을 지정. |
-| `servers.<alias>` | `transport`, `root`, `command`, `state`, `url`, `auth` | 로컬 stdio(기본 `transport: "stdio"`): `root`, `command`, `state`(기본 `"ephemeral"` 또는 `"required"`). 원격 HTTP(`transport: "http"`): `url`, 선택적 `auth`(`{"kind":"bearer","secret":"<name>"}` 또는 `{"kind":"oauth","credential":"<name>","issuer"?: "https://..."}`, [auth.md](auth.md) 참고). |
-| `sandbox` | `srt` (`binary`, `work_root`, `extra_path`), `apple` (`image`, `images`, `network`, `relay_bind`, `work_root`, `instance`, `binary`) | 도구 샌드박스(`srt`, `extra_path`는 절대 경로 최대 16개) 및 다이제스트 고정 모델 VM(`apple`; `images`는 `claude`/`codex`/`agy`를 다이제스트 고정 참조에 매핑하며 `codex-cli`/`agy-cli`는 명시적 키 필수, [model-image.md](model-image.md) 참고). |
+| `servers.<alias>` | `transport`, `root`, `command`, `url`, `auth` | 로컬 stdio(기본 `transport: "stdio"`, `srt` 내 일회성 실행): `root`, `command`. 원격 HTTP(`transport: "http"`): `url`, 선택적 `auth`(`{"kind":"bearer","secret":"<name>"}` 또는 `{"kind":"oauth","credential":"<name>","issuer"?: "https://..."}`, [auth.md](auth.md) 참고). |
+| `sandbox` | `srt` (`binary`, `work_root`, `extra_path`), `apple` (`images`, `network`, `relay_bind`, `work_root`, `instance`, `binary`) | 도구 샌드박스(`srt`, `extra_path`는 절대 경로 최대 16개) 및 다이제스트 고정 모델 VM(`apple`; 비어 있지 않아야 하는 `images`가 `claude`/`codex`/`agy`를 다이제스트 고정 참조에 매핑, [model-image.md](model-image.md) 참고). |
 | `limits` | `tool_call_max_secs` | 도구 호출당 타임아웃 상한(초, 기본 `60`, 최대 `900`). 기본값이 아니면 활성화 지문(fingerprint)에 포함. |
 | `embeddings` | `endpoint`, `model`, `secret`, `dimensions` | 하이브리드 메모리 회상용 선택적 OpenAI 호환 `/embeddings` API(`dimensions` `1..=4096`, 기본 `3072`; `secret`은 루프백 IP 리터럴에서만 선택 사항). 설정 시 활성화 지문에 포함([architecture.md](architecture.md#하이브리드-메모리와-자동-저장)). |
 | `memory_judge` | `endpoint`, `model`, `secret` | 1:1 DM/CLI 실행에서 턴 종료 자동 비공개 메모리 저장을 수행하는 선택적 System One 판단 모델(`d1.2-ultra`/`jev-latest`; `secret`은 루프백 IP 리터럴에서만 선택 사항). 설정 시 활성화 지문에 포함. |
-| `gateway` | `cli` (`accounts`, `uid`, `os_user`), `slack` (`workspaces`, `team_id`, `bot_token`, `app_token`, `dm`, `channels`), `telegram` (`bots`, `bot_id`, `bot_token`, `dm`, `groups`), `http` (`endpoints`, `kind`, `keys`, `secret`, `subject`, `wait_ms`, `max_active_runs`, `issuer`, `audience`, `key`) | 활성화 시 검증되는 입구 매핑([gateway.md](gateway.md)). |
+| `gateway` | `cli` (`accounts`, `uid`, `os_user`), `slack` (`workspaces`, `team_id`, `bot_token`, `app_token`, `dm`, `channels`, `all_channels`, `dm_sent_notice`, `note_prefix`), `telegram` (`bots`, `bot_id`, `bot_token`, `dm`, `groups`), `http` (`endpoints`, `kind`, `keys`, `secret`, `subject`, `wait_ms`, `max_active_runs`, `issuer`, `audience`, `key`, `sync_wait_ms`, `max_token_age_secs`) | 활성화 시 검증되는 입구 매핑([gateway.md](gateway.md)). |
 | `admin` | `bind` | 로컬 관리자 UI/API 주소(`Admin UI: http://...`, [admin.md](admin.md) 참고). |
 
 ## 전체 프로필: 예약, 상속, 메모리
@@ -131,14 +133,14 @@ policy:
 ```
 
 - **바인딩(`bindings`):** 외부 입구 하나를 에이전트 하나에 연결합니다. CLI(`adapter: cli`, `account`), Slack 채널(`adapter: slack`, `workspace`, `channel`, 선택적 `events`), Slack 초대 채널 전체(`adapter: slack`, `workspace`, `channels: true`, 선택적 `events: [mention]`), Slack DM(`adapter: slack`, `workspace`, `dm: true`, 선택적 `events: [dm]`), Telegram 1:1 DM(`adapter: telegram`, `bot`, `dm: true`), Telegram 그룹(`adapter: telegram`, `bot`, `groups: true`), 웹훅 HTTP(`adapter: http`, `endpoint`), 또는 OpenAI 호환 HTTP(`model` 및 선택적 `approvers` 추가)를 지원합니다. 활성 프로필 전체에서 동일한 입구를 중복 바인딩할 수 없습니다.
-- **상속:** 지침은 `rules.md` -> 루트 `AGENT.md` -> ... -> 현재 `AGENT.md` 순으로 이어집니다. 에이전트는 자신과 조상의 `skills/`·`knowledge/`만 볼 수 있으며, 가시 경로 내 스킬 이름 충돌은 거부됩니다. 지식 검색은 요청당 최대 8개 문서 / 32 KiB를 출처 인용과 함께 읽습니다. `AGENT.md` 프런트매터는 `model`(부모 또는 프로필 `model` 상속), `description`(한 줄 <= 200자, 비상속, 기본값은 폴더명), `builtin`을 받습니다. `env.yaml`은 비비밀 문자열 맵으로 위에서 아래로 상속되며 자식이 덮어쓸 수 있고, 셸 확장이나 호스트 환경 변수 상속은 하지 않습니다.
+- **상속:** 지침은 `rules.md` -> 루트 `AGENT.md` -> ... -> 현재 `AGENT.md` 순으로 이어집니다. 에이전트는 자신과 조상의 `skills/`·`knowledge/`만 볼 수 있으며, 가시 경로 내 스킬 이름 충돌은 거부됩니다. 일반 정적 `knowledge/*.md` 회상은 요청당 최대 8개 문서 / 32 KiB를 출처 인용과 함께 읽습니다(선언적 `knowledge/knowledge.yaml`은 [knowledge.md](knowledge.md) 참고). `AGENT.md` 프런트매터는 `model`(부모 또는 프로필 `model` 상속), `description`(한 줄 <= 200자, 비상속, 기본값은 폴더명), `builtin`(비상속), `tool_exposure`(비상속, 기본 `direct`)를 받습니다. `env.yaml`은 비비밀 문자열 맵으로 위에서 아래로 상속되며 자식이 덮어쓸 수 있고, 셸 확장이나 호스트 환경 변수 상속은 하지 않습니다.
 - **메모리 시드(`memory/`) 및 런타임 메모리:** 시드는 `(profile, agent, relative path, content hash)` 기준으로 최초 한 번만 부트스트랩됩니다. 프런트매터에는 프로필 멤버인 `owner`가 필수이며, `visibility` 기본값은 `private`(공유는 `profile`)입니다. 회상 시 프로필·에이전트·요청자 가시성(`private`은 소유자의 DM/CLI에서만, 채널·HTTP·예약은 `profile`만 조회)으로 필터링되며 회상된 항목은 신뢰할 수 없는 참고 입력으로 표시됩니다. 자식 위임 시 요청자와 대화 종류가 유지됩니다. 기본 템플릿(`bot init`)과 `personal`/`team` 예시는 기본적으로 `memory.search`, `memory.save`, `memory.forget`을 포함합니다([plugins.md](plugins.md)). 런타임 메모리는 `owner`를 인증된 주체에 고정하며, 소유자만 비공개 항목을 갱신(`supersedes`)·삭제하거나 `profile` 공유를 승인할 수 있습니다.
 
 ## 스킬, 도구, 트리거
 
 ### `SKILL.md` 프런트매터와 크기 제한
 
-`SKILL.md`는 상단과 닫는 `---` 줄로 구분된 Agent Skills YAML 프런트매터를 선택적으로 지원합니다([`skill.schema.json`](../../schemas/v1/skill.schema.json)). 닫히지 않은 선두 `---`(파일 끝의 단독 `---` 포함)는 `front-matter-unclosed`로 실패합니다(레거시 `AGENT.md`의 단독 `---`는 호환 유지).
+`SKILL.md`는 상단과 닫는 `---` 줄로 구분된 Agent Skills YAML 프런트매터를 선택적으로 지원합니다([`skill.schema.json`](../../schemas/v1/skill.schema.json)). 닫히지 않은 선두 `---`(파일 끝의 단독 `---` 포함)는 `AGENT.md`, `SKILL.md`, 메모리 시드 모두에서 동일하게 `front-matter-unclosed`로 실패합니다.
 
 | 프런트매터 키 | 규칙 |
 |---|---|
@@ -150,7 +152,7 @@ policy:
 
 - **거부되는 키:** `allowed-tools`는 `skill-allowed-tools`로, 그 밖의 알 수 없는 키는 `schema`로 실패합니다. 스킬은 권한을 부여할 수 없으며([security.md](security.md)), 도구 권한은 오직 `tools.yaml`과 `profile.yaml`(`roles`, `policy`)에만 정의합니다.
 - **프롬프트 본문과 크기 상한:** 프롬프트 생성 전 프런트매터는 제거되며, 본문이 비어 있으면 `empty-file`로 실패합니다. 에이전트당 가시 스킬 본문 합계(프런트매터 제외)는 **64 KiB(65,536바이트)**로 제한됩니다(`skill-too-large`). 큰 참고 자료는 `knowledge/`로 옮기거나 하위 에이전트 범위로 분리하세요.
-- **슈퍼관리자와 `skill-creator`:** `profile.yaml`의 `super_admins`에 비서비스 멤버(`local:*`, `slack:*/*`, `http:*/*`)를 등록하고(`service:*` -> `super-admin-service`, 비멤버 -> `super-admin-not-member`, 호스트 `super_admins.<profile>` 상한 밖 -> `super-admin-not-allowed`), `skill.inspect`, `skill.create`, `skill.update`, `skill.delete`, `mcp.add`, `mcp.remove` 스코프를 부여하면 `bot add skill skill-creator`를 통해 스킬과 MCP 서버를 실시간으로 관리할 수 있습니다([plugins.md](plugins.md#모델에-노출되는-내장-도구)).
+- **슈퍼관리자와 `skill-creator`:** `profile.yaml`의 `super_admins`에 비서비스 멤버(`local:*`, `slack:*/*`, `telegram:*`, `http:*/*`)를 등록하고(`service:*` -> `super-admin-service`, 비멤버 -> `super-admin-not-member`, 호스트 `super_admins.<profile>` 상한 밖 -> `super-admin-not-allowed`), `skill.inspect`, `skill.create`, `skill.update`, `skill.delete`, `mcp.add`, `mcp.remove` 스코프를 부여하면 `bot add skill skill-creator`를 통해 스킬과 MCP 서버를 실시간으로 관리할 수 있습니다([plugins.md](plugins.md#모델에-노출되는-내장-도구)).
 
 ### `tools.yaml`과 `tools.lock.yaml`
 
@@ -245,7 +247,7 @@ triggers:
 
 - **매칭 및 매핑:** 동일한 바인딩과 이벤트(또는 HTTP `method`/`path`)의 후보는 `order` 오름차순으로 평가됩니다(기본 `0`, 그룹 내 중복 `order`는 검증 오류). `match`는 점 표기 경로(dot-path)의 리터럴 일치를 검사하며 생략하면 모두 일치합니다. `input`은 도구 인자 이름을 봉투 점 표기 경로에 매핑하며 정적 `args`와 겹칠 수 없습니다(표현식·셸·템플릿 불가).
 - **프라이빗 DM 트리거:** DM 바인딩(`{id: direct, adapter: slack, workspace: home, dm: true, agent: main}`)에서 `{id: secure, on: {event: message, binding: direct}, private: true, target: {tool: inbox.receive}, input: {text: body.text}}` 같은 직접 도구 트리거는 원본 본문 텍스트를 일반 큐, 감사 로그, 모델 컨텍스트에 쓰지 않고 해당 도구로만 전달합니다. `private: true`는 DM 직접 도구 트리거에서만 허용되며, 일반 핸들러보다 앞에 위치해야 하고 도구 실패 시 대화로 폴백하지 않습니다.
-- **HTTP 응답 모드:** 기본 `response: {mode: accepted}`는 커밋 후 `202`와 `request_id`를 반환합니다. `{mode: sync}`는 도구의 `{status, body}`를 직접 반환합니다(타임아웃 시 `202`로 폴백). 동일 주체의 `GET /{endpoint}/_requests/{id}` 조회는 프로필이 업데이트된 뒤에도 접수 시점에 기록된 응답 모드를 따릅니다.
+- **HTTP 응답 모드, 스레드 및 지식 스코프:** 기본 `response: {mode: accepted}`는 커밋 후 `202`와 `request_id`를 반환합니다. `{mode: sync}`는 도구의 `{status, body}`를 직접 반환합니다(타임아웃 시 `202`로 폴백). 동일 주체의 `GET /{endpoint}/_requests/{id}` 조회는 프로필이 업데이트된 뒤에도 접수 시점에 기록된 응답 모드를 따릅니다. 선택적 `X-Bot-Thread` 헤더는 서로 다른 웹훅 전달을 하나의 지속적 대화 스레드로 묶고, 선택적 HS256 서명 JWT `bot_scope` 클레임은 실행의 호스트 인증 `knowledge_scope`를 설정합니다(`0032_knowledge_scope.sql`, 정적 `BOT_KNOWLEDGE_SCOPE` 환경 변수 고정값은 덮어쓰지 않음).
 
 ### Slack 채널 이벤트 선택
 
@@ -327,7 +329,7 @@ Slack 이벤트에 여러 직접 도구 트리거가 일치하면 접수 시점�
 어떤 역할이든 열기 전에(최초 게시, 활성 집합 합류, 또는 `--activate`), 프로세스는 검증된 번들을 `(profile_id, revision SHA-256)` 키로 PostgreSQL에 저장하고 필요한 모든 과거 리비전을 `Registry::adopt`로 복원합니다(실패 시 활성 상태·카드·시도를 변경하지 않고 기동을 중단합니다. [reliability.md](reliability.md) 참고).
 
 - **복원 범위:** 대상 활성 집합의 프로필 ID 기준으로 계산합니다: 게시된 각 리비전 + 미완료 실행·재개 가능한 dead letter·대기/미소비 카드에 고정된 리비전 + 열려 있거나 소진되지 않은 정적 cron 윈도우 + 활성 사용자 예약의 생성자 리비전. 게시 트랜잭션은 활성 집합을 잠그고 필수 리비전을 재검사하며, 게시가 보이면 오래된 워커는 `Stale`을 받습니다. 활성 집합에서 제거된 프로필은 복원되지 않으며 이전 권한으로 실행할 수 없습니다. 누락되거나 손상된 번들이 있으면 프로필 ID와 전체 64자 SHA-256을 출력하고 기동을 중단합니다.
-- **레거시 DB 백필:** `bot profile-bundle put <profile-dir>`을 실행합니다(`BOT_DATABASE_URL` 필요, 호스트 설정·비밀 불필요). 디렉터리를 검증하고 정규 `BOTPROFILE1`/`BOTPROFILE2` 번들 SHA-256 해시를 계산해 일치하는 고정 리비전을 멱등적으로 저장하며, 바이트 불일치 시 덮어쓰지 않고 실패하고 활성 상태를 변경하지 않습니다.
+- **과거 DB 번들 백필:** `bot profile-bundle put <profile-dir>`을 실행합니다(`BOT_DATABASE_URL` 필요, 호스트 설정·비밀 불필요). 디렉터리를 검증하고 정규 `BOTPROFILE2` 번들 SHA-256 해시를 계산해 일치하는 고정 리비전을 멱등적으로 저장하며, 바이트 불일치 시 덮어쓰지 않고 실패하고 활성 상태를 변경하지 않습니다.
 
 | 대상 | 재평가 규칙 |
 |---|---|
@@ -336,7 +338,7 @@ Slack 이벤트에 여러 직접 도구 트리거가 일치하면 접수 시점�
 | 사용자 예약 / wake | 발화 시 현재 멤버십, 바인딩, 전달 경로, 생성 시점 스코프 상한을 검사하고 발화 시점 리비전을 고정. |
 | 대기 중인 승인 | 현재 권한, 승인자, 위험 등급, 정책, 도구, 설치 리비전을 재검사; 폐기된 도구는 `stale`로 종결. |
 
-- **카탈로그 및 번들 포맷:** `bot_core::profile::ProfileCatalog`는 `active`, `current`, `lookup`을 제공합니다. `ProfileSource::validate`는 집합 리비전을 반환하고, `Accept.revision`은 프로필 리비전을 기록합니다. `SKILL.md` 프런트매터가 있는 번들은 `BOTPROFILE2` 헤더를 쓰며, 없는 프로필은 안정적인 해시와 레거시 복원 호환성을 위해 `BOTPROFILE1`을 유지합니다.
+- **카탈로그 및 번들 포맷:** `bot_core::profile::ProfileCatalog`는 `active`, `current`, `lookup`을 제공하며 `Accept.revision`은 프로필 리비전을 기록합니다. `BOTPROFILE2`가 단일 정본 번들 포맷입니다(프런트매터 없는 일반 `SKILL.md`와 일반 `knowledge/*.md` 정적 문서도 `BOTPROFILE2`로 인코딩·복원되며, 레거시 `BOTPROFILE1` 번들은 `bundle-invalid`로 거부됩니다).
 - **주체 식별자와 개발용 비밀:** 허용 형식은 `local:<account>`, `slack:<workspace-alias>/<U|W...>`(Slack 사용자 ID <= 32자), `telegram:<user-id>`(양의 Telegram 숫자 사용자 ID), `http:<endpoint-alias>/<sub>`, 그리고 cron 전용 `service:<name>`입니다. 사람 승인자는 `local:*`, `slack:*`, `telegram:*`만 가능합니다. `env` 비밀 저장소는 `(personal, calendar-reader)`를 `BOT_SECRET__personal__calendar_reader`로 매핑합니다(소문자, 하이픈은 단일 밑줄, 경계는 이중 밑줄; 값은 진단에 절대 출력되지 않음).
 
 ### `bot-profile` 검증 규칙
@@ -366,7 +368,7 @@ Slack 이벤트에 여러 직접 도구 트리거가 일치하면 접수 시점�
 | `profile`/`tools`/`env`/`AGENT`/`SKILL` | 닫힌 객체, 버전, 네이밍/스코프/스키마 구문, `SKILL.md` 프런트매터 규칙. | `id`/스킬 `name` == 폴더명, 대소문자 정확한 IANA `timezone`, 역할/스코프/비밀/바인딩/에이전트/도구 참조, 예약 도구 ID 및 환경 변수, `skill-allowed-tools`, 64 KiB 스킬 합계, `tools.lock.yaml` 해시, 호스트 레지스트리 검사. |
 
 - **예약된 내장 도구 ID:** 프로필의 `tools.yaml`에는 프레임워크 예약 ID 18개(`delegate`, `tool.search`, `knowledge.search`, `knowledge.read`, `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`, `schedule.deliver`, `skill.inspect`, `skill.create`, `skill.update`, `skill.delete`, `mcp.add`, `mcp.remove`)를 선언할 수 없습니다(해당 스킬 네임스페이스의 다른 도구 이름은 허용).
-- **선언적 지식 및 가드레일:** 프로필 또는 에이전트 범위의 선택적 `knowledge/knowledge.yaml`(및 `GUIDE.md`)은 네 가지 전략(`inline_cached`, 1–2홉 관계 확장을 지원하는 SQLite `indexed_graph`, `decision_tree`, `synced_source`)으로 컬렉션을 컴파일하고, 호스트가 결정한 스코프 격리(`BOT_KNOWLEDGE_SCOPE` 환경 변수 고정 또는 서명된 HTTP JWT `bot_scope` 클레임; 모델 인자 불신)를 강제하며, 정적 `## Knowledge Guide`/`## Knowledge` 프롬프트 접두사를 주입하고 검색 가능한 컬렉션이 있을 때 `knowledge.search`와 `knowledge.read`를 노출합니다. 선택적 `guard.yaml`은 결정론적 L1 하드 가드레일(PII·시크릿 마스킹, 내부 유출 차단, 신뢰 코퍼스 기반 사실·링크 검증, 선언적 정책 규칙, 다중 말풍선 구조 검사, 1회 가이드 재작성, 문장 복구, 페일클로즈 `fallback_message`)을 컴파일합니다. 두 파일 모두 `bot validate`에서 오프라인 검증되고 `bot serve` 부팅 시 로드됩니다.
+- **선언적 지식 및 가드레일:** 프로필 또는 에이전트 범위의 선택적 `knowledge/knowledge.yaml`(및 `GUIDE.md`)은 네 가지 전략(`inline_cached`, 1–2홉 관계 확장과 1,000자 발췌 절단을 지원하는 SQLite `indexed_graph`, `decision_tree`, `synced_source`)으로 컬렉션을 컴파일하고, 호스트가 결정한 스코프 격리(`BOT_KNOWLEDGE_SCOPE` 환경 변수 고정 또는 서명된 HTTP JWT `bot_scope` 클레임; 모델 인자 불신)를 강제하며, 정적 `## Knowledge Guide`/`## Knowledge` 프롬프트 접두사를 주입하고 검색 가능한 컬렉션이 있을 때 `knowledge.search`와 `knowledge.read`를 노출합니다([knowledge.md](knowledge.md)). 선택적 `guard.yaml`은 결정론적 L1 하드 가드레일(PII·시크릿 마스킹, 내부 유출 차단, 신뢰 코퍼스 기반 사실·링크 검증, 선언적 정책 규칙, 다중 말풍선 구조 검사, 1회 0-도구 재작성, 문장 복구, 페일클로즈 `fallback_message`; [guardrails.md](guardrails.md))을 컴파일합니다. 두 파일 모두 `bot validate`에서 오프라인 검증되고 `bot serve` 부팅 시 로드됩니다.
 - **참조, `env`, 권한:** `id != folder`, 정확하지 않은 IANA `timezone`, 미등록 역할/스코프, 중복 주체/바인딩 ID/입구, 누락된 `env.yaml` 키(`env-missing`), 예약된 로더/셸/프록시/호스트 환경 변수명(`tools.yaml`의 `env-reserved`, `env.yaml`의 `reserved-env`), env와 비밀 이름 충돌(`env-secret-conflict`), 비서비스 cron 주체, 승인 필요 cron 도구의 사람 `approver` 누락, 일반 핸들러 뒤에 배치되거나 승인 필요/`effects: true` 도구를 호출하는 `private` 트리거, `input`/`args` 충돌, 비도구 `sync` 응답, 호스트 `limits.tool_call_max_secs`를 초과하는 `timeout_secs`(`tool-timeout-over-cap`)를 거부합니다.
 - **권한 공식 및 해시:**
   - 멤버 스코프 = `(역할 스코프 합집합) ∩ policy.scopes`; 실행 스코프 = `멤버 스코프 ∩ 에이전트 상한`(부모 상한 ∩ `policy.agents`).

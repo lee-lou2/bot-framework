@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 ALLOW_FILE = Path(".github/docs-allow.txt")
-PATH_ROOTS = ("crates/", "docs/", "schemas/", "scripts/", "examples/", ".github/", "images/")
+PATH_ROOTS = ("crates/", "docs/", "schemas/", "scripts/", "examples/", ".github/", "images/", "benchmarks/")
 ADMIN_ROUTES_FILE = "crates/bot-admin/src/lib.rs"
 BUILTIN_TOOLS_FILE = "crates/bot-core/src/builtin.rs"
 FENCE = re.compile(r"^[ \t]*```.*?^[ \t]*```[ \t]*$", re.S | re.M)

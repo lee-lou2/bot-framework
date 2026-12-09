@@ -22,7 +22,7 @@ Static secrets continue to live in `SecretStore` (`keychain`, `sops:<file>`, or 
 | Operator-owned OAuth 2.0 | `oauth` | Direct API, VM CLI relay, Remote MCP | Standard RFC 6749 refresh (`form` or `json` body), HTTPS + explicit `egress.<profile>` required |
 | Google Service Account *(experimental)* | `service-account` | Direct API, VM CLI relay (`agy-cli`, etc.), Remote MCP | Unencrypted PKCS#8 RSA key signed locally as RS256 JWT-bearer; verified against local PG/token-endpoint harness (not yet verified against live Google upstream) |
 | Opt-in Claude subscription *(experimental)* | `subscription-token` | `claude-cli` VM relay **only** (`api.anthropic.com`) | Requires `allow_subscription_auth.<profile>: ["claude"]`; merges `oauth-2025-04-20` into `anthropic-beta`; refused on `anthropic-api` and non-first-party endpoints; not yet verified against live upstream |
-| Opt-in Codex subscription *(experimental)* | `oauth` *(imported)* | `codex-cli` VM relay **only** (`chatgpt.com`) | Requires `allow_subscription_auth.<profile>: ["codex"]`; dedicated `CODEX_HOME` import (`auth.openai.com:443` in `egress.<profile>`); refuses live `~/.codex/auth.json`, `openai-api`, and non-first-party endpoints; not yet verified against live upstream |
+| Opt-in Codex subscription *(experimental)* | `oauth` *(imported)* | `codex-cli` VM relay **only** (`chatgpt.com`) | Requires `allow_subscription_auth.<profile>: ["codex"]`; dedicated `CODEX_HOME` import (`auth.openai.com:443` in `egress.<profile>`); refuses live `~/.codex/auth.json`, `openai-api`/`openai-responses`, and non-first-party endpoints; not yet verified against live upstream |
 | Google/Antigravity consumer OAuth | *(not supported)* | Refused | Deliberately omitted due to Google Terms of Service restrictions; use API keys or `service-account` |
 
 ## Configuring `host.json`
@@ -50,7 +50,7 @@ Static secrets continue to live in `SecretStore` (`keychain`, `sops:<file>`, or 
 
 ### Model Providers (`auth` vs `secret`)
 
-`secret` and `auth` are mutually exclusive on `claude-cli`, `codex-cli`, `agy-cli`, `anthropic-api`, and `openai-api`. Optional `max_tokens` (`1..=1000000`, operational tuning excluded from activation fingerprint) is supported on `claude-cli` as well as direct API providers.
+`secret` and `auth` are mutually exclusive on `claude-cli`, `codex-cli`, `agy-cli`, `anthropic-api`, `openai-api`, `openai-responses`, and `gemini-api`. Optional `max_tokens` (`1..=1000000`, operational tuning excluded from activation fingerprint) is supported on `claude-cli` as well as direct API providers.
 
 ```json
 {
@@ -82,7 +82,7 @@ Static secrets continue to live in `SecretStore` (`keychain`, `sops:<file>`, or 
 ```
 
 - `allow_subscription_auth` is a per-profile opt-in map accepting only `"claude"` and `"codex"`. When non-empty, it folds into the activation fingerprint (requiring `bot serve --activate`) and logs a fixed startup warning.
-- `anthropic-api` and `openai-api` accept `auth.kind` `"oauth"` or `"service-account"` only; `"subscription-token"`, imported Codex subscription credentials, and `sk-ant-oat…` static keys are rejected with `credential_denied`.
+- `anthropic-api`, `openai-api`, `openai-responses`, and `gemini-api` accept `auth.kind` `"oauth"` or `"service-account"` only (`gemini-api` attaches `Authorization: Bearer` for managed credentials vs `x-goog-api-key` for static secrets); `"subscription-token"`, imported Codex subscription credentials, and `sk-ant-oat…` static keys are rejected with `credential_denied`.
 
 ## `bot auth` Commands
 

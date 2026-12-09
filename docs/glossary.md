@@ -20,7 +20,7 @@ Maps documentation terms to code identifiers and flags overloaded names across c
 | Term | Code | Meaning |
 |---|---|---|
 | request | `RequestId`, `RequestKey` | Caller-supplied idempotency key; duplicate deliveries resolve to the existing run. |
-| entrance / adapter | `Adapter`, `Entrance` | CLI, Slack channel, Slack DM, HTTP webhook, or OpenAI-compatible HTTP. `Adapter` (`bot_core::profile`) is the declared binding kind; `Entrance` (`bot_gateway::entrance`) is the gateway's alias-level entry point. |
+| entrance / adapter | `Adapter`, `Entrance` | CLI, Slack channel/all-channels/DM, Telegram DM/groups, HTTP webhook, or OpenAI-compatible HTTP. `Adapter` (`bot_core::profile`) is the declared binding kind; `Entrance` (`bot_gateway::entrance`) is the gateway's alias-level entry point. |
 | binding | `BindingId` | Profile declaration connecting one entrance to one agent. |
 | normalized input | `Inbound` | Transport-agnostic payload produced after adapter authentication (`bot_gateway::inbound`). |
 | ingress | `bot_gateway::ingress` | Gateway pipeline executing `verify -> normalize -> durable accept -> ack`. |
@@ -34,7 +34,7 @@ Maps documentation terms to code identifiers and flags overloaded names across c
 | answer | `Finish.answers` | Reply payloads committed in the same transaction as run completion. |
 | outbox | `Outbox`, `Outgoing` | Durable reply-dispatch ledger populated atomically with completion. |
 | reply | `ReplyBody` | Response content delivered back to the originating conversation (`bot_gateway::reply`). |
-| delivery | `Deliverer`, `Sender` | Claiming an outbox row, checking the active revision, pushing, and settling (`bot_gateway::delivery`). `Sender` is a push adapter (currently Slack); CLI and HTTP read replies via status queries rather than outbox. |
+| delivery | `Deliverer`, `Sender` | Claiming an outbox row, checking the active revision, pushing, and settling (`bot_gateway::delivery`). `Sender` is a push adapter (Slack and Telegram); CLI and HTTP read replies via status queries rather than outbox. |
 | `Reply<'a, T>` | `bot_core::port::Reply` | **Watch out:** Not a chat reply — the boxed async return type alias (`Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>`) used by port traits. |
 
 ## Overloaded Names
@@ -62,3 +62,6 @@ Internal identifiers for four features shipped in v2.2. Removed from Rust code a
 |---|---|---|
 | effect | `EffectId`, `EffectState` | Single external write step performed by a tool. An effect with uncertain outcome pauses as `Held` until an operator resolves the hold (`HoldId`). |
 | active set | `ActiveRevisions`, `Revision` | Currently published profile set and its revision. `ActiveRevisions` reads and atomically swaps (CAS) the published `Revision`, which hashes profile revisions together with security-relevant host settings. Changes require `bot serve --activate`; processes running older revisions become stale ([Gateway](gateway.md)). |
+| knowledge port & scope | `KnowledgePort`, `knowledge_scope` | Read-only port (`bot_core::knowledge`) bridged by `HostKnowledge` (`bot-knowledge`) for declarative `knowledge/knowledge.yaml` collections. `knowledge_scope` persists a host-authenticated HTTP JWT `bot_scope` claim on root runs for fail-closed multi-tenant isolation (never overriding a static `BOT_KNOWLEDGE_SCOPE` env pin). |
+| guard port | `GuardPort`, `GuardPipeline` | Deterministic L1 hard-floor guardrail port (`bot_core::guard`) bridged by `HostGuard` (`bot-guard`) for optional `guard.yaml` scrubbing, trusted-only fact checks, 1x zero-tool rewrite, salvage, and fail-closed pre-send gating. |
+| deferred tools | `ToolExposure`, `tool.search` | `AGENT.md` `tool_exposure` (`direct`, `deferred`, `auto` > 16 tools) controls whether skill tool schemas load upfront or on demand through broker-authorized `tool.search`. |

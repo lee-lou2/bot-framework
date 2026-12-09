@@ -13,7 +13,7 @@
 | 단계 | 위치 | 설정 내용 |
 |---|---|---|
 | 1 | 서버 디렉터리 + `host.json` (`servers.<alias>`) | 실행 가능한 MCP stdio 바이너리/스크립트(`chmod +x`), 절대 경로 `root`, `command` 인자 |
-| 2 | 스킬 `tools.yaml` | `bot add tool <skill>.<tool>`로 `server`, `id`, `class`, `scopes`, `input` 선언(원격 HTTP는 `tools.lock.yaml`) |
+| 2 | 스킬 `tools.yaml` | `bot add tool <skill>.<tool>`로 `server`, `id`, `class`, `scopes`, `input` 선언(로컬 stdio 및 원격 HTTP 모두 `bot mcp sync`로 `tools.lock.yaml` 생성 가능) |
 | 3 | `profile.yaml` (`roles`, `policy`) | `roles`에 스코프 부여, `policy.scopes`와 `policy.agents`에 허용, 쓰기 승인이 필요하면 `policy.approve` 추가 |
 | 4 | 선택(`env.yaml`, `secrets`, `egress`) | 비비밀 설정(`env.yaml` + 도구 `env`), 비밀 이름(`profile.yaml` `secrets` + 도구 `secrets` + 비밀 저장소), 외부 통신 `egress` |
 
@@ -103,7 +103,7 @@ tools:
 ```
 
 - 서버가 `get_note`처럼 kebab-case가 아닌 이름을 노출하면 도구 항목에 `name: get_note`를 추가합니다([plugins.md](plugins.md#도구-정의-잠금-toolslockyaml)).
-- 기존 원격 Streamable HTTP MCP 서버라면 `input`을 생략하고 `bot mcp sync <profile>/skills/notes`를 실행해 `tools.lock.yaml`을 생성하세요.
+- 로컬 `stdio` 서버(이그레스 0·시크릿 0의 `srt` 샌드박스 내부 실행)나 원격 Streamable HTTP MCP 서버 모두 `input`을 생략하고 `bot mcp sync <profile>/skills/notes`를 실행해 `tools.lock.yaml`을 생성할 수 있습니다.
 
 ## 3단계: `host.json`, `profile.yaml`, 선택 설정 연결하기
 

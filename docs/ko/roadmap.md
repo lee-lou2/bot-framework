@@ -9,7 +9,7 @@
 | 1. 프로필 | `bot-profile`, `bot-core` | 공개 체크아웃에서 독립 빌드. 동일 바이너리에 두 번째 프로필과 손자 에이전트 추가. 깨진 링크, 중복 바인딩, 누락된 서버를 활성화 전에 거부. |
 | 2. 큐 및 스케줄 | `bot-store`, `bot-runtime` | 워커 2개·스케줄러 2개 환경에서 멱등 요청/크론 접수, 리스 인계, DST 및 장애 복구(catch-up), 데드레터 재개, 중복 없는 부모 깨우기 검증. |
 | 3. 도구 | `bot-broker` | 모델은 시크릿 0개·네트워크 차단 상태이며, 도구는 선언된 시크릿과 이그레스 호스트만 받음. 형제 시크릿 유출, 프록시 우회, 타 주체 승인, 인자 변조, 재전송(replay), 회수된 스코프 거부. |
-| 4. 인그레스 및 응답 | `bot-gateway`, `bot-runtime`, `bot-cli` | CLI, Slack, HTTP 전반의 검증된 접수와 원래 대화 응답. 미등록 사용자와 레이트 리밋 초과 거부. 위임과 메모리에서 프로필/소유자 경계 강제. |
+| 4. 인그레스 및 응답 | `bot-gateway`, `bot-runtime`, `bot-cli` | CLI, Slack, Telegram(DM 및 그룹), HTTP(OpenAI 호환 및 JWT 웹훅) 전반의 검증된 접수와 원래 대화 응답. 미등록 사용자와 레이트 리밋 초과 거부. 위임, 메모리, 선언형 지식에서 프로필/소유자/스코프 경계 강제. |
 | 5. 운영 | `bot-broker`, `bot-store`, `bot-admin` | 단일 단계 삭제와 다단계 도구를 전송 전·후에 중단해 원본 영수증 또는 `held` 확인, 자동 중복 전송 0건 보장. Admin UI 보류(hold), 감사 체인, OTLP 장애 허용, 백업 복원 검증. |
 | 6. 공개 데모 | `bot-cli` | 깨끗한 호스트에서 README 로컬 데모 재현: CLI 대화, 직접 크론 호출(모델 호출 0회), 자가 승인 단일 삭제가 `--role all`과 역할 분리 모드에서 동일하게 동작. |
 
@@ -56,16 +56,18 @@
 - **일반 DM 인그레스 꺼짐 시 소유자 DM 승인 카드:** 공개 채널에서 스케줄을 생성하면 두 카드 각각을 소유자 DM에 1회 열고 원래 채널에 상태 줄 1건(posted / failed / uncertain)을 게시합니다. 타 사용자/DM 클릭이나 DM 영수증 누락 시 소비 0건·전달 0건이며, 재전달에도 카드·안내·발송이 중복되지 않습니다. ([신뢰성](reliability.md))
 - **도구 후속 확인:** 결과 저장 직전·직후에 중단해도 원장 영수증과 1회성 스케줄 1건이 보존되고 체인 상한에서 멈춥니다.
 - **도구 설정 우선순위:** 실제 도구에서 부모 설정, 자식 재정의, 형제 격리를 검증하고, 시크릿 환경 변수 충돌과 필수 키 누락을 실행 전에 거부합니다.
-- **영구 도구 파일:** 해당 기능이 필요한 프로필을 마이그레이션하기 전에 옵트인 어댑터 뒤에서 검증합니다(재시작 간 소유자 전용 읽기, 서버/모델 간 차단, 심볼릭 링크 탈출 방지, 동시 쓰기, 하드 쿼터).
+- **영구 도구 파일:** 로컬 `srt` 서버는 엄격히 일회성(ephemeral)입니다. 상태 저장 도구 스토리지를 도입하기 전에 전용 옵트인 어댑터 뒤에서 검증합니다(재시작 간 소유자 전용 읽기, 서버/모델 간 차단, 심볼릭 링크 탈출 방지, 동시 쓰기, 하드 쿼터).
 
-## v2.0 이후 모델 설정
+## v2.0 이후 / V3 모델 설정 및 벤치마크
 
-- `providers.<alias>`는 VM CLI(`claude-cli`, `codex-cli`, `agy-cli`, 기본값 `medium`; `claude-cli`는 최대 출력 토큰 8,192 설정), `anthropic-api`, `openai-api` 전반에서 `effort`를 지원하며, `max_tokens`(`openai-api`에서는 `max_completion_tokens` 포함)를 지원합니다. 향후 호스트 상한 내에서 에이전트별 `effort` 및 출력 토큰 재정의를 추가할 예정입니다.
-- Pi CLI(`kind: "pi"`)는 v2.0에서 미지원입니다. 미사용 러너 코드는 제거되었고(Git 히스토리에 보존), 격리·재개·세션 토큰 경계가 검증될 때까지 호스트 설정에서 `kind: "pi"`는 계속 거부됩니다.
+- `providers.<alias>`는 VM CLI(`claude-cli`, `codex-cli`, `agy-cli`, 기본값 `medium`; `claude-cli`는 최대 출력 토큰 8,192 설정)와 직접 API 프로바이더 4종(`anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`) 전반에서 `effort`, `max_tokens`(`anthropic-api`는 미설정 시 `effort` 연동 기본값 `4096`/`8192`/`16384`), `max_completion_tokens`(`openai-api`), `cache_session`(`anthropic-api`)을 지원합니다. 향후 호스트 상한 내에서 에이전트별 `effort` 및 출력 토큰 재정의를 추가할 예정입니다.
+- 에이전트는 `tool_exposure`(`direct`, `deferred`, `auto` > 16개 도구)를 설정해 대규모 스킬 카탈로그를 브로커 게이트 `tool.search`로 지연 로드할 수 있습니다.
+- 대화형 평가 스위트([`benchmarks/conversational/README.md`](../../benchmarks/conversational/README.md))가 멀티턴 근거성, `bot-knowledge` 스코프 격리, `bot-guard` L1 강제를 종단 간 검증합니다.
 
-## 시간 라이브러리 마이그레이션
+## 의존성 및 권고(Advisory) 마이그레이션
 
-다음 유지보수 릴리스 전에 크론 반복과 과거 보정(catch-up)을 `jiff`로 이전하고, SQLx의 `chrono` 피처를 제거해 SQLx의 `time` 타입으로 전환한 뒤, DST 공백·반복 현지 시각·30분 오프셋·저장된 UTC 커서 재개·이중 스케줄러 스케줄을 현재 구현과 대조 검증합니다. `chrono`와 `chrono-tz`가 의존성 트리에서 제거되면 두 유지보수 예외를 삭제하고 `cargo-deny` 4종 점검을 다시 실행합니다. ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html) · [RUSTSEC-2026-0555](https://rustsec.org/advisories/RUSTSEC-2026-0555.html))
+- **시간 라이브러리 마이그레이션:** 다음 유지보수 릴리스 전에 크론 반복과 과거 보정(catch-up)을 `jiff`로 이전하고, SQLx의 `chrono` 피처를 제거해 SQLx의 `time` 타입으로 전환한 뒤, DST 공백·반복 현지 시각·30분 오프셋·저장된 UTC 커서 재개·이중 스케줄러 스케줄을 현재 구현과 대조 검증합니다. `chrono`와 `chrono-tz`가 의존성 트리에서 제거되면 두 유지보수 예외를 삭제하고 `cargo-deny` 4종 점검을 다시 실행합니다. ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html) · [RUSTSEC-2026-0555](https://rustsec.org/advisories/RUSTSEC-2026-0555.html))
+- **SQLite 크레이트 제약 (`RUSTSEC-2026-0459`):** `sqlx 0.8.6`은 `libsqlite3-sys`를 `^0.30.1`로 제한합니다. `bot-knowledge`는 컴파일러가 생성한 자체 읽기 전용 인덱스만 `PRAGMA journal_mode = OFF`(`-wal` 파일 없음)로 열어 완화하며, `sqlx 0.9`로 전환하면 `deny.toml` 예외를 제거합니다. ([RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html))
 
 ## 보류된 결정
 
@@ -85,7 +87,7 @@
 | `host.schema.json` | 호스트 검증은 10개 모듈에 걸친 의미·경로·지문 검사가 대부분이며, `.github/scripts/docs_contract.py`가 이미 문서화된 키를 지킵니다. 지금 스키마 우선 파싱으로 재작성하면 비용 대비 효과가 낮습니다. | 외부 도구에서 `host.json` 자동 완성/스키마 검증을 요구하거나 중복 키 파서를 통합할 때. |
 | 포트 적합성(conformance) 테스트킷 | 브로커 테스트 대역이 순환 의존성 제약에 걸립니다. `bot-core` 페이크와 공통 PG 적합성 매크로를 추출하려면 여러 크레이트에 걸친 테스트 재구성이 필요합니다. | 페이크 스토어와 PostgreSQL 간 불일치가 반복되거나 두 번째 영속 백엔드를 추가할 때. |
 | Clippy 함수 길이 임계값 | `.github/scripts/check_contracts.py`가 이미 파일 600줄 상한을 강제합니다. `clippy.toml` 길이·복잡도 임계값을 켜려면 기존 함수에 대한 단계적 조임 계획이 필요합니다. | 600줄 파일 안의 과도하게 긴 단일 함수가 반복적인 리뷰 병목이 될 때. |
-| Linux용 모델 VM | Linux 호스트는 VM 없는 직접 API(`anthropic-api`, `openai-api`)를 실행할 수 있습니다. Linux용 VM CLI 어댑터(`claude-cli`, `codex-cli`, `agy-cli`)에는 전용 격리·네트워크 차단·재개 검증이 필요합니다. | 직접 API 대신 Linux에서 로컬 VM CLI 어댑터를 실행해야 할 운영 요구가 확정될 때. |
+| Linux용 모델 VM | Linux 호스트는 VM 없는 직접 API(`anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`)를 실행할 수 있습니다. Linux용 VM CLI 어댑터(`claude-cli`, `codex-cli`, `agy-cli`)에는 전용 격리·네트워크 차단·재개 검증이 필요합니다. | 직접 API 대신 Linux에서 로컬 VM CLI 어댑터를 실행해야 할 운영 요구가 확정될 때. |
 | 외부 MCP 클라이언트 라이브러리 | 자체 클라이언트(`crates/bot-broker/src/mcp.rs`, `crates/bot-broker/src/mcp/`)는 크기·헤더·스키마 해시 고정 강화 테스트를 통과합니다. 외부 크레이트가 이 보장을 유지하는지 검증된 스파이크가 아직 없습니다. | 새 MCP 전송/인증/버전 추적이 내부 클라이언트 유지 비용을 넘을 때(기존 강화 테스트 통과가 전제). |
 | 데이터 보존/정리 정책 | 감사 체인, 열린 보류, 멱등성 키, 참조 중인 리비전을 성급히 삭제하면 중복 실행이나 감사 손상이 발생합니다. 테이블별 경계와 재전달 안전성 증명이 필요합니다. | 완료된 실행·체크포인트·아웃박스 증가가 DB 용량이나 조회 지연에 측정 가능한 영향을 줄 때(미참조 종료 행 드라이런 집계부터 시작). |
 | 점진적 스킬 본문 로딩 | 스킬 본문을 지연 로딩하면 읽기 경계, 스캔 한도, 리비전 해싱이 달라집니다. 현재는 `SKILL.md` 프런트매터 `description`을 구조체에 유지하고 `crates/bot-profile/src/{limits,parse,build}.rs`에서 64 KiB 상한을 강제한 뒤 `crates/bot-runtime/src/context.rs`에서 본문을 주입하는 방식으로 충분합니다. | 에이전트가 64 KiB 스킬 본문 상한에 자주 도달하고 측정 데이터가 요약 우선 지연 로딩을 정당화할 때. |

@@ -15,7 +15,7 @@ images/model/verify.sh "$ref"               # Verify real `claude` image against
 
 For `--cli codex`, pass `--build-arg CODEX_VERSION=... --build-arg CODEX_SHA256=...`. For `--cli agy`, pass `--build-arg AGY_VERSION=... --build-arg AGY_URL=... --build-arg AGY_SHA256=...` (plus optional `--build-arg AGY_GLIBC_COMPAT=1` for glibc-linked arm64 binaries); builds fail closed when required args are omitted. `images/model/verify.sh` currently verifies `claude` images only.
 
-Set `sandbox.apple.image` (for a `claude-cli`-only host) or `sandbox.apple.images` (`{"claude": "...", "codex": "...", "agy": "..."}`) in `host.json` to the digest references printed by `build.sh`. Because `container build` produces only mutable `name:tag` refs, `build.sh` temporarily starts a digest-pinned CNCF Distribution registry bound to `127.0.0.1`, pushes the image, pulls it back **by digest** to store an immutable local ref, and deletes the registry on exit (not needed at runtime). Do not run `container image prune -a` — it deletes unused digest references.
+Set `sandbox.apple.images` (`{"claude": "...", "codex": "...", "agy": "..."}`) in `host.json` to the digest references printed by `build.sh`. Because `container build` produces only mutable `name:tag` refs, `build.sh` temporarily starts a digest-pinned CNCF Distribution registry bound to `127.0.0.1`, pushes the image, pulls it back **by digest** to store an immutable local ref, and deletes the registry on exit (not needed at runtime). Do not run `container image prune -a` — it deletes unused digest references.
 
 ## Adapter Contract
 
@@ -46,7 +46,7 @@ Both `build.sh` and `verify.sh` acquire `/tmp/bot-vm-canary.lock` to serialize r
 
 1. Verify the new release's checksum (`manifest.json` `platforms.linux-arm64-musl.checksum` for Claude; operator-pinned arm64 release checksum for Codex or Agy).
 2. Update `CLAUDE_VERSION` and `CLAUDE_SHA256` in `images/model/Containerfile` (or pass the new pinned `--build-arg` values for `images/model/Containerfile.codex` / `images/model/Containerfile.agy`; for base-image bumps, update both `BUILDER` tag and digest).
-3. Re-run `images/model/build.sh --cli <cli>` (and `images/model/verify.sh` for `claude`), then put the new digest reference into `sandbox.apple.image` or `sandbox.apple.images.<cli>`.
+3. Re-run `images/model/build.sh --cli <cli>` (and `images/model/verify.sh` for `claude`), then put the new digest reference into `sandbox.apple.images.<cli>`.
 
 `nftables` and `setpriv` install from the pinned Alpine branch and are recorded with versions in `/etc/bot-model-image`. Rebuilding the same `Containerfile` after Alpine package updates produces a different digest, so always deploy the exact digest printed by `build.sh`.
 

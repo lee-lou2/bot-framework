@@ -16,7 +16,7 @@
 
 모델은 환각을 일으키거나 프롬프트 인젝션으로 탈취될 수 있다고 가정하고, 프롬프트가 아니라 구조적으로 피해를 차단합니다. ([설계 배경](docs/ko/why.md) · [보안](docs/ko/security.md))
 
-- **모델 격리와 시크릿 노출 차단:** 모델은 호스트 파일, 셸, 서비스 키에 절대 접근하지 못합니다. 일반 대화와 도구 호출 실행에는 **직접 API(`anthropic-api`, `openai-api`)**를 사용해 워커가 아웃바운드 요청 헤더에만 프로바이더 키를 첨부하며, CLI 하니스(`claude-cli`, `codex-cli`, `agy-cli`)는 세션 토큰만 보유한 **일회용 VM** 안에서 실행합니다.
+- **모델 격리와 시크릿 노출 차단:** 모델은 호스트 파일, 셸, 서비스 키에 절대 접근하지 못합니다. 일반 대화와 도구 호출 실행에는 **직접 API(`anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`)**를 사용해 워커가 아웃바운드 요청 헤더에만 프로바이더 키를 첨부하며, CLI 하니스(`claude-cli`, `codex-cli`, `agy-cli`)는 세션 토큰만 보유한 **일회용 VM** 안에서 실행합니다(로컬 체험용 계정 불필요 `demo` 러너 포함).
 - **단일 브로커 게이트:** 모든 도구 호출은 `Broker::call`을 통과하며, `srt` 샌드박스 안에서 실행하거나 등록된 원격 MCP 서버를 호출하기 전에 `호출자 스코프 ∩ 에이전트 상한 ∩ 도구 스코프`를 강제합니다.
 - **DB 우선 내구성:** 요청은 PostgreSQL 트랜잭션이 커밋된 후에만 수락됩니다. 크래시, 재시작, 승인 대기가 발생해도 요청, 체크포인트, 이펙트 원장, 아웃박스 응답, 감사 체인은 유실되지 않습니다.
 - **비가역 작업의 사람 승인:** 외부 쓰기와 삭제(이펙트)는 승인 카드의 정확한 인자에 바인딩되며 사람의 확인을 요구합니다. 모델은 어떤 작업도 승인할 수 없습니다.
@@ -32,15 +32,16 @@
 | **Worker & Broker** | `bot-runtime` · `bot-broker` | 큐 리스, 모델 실행(직접 API / Apple `container` VM), 자식 위임, 도구 권한/승인/MCP(`srt`) |
 | **Admin & Obs** | `bot-admin` | 승인·보류(hold)·실행 재개/취소용 웹 UI/API, OTLP 트레이스/로그 및 Sentry 호환 이슈 내보내기 |
 
-- **8개 크레이트 단방향 그래프:** `bot-core` ◄ {`bot-profile`, `bot-gateway`, `bot-store`, `bot-runtime`, `bot-broker`, `bot-admin`} ◄ `bot-cli`. 중간 6개 크레이트는 런타임 의존성에서 서로 의존하지 않으며 `bot-core` 포트 트레이트를 통해서만 통신합니다. ([아키텍처 및 다이어그램](docs/ko/architecture.md))
+- **10개 크레이트 단방향 그래프:** 독립 리프 크레이트 3개(`bot-core`, `bot-guard`, `bot-knowledge`, 내부 의존성 0개) ◄ 중간 도메인 크레이트 6개(`bot-profile`, `bot-gateway`, `bot-store`, `bot-runtime`, `bot-broker`, `bot-admin`, `bot-core`에만 의존) ◄ `bot-cli`(`HostKnowledge`와 `HostGuard` 연결). ([아키텍처 및 다이어그램](docs/ko/architecture.md))
+- **선언적 지식(`bot-knowledge`), L1 가드레일(`bot-guard`), 지연 도구(`tool.search`):** 선택적 `knowledge/knowledge.yaml`은 4가지 전략(`inline_cached`, SQLite `indexed_graph`, `decision_tree`, `synced_source`)과 이중 시점 유효성, 호스트 도출 `bot_scope` 격리, `knowledge.search`/`knowledge.read`를 제공합니다([선언적 지식](docs/ko/knowledge.md)). 선택적 `guard.yaml`은 결정론적 L1 우회 방지·PII/유출/팩트 검증·도구 없는 1회 재작성·fail-closed 전송 전 게이트를 강제합니다([가드레일](docs/ko/guardrails.md)). `tool_exposure`(`deferred`/`auto`)는 `tool.search`로 스킬 도구를 필요 시 탐색합니다. 대화형 봇 평가는 [`benchmarks/conversational/`](benchmarks/conversational/README.md)을 참고하세요.
 - **하이브리드 메모리 및 자동 저장:** 추가 확장 없는 PostgreSQL 하이브리드 회상(3072차원 IEEE-754 `f16` 임베딩 + 유니코드 어휘/트라이그램 + z-score 오탐 방지 게이트 + RRF), 내장 `memory.search`/`save`/`forget`/`share` 도구, 그리고 1:1 DM/CLI 대화에서 생성 토큰 없이 저장·갱신·삭제를 자동 판단하는 선택적 System One(`memory_judge`: `d1.2-ultra`/`jev-latest`) 연동. ([메모리 아키텍처](docs/ko/architecture.md#하이브리드-메모리와-자동-저장))
 - **OpenAI 호환 엔드포인트:** 공식 Python 또는 Node SDK의 `base_url`을 `http://127.0.0.1:8788/v1`로 지정하고 발급된 키를 넣으면 `models.list()`와 `chat.completions.create()`를 호출할 수 있습니다. ([SDK 예제](docs/ko/gateway.md#openai-호환-api) · [모델 바인딩](docs/ko/profile-spec.md#openai-모델-바인딩))
 - **프로필 단위 격리:** 개인·팀·조직 봇을 별도 프로필 디렉터리로 분리하고 활성화 전에 `bot validate`로 검증합니다. ([개인 예제](examples/profiles/personal) · [팀 템플릿](examples/profiles/team))
 
 | 영역 | 지원 범위 | 비고 |
 |---|---|---|
-| **플랫폼** | Linux·macOS (직접 API + `srt` 도구); macOS Apple Silicon (VM CLI 하니스) | `anthropic-api`와 `openai-api`는 Linux/macOS 모두 지원; `claude-cli`/`codex-cli`/`agy-cli`는 Apple `container` VM 필요 |
-| **채널** | CLI 소켓, OpenAI 호환 HTTP(`/v1`), JWT HTTP 웹훅, Slack Socket Mode, Telegram Bot API(1:1 DM) | 축소 전용 드리프트 가드로 코어 채널 중립성 유지; 새 채널은 게이트웨이 접수/전달로 추가 |
+| **플랫폼** | Linux·macOS (직접 API + `srt` 도구); macOS Apple Silicon (VM CLI 하니스) | `anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`는 Linux/macOS 모두 지원; `claude-cli`/`codex-cli`/`agy-cli`는 Apple `container` VM 필요 |
+| **채널** | CLI 소켓, OpenAI 호환 HTTP(`/v1`), JWT HTTP 웹훅(`bot_scope`, `X-Bot-Thread`), Slack Socket Mode, Telegram Bot API(1:1 DM 및 리액션·미디어·인용 컨텍스트 지원 `groups: true`) | 축소 전용 드리프트 가드로 코어 채널 중립성 유지; 새 채널은 게이트웨이 접수/전달로 추가 |
 | **인증** | 정적 시크릿, 원격 MCP OAuth 2.0(PKCE), 실험적 Google 서비스 계정(RS256) 및 옵트인 CLI 구독 | PostgreSQL(`bot_credentials`) 호스트 암호화; 모델은 키나 토큰에 절대 접근 불가 ([인증 가이드](docs/ko/auth.md)) |
 
 ## 빠른 시작 (로컬 데모)
@@ -108,7 +109,7 @@ bot validate && bot doctor                 # 설정 및 호스트 사전 요구 
 | 주제 | 가이드 |
 |---|---|
 | 설계 및 아키텍처 | [설계 배경](docs/ko/why.md) · [아키텍처](docs/ko/architecture.md) · [용어집](docs/ko/glossary.md) · [로드맵](docs/ko/roadmap.md) |
-| 프로필 및 도구 | [프로필 명세](docs/ko/profile-spec.md) · [첫 번째 도구](docs/ko/first-tool.md) · [팀 템플릿](docs/ko/team-template.md) · [MCP 도구](docs/ko/plugins.md) |
+| 프로필 및 도구 | [프로필 명세](docs/ko/profile-spec.md) · [선언적 지식](docs/ko/knowledge.md) · [가드레일](docs/ko/guardrails.md) · [첫 번째 도구](docs/ko/first-tool.md) · [팀 템플릿](docs/ko/team-template.md) · [MCP 도구](docs/ko/plugins.md) |
 | 보안 및 복구 | [보안](docs/ko/security.md) · [인증 및 OAuth](docs/ko/auth.md) · [신뢰성](docs/ko/reliability.md) · [모델 이미지](docs/ko/model-image.md) |
 | 운영 및 확장 | [게이트웨이](docs/ko/gateway.md) · [관리자 및 관측성](docs/ko/admin.md) · [확장 가이드](docs/ko/extending.md) · [릴리스 체크리스트](docs/ko/release.md) |
 

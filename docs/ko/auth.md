@@ -22,7 +22,7 @@
 | 운영자 소유 OAuth 2.0 | `oauth` | 직접 API, VM CLI 릴레이, 원격 MCP | 표준 RFC 6749 갱신(`form` 또는 `json` 본문), HTTPS + 명시적 `egress.<profile>` 필수 |
 | Google 서비스 계정 *(실험적)* | `service-account` | 직접 API, VM CLI 릴레이(`agy-cli` 등), 원격 MCP | 비암호화 PKCS#8 RSA 키로 로컬 RS256 JWT-bearer 서명; 로컬 PG/토큰 서버 하네스 검증(실제 Google 업스트림 미검증) |
 | 옵트인 Claude 구독 *(실험적)* | `subscription-token` | `claude-cli` VM 릴레이 **전용** (`api.anthropic.com`) | `allow_subscription_auth.<profile>: ["claude"]` 필수; `anthropic-beta`에 `oauth-2025-04-20` 병합; `anthropic-api` 및 제3자 호스트 거부; 실제 업스트림 미검증 |
-| 옵트인 Codex 구독 *(실험적)* | `oauth` *(가져오기)* | `codex-cli` VM 릴레이 **전용** (`chatgpt.com`) | `allow_subscription_auth.<profile>: ["codex"]` 필수; 전용 `CODEX_HOME` 가져오기(`egress.<profile>`에 `auth.openai.com:443` 필수); 라이브 `~/.codex/auth.json`, `openai-api` 및 제3자 호스트 거부; 실제 업스트림 미검증 |
+| 옵트인 Codex 구독 *(실험적)* | `oauth` *(가져오기)* | `codex-cli` VM 릴레이 **전용** (`chatgpt.com`) | `allow_subscription_auth.<profile>: ["codex"]` 필수; 전용 `CODEX_HOME` 가져오기(`egress.<profile>`에 `auth.openai.com:443` 필수); 라이브 `~/.codex/auth.json`, `openai-api`/`openai-responses` 및 제3자 호스트 거부; 실제 업스트림 미검증 |
 | Google/Antigravity 개인 구독 OAuth | *(미지원)* | 거부 | Google 이용약관 위반 제재 위험으로 의도적 제외; API 키 또는 `service-account` 사용 |
 
 ## `host.json` 설정
@@ -50,7 +50,7 @@
 
 ### 모델 프로바이더 (`auth` vs `secret`)
 
-`claude-cli`, `codex-cli`, `agy-cli`, `anthropic-api`, `openai-api`에서는 `secret`과 `auth`를 함께 지정할 수 없습니다. 선택적 `max_tokens`(`1..=1000000`, 활성화 지문에서 제외되는 운영 튜닝)는 직접 API 프로바이더와 함께 `claude-cli`에서도 지원합니다.
+`claude-cli`, `codex-cli`, `agy-cli`, `anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`에서는 `secret`과 `auth`를 함께 지정할 수 없습니다. 선택적 `max_tokens`(`1..=1000000`, 활성화 지문에서 제외되는 운영 튜닝)는 직접 API 프로바이더와 함께 `claude-cli`에서도 지원합니다.
 
 ```json
 {
@@ -82,7 +82,7 @@
 ```
 
 - `allow_subscription_auth`는 `"claude"`와 `"codex"`만 허용하는 프로필별 옵트인 맵입니다. 비어 있지 않으면 활성화 지문에 포함되며(`bot serve --activate` 필요) 시작 시 고정 경고를 기록합니다.
-- `anthropic-api`와 `openai-api`는 `auth.kind`로 `"oauth"` 또는 `"service-account"`만 허용하며 `"subscription-token"`, 가져온 Codex 구독 자격 증명, `sk-ant-oat…` 정적 키는 `credential_denied`로 거부합니다.
+- `anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`는 `auth.kind`로 `"oauth"` 또는 `"service-account"`만 허용하며(`gemini-api`는 정적 시크릿에 `x-goog-api-key`, 관리형 자격 증명에 `Authorization: Bearer`를 첨부), `"subscription-token"`, 가져온 Codex 구독 자격 증명, `sk-ant-oat…` 정적 키는 `credential_denied`로 거부합니다.
 
 ## `bot auth` 명령
 

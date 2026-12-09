@@ -27,7 +27,7 @@ Zero Rust changes. Build an MCP server and update four configuration sites (`bot
 ## Model Providers
 
 - **OpenAI-compatible servers:** zero Rust changes — define `providers.<alias>` with `kind: "openai-api"` in `host.json` ([Architecture](architecture.md)).
-- **New API wire protocol** (e.g., native Gemini):
+- **New API wire protocol** (e.g., a vendor format beyond Anthropic, OpenAI Chat/Responses, and Gemini):
   - **Compiler:** `crates/bot-runtime/src/model/api/wire.rs` (all `ApiKind` dispatch) and `crates/bot-cli/src/execution/provider.rs` (kind label, activation fingerprint tag byte, `parse_api` keys).
   - **New file:** request/response codec under `crates/bot-runtime/src/model/api/wire/`.
   - **Silent:** `kind` string `match` in `parse_providers` (`provider.rs`) and `docs/architecture.md`.
@@ -76,7 +76,7 @@ Zero Rust changes. Build an MCP server and update four configuration sites (`bot
 ## Sandbox Backends
 
 - **Tool servers:** implement `bot_broker::sandbox::Sandbox` (`crates/bot-broker/src/sandbox.rs`) under `crates/bot-broker/` (cf. `srt.rs`) and expose `pub mod` in `crates/bot-broker/src/lib.rs`.
-  - **Silent:** `local_sandbox` (`crates/bot-cli/src/serve/runner.rs`) constructs `SrtSandbox`; `Sandbox` and `parse_sandbox` (`crates/bot-cli/src/execution.rs`) hold only `srt` and `apple`; startup preflight `refuse_required_state` calls `srt::supports_state` (matching per-call `admit`) and must dispatch to the selected backend; also update `crates/bot-cli/src/doctor/host.rs`, [Architecture](architecture.md), [Security](security.md), and the CI `tool-sandbox` job (`.github/workflows/ci.yml`).
+  - **Silent:** `local_sandbox` (`crates/bot-cli/src/serve/runner.rs`) constructs `SrtSandbox`; `Sandbox` and `parse_sandbox` (`crates/bot-cli/src/execution.rs`) hold only `srt` and `apple`; also update `crates/bot-cli/src/doctor/host.rs`, [Architecture](architecture.md), [Security](security.md), and the CI `tool-sandbox` job (`.github/workflows/ci.yml`).
   - No host-config selector table exists yet because only one backend is implemented; switch `local_sandbox` to `Arc<dyn Sandbox>` and add a selector once a second backend is chosen.
 - **Model VMs:** `bot_core::sandbox::Sandbox<ModelSpec>` has one implementation (`ContainerSandbox` in `crates/bot-runtime/src/model/container.rs`). Wiring (`crates/bot-cli/src/serve/claude.rs`) depends on that concrete type and the anchor-verified gateway IPv4 relay contract ([Architecture](architecture.md)); adding another VM backend starts by lifting that contract into a port trait.
 
@@ -93,7 +93,14 @@ Zero Rust changes. Build an MCP server and update four configuration sites (`bot
 
 Built-in tools couple directly to approvals and PostgreSQL transactions and are intentionally kept small. IDs, descriptions, schemas, `reserved`, and `card_body` live in one table (`crates/bot-core/src/builtin.rs`).
 
-- **Central table & classification:** `crates/bot-core/src/builtin.rs` (`model_tools`, `model_tools_for`, `reserved`, `card_body`, `owner_only_card`, `memory_tool`, `manage_tool`, `delegate_schema`). Profile validation (`crates/bot-profile/src/tools.rs`) and scaffolding (`crates/bot-cli/src/scaffold/tool.rs`) consume `builtin::reserved` directly.
-- **Model exposure & handlers:** API runner `crates/bot-runtime/src/context.rs` and `crates/bot-runtime/src/worker/calls.rs`, VM relay `crates/bot-broker/src/front/{mcp,delegate}.rs`, and broker dispatch/services `crates/bot-broker/src/service/{call,preflight,share,memory,schedule,deliver,manage}.rs`.
+- **Central table & classification:** `crates/bot-core/src/builtin.rs` (`model_tools_for`, `reserved`, `card_body`, `owner_only_card`, `manage_tool`, `delegate_schema`). Profile validation (`crates/bot-profile/src/tools.rs`) and scaffolding (`crates/bot-cli/src/scaffold/tool.rs`) consume `builtin::reserved` directly.
+- **Model exposure & handlers:** API runner `crates/bot-runtime/src/context.rs`, `crates/bot-runtime/src/context/deferred.rs`, and `crates/bot-runtime/src/worker/calls.rs`, VM relay `crates/bot-broker/src/front/{mcp,delegate}.rs`, and broker dispatch/services `crates/bot-broker/src/service/{call,preflight,share,memory,schedule,deliver,manage,tool_search,knowledge}.rs`.
 - **Store, live management & approval cards:** `crates/bot-store/src/{share,memory_ops,memory_search,memory_auto,user_schedule,delivery,admin_approvals}.rs`, `crates/bot-cli/src/serve/manage/`, and `crates/bot-admin/src/json.rs` (store and admin share `builtin::owner_only_card` and `builtin::card_body` to protect owner-only card bodies).
 - **Wiring & docs:** `crates/bot-cli/src/serve/{tools,decide}.rs`, `docs/architecture.md`, `docs/plugins.md`, and `docs/profile-spec.md` (`.github/scripts/docs_contract.py` verifies every reserved ID in `crates/bot-core/src/builtin.rs` is documented).
+
+## Knowledge and Guardrail Ports
+
+Standalone leaf crates `bot-knowledge` and `bot-guard` have zero internal `bot-*` dependencies. Middle crates interact with them strictly through `bot-core` port traits wired by `bot-cli`:
+
+- **`KnowledgePort`:** Trait in `crates/bot-core/src/knowledge.rs`; host adapter `HostKnowledge` in `crates/bot-cli/src/serve/knowledge.rs` wraps `crates/bot-knowledge/src/` and serves worker prompt assembly plus broker `knowledge.search` / `knowledge.read` (`crates/bot-broker/src/service/knowledge.rs`; see [Knowledge](knowledge.md)).
+- **`GuardPort`:** Trait in `crates/bot-core/src/guard.rs`; host adapter `HostGuard` in `crates/bot-cli/src/serve/guard_port.rs` wraps `crates/bot-guard/src/` and enforces input scrubbing, draft checks, 1x zero-tool rewrite, and fail-closed pre-send gating inside `crates/bot-runtime/src/worker/guard.rs` ([Guardrails](guardrails.md)).

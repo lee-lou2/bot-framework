@@ -4,7 +4,7 @@
 
 [`examples/profiles/team`](../../examples/profiles/team)은 팀 리더(`main`) 한 명이 네 명의 전문가(`developer`, `designer`, `pm`, `ops`)에게 위임하는 복사 가능한 멀티 에이전트 프로필입니다. 규칙, 지식, 스킬, 메모리 시드, 비비밀 환경 변수, cron 트리거, 스코프별 승인 등 프로필의 모든 구성 요소를 보여주며 내장 데모 호스트에서 바로 실행됩니다. 인물, 채널, 회사 정보는 모두 가상의 예시입니다.
 
-프로필 루트에는 허용된 항목(`profile.yaml`, `rules.md`, `agents`, `knowledge`, `skills`)만 둘 수 있으므로 이 가이드는 프로필 디렉터리 밖에 위치합니다.
+프로필 루트에는 허용된 항목(`profile.yaml`, `rules.md`, `guard.yaml`, `agents`, `knowledge`, `skills`)만 둘 수 있으므로 이 가이드는 프로필 디렉터리 밖에 위치합니다.
 
 ## 먼저 실행해 보기
 
@@ -56,10 +56,11 @@ examples/profiles/team/
 |---|---|
 | `profile.yaml` | 프로필 `id`(폴더명과 일치), `timezone`, `model`, `roles`, `members`, `bindings`, `secrets`(이름만), `policy`(`scopes`, `agents`, `approve`). |
 | `rules.md` | 모든 에이전트 프롬프트 앞에 붙는 프로필 공통 규칙. |
-| `knowledge/` | 필요 시 출처 인용과 함께 조회(요청당 최대 8개 문서 / 32 KiB); 에이전트 `knowledge/`는 해당 에이전트와 자손에게 공개. |
+| `guard.yaml` | 프로필 또는 에이전트 범위의 선택적 결정론 L1 가드레일(PII·시크릿 마스킹, 사실 검증, 정책 규칙, 페일클로즈 `fallback_message`, [guardrails.md](guardrails.md)). |
+| `knowledge/` | 필요 시 출처 인용과 함께 조회(요청당 최대 8개 문서 / 32 KiB)하거나 `knowledge/knowledge.yaml`로 선언형 컴파일([knowledge.md](knowledge.md)); 에이전트 `knowledge/`는 해당 에이전트와 자손에게 공개. |
 | `skills/<name>/SKILL.md` | 절차적 지침; 프로필 `skills/`는 전체 에이전트 공유, 에이전트 `skills/`는 해당 에이전트와 자손 공유. |
 | `skills/<name>/tools.yaml` | 도구 선언: `server` 별칭, `id`, 위험 등급 `class`(`read`/`write`/`irreversible`), `scopes`, `input`, `env`, `secrets`, `egress`. |
-| `agents/*/AGENT.md` | 역할 프롬프트 및 선택적 YAML 프런트매터(`description`, `builtin`, `model`). |
+| `agents/*/AGENT.md` | 역할 프롬프트 및 선택적 YAML 프런트매터(`description`, `builtin`, `model`, `tool_exposure`). |
 | `agents/*/env.yaml` | 비비밀 키/값 맵; 해당 도구의 `env`에 명시된 키만 도구에 전달. |
 | `agents/*/triggers.yaml` | 정적 cron, 이벤트, HTTP 트리거(이 템플릿은 평일 09:00 스탠드업 요약을 정의). |
 | `agents/*/memory/*.md` | 최초 1회 부트스트랩되는 메모리 시드; 멤버 `owner` 필수, `visibility` 기본값은 `private`. |
@@ -114,8 +115,8 @@ bot add skill triage --agent main/support --dir profiles/<your-team>
 
 ## 알아두면 좋은 점
 
-- `main/developer`는 `builtin: [read]`를 선언하므로 읽기 격리가 검증된 `claude-cli` VM이 필요합니다. 직접 API 공급자(`anthropic-api`, `openai-api`)나 다른 VM CLI(`codex-cli`, `agy-cli`, [architecture.md](architecture.md) 참고)에서 `main/developer`를 실행하려면 `builtin`을 제거하세요.
-- `main`과 `main/pm`은 `anthropic-api`, `openai-api`, `claude-cli`, `codex-cli`, `agy-cli` 모두에서 동일한 대화 예약 도구를 공유합니다. `lead`는 예약을 생성·조회·취소할 수 있고 `member`는 조회할 수 있습니다. 등록된 다른 Slack 채널을 대상으로 지정하려면 생성 시 소유자 승인이 필요하며, 발화 시마다 `Delivery draft` 카드를 승인해야 합니다. 프로필 단위의 반복 작업은 `triggers.yaml`을 사용하며, 서비스 주체는 사용자 예약을 생성할 수 없습니다([plugins.md](plugins.md#예약과-후속-깨우기wake)).
+- `main/developer`는 `builtin: [read]`를 선언하므로 읽기 격리가 검증된 `claude-cli` VM이 필요합니다. 직접 API 공급자(`anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`)나 다른 VM CLI(`codex-cli`, `agy-cli`, [architecture.md](architecture.md) 참고)에서 `main/developer`를 실행하려면 `builtin`을 제거하세요.
+- `main`과 `main/pm`은 `anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`, `claude-cli`, `codex-cli`, `agy-cli` 모두에서 동일한 대화 예약 도구를 공유합니다. `lead`는 예약을 생성·조회·취소할 수 있고 `member`는 조회할 수 있습니다. 등록된 다른 Slack 채널을 대상으로 지정하려면 생성 시 소유자 승인이 필요하며, 발화 시마다 `Delivery draft` 카드를 승인해야 합니다. 프로필 단위의 반복 작업은 `triggers.yaml`을 사용하며, 서비스 주체는 사용자 예약을 생성할 수 없습니다([plugins.md](plugins.md#예약과-후속-깨우기wake)).
 - 모든 예시 이름(`alice`, `bob` 등)은 가상의 값입니다. 실제 식별자와 비밀은 오직 `host.json`, `members`, 비밀 저장소에만 둡니다.
 
-관련 문서: [프로필 명세](profile-spec.md) · [보안](security.md) · [MCP 도구](plugins.md) · [게이트웨이](gateway.md)
+관련 문서: [프로필 명세](profile-spec.md) · [지식](knowledge.md) · [가드레일](guardrails.md) · [보안](security.md) · [MCP 도구](plugins.md) · [게이트웨이](gateway.md)

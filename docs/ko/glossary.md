@@ -20,7 +20,7 @@
 | 용어 | 코드 | 의미 |
 |---|---|---|
 | request (요청) | `RequestId`, `RequestKey` | 호출자가 제공하는 멱등성 키. 중복 전달은 기존 실행으로 수렴합니다. |
-| entrance / adapter (입구 / 어댑터) | `Adapter`, `Entrance` | CLI, Slack 채널, Slack DM, HTTP 웹훅, OpenAI 호환 HTTP. `Adapter`(`bot_core::profile`)는 선언된 바인딩 종류이고, `Entrance`(`bot_gateway::entrance`)는 게이트웨이의 별칭 단위 진입점입니다. |
+| entrance / adapter (입구 / 어댑터) | `Adapter`, `Entrance` | CLI, Slack 채널·전체 채널·DM, Telegram DM·그룹, HTTP 웹훅, OpenAI 호환 HTTP. `Adapter`(`bot_core::profile`)는 선언된 바인딩 종류이고, `Entrance`(`bot_gateway::entrance`)는 게이트웨이의 별칭 단위 진입점입니다. |
 | binding (바인딩) | `BindingId` | 하나의 entrance와 하나의 에이전트를 연결하는 프로필 선언. |
 | normalized input (정규화 입력) | `Inbound` | 어댑터 인증 이후 생성되는 전송 무관 페이로드(`bot_gateway::inbound`). |
 | ingress (인그레스) | `bot_gateway::ingress` | `verify -> normalize -> durable accept -> ack` 순서로 실행되는 게이트웨이 파이프라인. |
@@ -34,7 +34,7 @@
 | answer (답변) | `Finish.answers` | 실행 완료와 같은 트랜잭션 안에서 커밋되는 응답 페이로드. |
 | outbox (아웃박스) | `Outbox`, `Outgoing` | 실행 완료와 원자적으로 기록되는 내구성 응답 발송 원장. |
 | reply (응답) | `ReplyBody` | 원래 대화로 전달되는 응답 본문(`bot_gateway::reply`). |
-| delivery (전달) | `Deliverer`, `Sender` | 아웃박스 행을 선점하고 활성 리비전을 확인한 뒤 푸시하고 정산하는 과정(`bot_gateway::delivery`). `Sender`는 푸시 어댑터(현재 Slack)이며, CLI와 HTTP는 아웃박스 대신 상태 조회로 응답을 읽습니다. |
+| delivery (전달) | `Deliverer`, `Sender` | 아웃박스 행을 선점하고 활성 리비전을 확인한 뒤 푸시하고 정산하는 과정(`bot_gateway::delivery`). `Sender`는 푸시 어댑터(Slack 및 Telegram)이며, CLI와 HTTP는 아웃박스 대신 상태 조회로 응답을 읽습니다. |
 | `Reply<'a, T>` | `bot_core::port::Reply` | **주의:** 채팅 응답이 아니라 포트 트레이트가 사용하는 박싱된 비동기 반환 타입 별칭(`Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>`)입니다. |
 
 ## 중복 사용되는 이름
@@ -62,3 +62,6 @@ v2.2에서 출시된 네 가지 기능의 내부 식별자입니다. Rust 코드
 |---|---|---|
 | effect (이펙트) | `EffectId`, `EffectState` | 도구가 수행하는 단일 외부 쓰기 단계. 결과가 불확실한 이펙트는 운영자가 보류를 해소(`HoldId`)할 때까지 `Held` 상태로 일시 중지됩니다. |
 | active set (활성 세트) | `ActiveRevisions`, `Revision` | 현재 게시된 프로필 세트와 그 리비전. `ActiveRevisions`는 프로필 리비전과 보안 관련 호스트 설정을 함께 해시한 `Revision`을 읽고 원자적으로 교체(CAS)합니다. 변경 시 `bot serve --activate`가 필요하며, 이전 리비전을 실행 중인 프로세스는 구버전(stale) 상태가 됩니다([게이트웨이](gateway.md)). |
+| 지식 포트와 스코프 | `KnowledgePort`, `knowledge_scope` | 선언적 `knowledge/knowledge.yaml` 컬렉션을 위해 `HostKnowledge`(`bot-knowledge`)가 구현하는 읽기 전용 포트(`bot_core::knowledge`). `knowledge_scope`는 fail-closed 다중 테넌트 격리를 위해 루트 실행에 영속화된 호스트 인증 HTTP JWT `bot_scope` 클레임입니다(정적 `BOT_KNOWLEDGE_SCOPE` 환경 변수 고정을 덮어쓰지 못함). |
+| 가드 포트 | `GuardPort`, `GuardPipeline` | 선택적 `guard.yaml` 정제, 신뢰 출처 전용 팩트 검사, 도구 없는 1회 재작성, 문장 구제, fail-closed 전송 전 차단을 위해 `HostGuard`(`bot-guard`)가 구현하는 결정론적 L1 하한 가드레일 포트(`bot_core::guard`). |
+| 지연 도구 | `ToolExposure`, `tool.search` | `AGENT.md`의 `tool_exposure`(`direct`, `deferred`, 16개 초과 `auto`)는 스킬 도구 스키마를 선제 로드할지 브로커 인가 `tool.search`로 필요 시 탐색할지 제어합니다. |

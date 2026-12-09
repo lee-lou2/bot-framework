@@ -16,7 +16,7 @@ Declare agents, skills, tools, and approval rules in a profile directory, and a 
 
 Assume the model can hallucinate or be subverted by prompt injection, and prevent damage structurally rather than through prompts. ([Why this design](docs/why.md) · [Security](docs/security.md))
 
-- **Model isolation & zero secret exposure:** Models never touch host files, shells, or service keys. Standard chat and tool-calling runs use **direct APIs (`anthropic-api`, `openai-api`)**, where the worker attaches the provider key only to the outbound request header; CLI harnesses (`claude-cli`, `codex-cli`, `agy-cli`) run inside a **disposable VM** holding only a session token.
+- **Model isolation & zero secret exposure:** Models never touch host files, shells, or service keys. Standard chat and tool-calling runs use **direct APIs (`anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`)**, where the worker attaches the provider key only to the outbound request header; CLI harnesses (`claude-cli`, `codex-cli`, `agy-cli`) run inside a **disposable VM** holding only a session token (plus a zero-account `demo` runner for local trials).
 - **Single broker gate:** Every tool call passes through `Broker::call`, which enforces `caller scope ∩ agent cap ∩ tool scope` before running inside an `srt` sandbox or calling a registered remote MCP server.
 - **DB-first durability:** A request is accepted only after its PostgreSQL transaction commits. Crashes, restarts, and approval waits never lose requests, checkpoints, effect ledgers, outbox replies, or the audit chain.
 - **Human approval for irreversible actions:** External writes and deletions (effects) bind to exact arguments on an approval card and require human confirmation. Models can never approve actions.
@@ -32,15 +32,16 @@ Run all four roles on one host with `bot serve --role all`, or split them into s
 | **Worker & Broker** | `bot-runtime` · `bot-broker` | Queue leasing, model execution (direct API / Apple `container` VM), child delegation, tool auth/approval/MCP (`srt`) |
 | **Admin & Obs** | `bot-admin` | Web UI/API for approvals, holds, and run resume/cancel; OTLP traces/logs and Sentry-compatible issues |
 
-- **8-crate unidirectional graph:** `bot-core` ◄ {`bot-profile`, `bot-gateway`, `bot-store`, `bot-runtime`, `bot-broker`, `bot-admin`} ◄ `bot-cli`. The six middle crates never depend on one another in runtime dependencies and communicate only through `bot-core` port traits. ([Architecture & diagrams](docs/architecture.md))
+- **10-crate unidirectional graph:** 3 standalone leaf crates (`bot-core`, `bot-guard`, `bot-knowledge`, zero internal deps) ◄ 6 middle domain crates (`bot-profile`, `bot-gateway`, `bot-store`, `bot-runtime`, `bot-broker`, `bot-admin`, depending only on `bot-core`) ◄ `bot-cli` (wires `HostKnowledge` and `HostGuard`). ([Architecture & diagrams](docs/architecture.md))
+- **Declarative knowledge (`bot-knowledge`), L1 guardrails (`bot-guard`), & deferred tools (`tool.search`):** Optional `knowledge/knowledge.yaml` compiles 4 strategies (`inline_cached`, SQLite `indexed_graph`, `decision_tree`, `synced_source`) with bi-temporal validity, host-derived `bot_scope` isolation, and `knowledge.search`/`knowledge.read` ([Knowledge](docs/knowledge.md)). Optional `guard.yaml` enforces deterministic L1 anti-evasion, PII/leak/fact grounding, 1x zero-tool rewrite, and fail-closed pre-send gating ([Guardrails](docs/guardrails.md)). `tool_exposure` (`deferred`/`auto`) discovers skill tools on demand via `tool.search`. Evaluate conversational bots with [`benchmarks/conversational/`](benchmarks/conversational/README.md).
 - **Hybrid memory & auto-capture:** Zero-extension PostgreSQL hybrid recall (3072d IEEE-754 `f16` embeddings + Unicode lexical/trigram + z-score anti-false-taint gate + RRF), built-in `memory.search`/`save`/`forget`/`share` tools, and optional System One (`memory_judge`: `d1.2-ultra`/`jev-latest`) automatic post-turn capture for 1:1 DM/CLI conversations. ([Memory architecture](docs/architecture.md#hybrid-memory-and-automatic-capture))
 - **OpenAI-compatible endpoint:** Point the official Python or Node SDK's `base_url` to `http://127.0.0.1:8788/v1` with an issued key to call `models.list()` and `chat.completions.create()`. ([SDK example](docs/gateway.md#openai-compatible-api) · [Model bindings](docs/profile-spec.md#openai-model-bindings))
 - **Profile-level isolation:** Separate personal, team, or org bots into profile directories validated with `bot validate` before activation. ([Personal example](examples/profiles/personal) · [Team template](examples/profiles/team))
 
 | Surface | Support | Notes |
 |---|---|---|
-| **Platforms** | Linux & macOS (Direct API + `srt` tools); macOS Apple Silicon (VM CLI harnesses) | `anthropic-api` and `openai-api` run on both Linux and macOS; `claude-cli`/`codex-cli`/`agy-cli` require Apple `container` VM |
-| **Channels** | CLI socket, OpenAI-compatible HTTP (`/v1`), JWT HTTP webhooks, Slack Socket Mode, Telegram Bot API (1:1 DM) | Channel-neutral core with shrink-only drift checks; new channels implement gateway intake/delivery |
+| **Platforms** | Linux & macOS (Direct API + `srt` tools); macOS Apple Silicon (VM CLI harnesses) | `anthropic-api`, `openai-api`, `openai-responses`, and `gemini-api` run on both Linux and macOS; `claude-cli`/`codex-cli`/`agy-cli` require Apple `container` VM |
+| **Channels** | CLI socket, OpenAI-compatible HTTP (`/v1`), JWT HTTP webhooks (`bot_scope`, `X-Bot-Thread`), Slack Socket Mode, Telegram Bot API (1:1 DM & `groups: true` with reactions/media/quote context) | Channel-neutral core with shrink-only drift checks; new channels implement gateway intake/delivery |
 | **Authentication** | Static secrets, Remote MCP OAuth 2.0 (PKCE), experimental Google Service Account (RS256) & opt-in CLI subscriptions | Host-encrypted in PostgreSQL (`bot_credentials`); models never see keys or tokens ([Auth guide](docs/auth.md)) |
 
 ## Quick Start (Local Demo)
@@ -108,7 +109,7 @@ See [First Tool](docs/first-tool.md), [Team Template](docs/team-template.md), an
 | Topic | Guides |
 |---|---|
 | Design & Architecture | [Why This Design](docs/why.md) · [Architecture](docs/architecture.md) · [Glossary](docs/glossary.md) · [Roadmap](docs/roadmap.md) |
-| Profiles & Tools | [Profile Spec](docs/profile-spec.md) · [First Tool](docs/first-tool.md) · [Team Template](docs/team-template.md) · [MCP Tools](docs/plugins.md) |
+| Profiles & Tools | [Profile Spec](docs/profile-spec.md) · [Declarative Knowledge](docs/knowledge.md) · [Guardrails](docs/guardrails.md) · [First Tool](docs/first-tool.md) · [Team Template](docs/team-template.md) · [MCP Tools](docs/plugins.md) |
 | Security & Recovery | [Security](docs/security.md) · [Auth & OAuth](docs/auth.md) · [Reliability](docs/reliability.md) · [Model Image](docs/model-image.md) |
 | Operations & Extending | [Gateway](docs/gateway.md) · [Admin & Observability](docs/admin.md) · [Extending](docs/extending.md) · [Release Checklist](docs/release.md) |
 
