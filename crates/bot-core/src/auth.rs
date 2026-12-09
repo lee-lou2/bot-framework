@@ -118,10 +118,6 @@ impl AuthSource {
             Self::Secret(name) | Self::Credential { name, .. } => name,
         }
     }
-
-    pub fn is_managed(&self) -> bool {
-        matches!(self, Self::Credential { .. })
-    }
 }
 
 /// Fixed-vocabulary auth resolution errors; never carry credential bytes or upstream bodies.

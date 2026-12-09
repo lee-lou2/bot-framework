@@ -60,7 +60,11 @@ async fn a_committed_cancel_wins_before_finish_and_creates_no_reply() {
         db.scalar::<String>("select result from bot_calls").await,
         r#"{"receipt":"one"}"#
     );
-    assert!(stale(db.store.finish(at, done("redelivery")).await));
+    assert!(stale(
+        db.store
+            .finish_with(at, done("redelivery"), RunOutcome::default())
+            .await
+    ));
     assert_eq!(
         db.scalar::<i64>("select count(*) from bot_audit where action = 'run.cancelled'")
             .await,
@@ -77,7 +81,10 @@ async fn a_finish_committed_first_keeps_its_reply_and_cancelled_child_wakes_its_
         .await
         .attempt;
     assert_eq!(
-        db.store.finish(first.clone(), done("done")).await.unwrap(),
+        db.store
+            .finish_with(first.clone(), done("done"), RunOutcome::default())
+            .await
+            .unwrap(),
         Completion::Succeeded
     );
     cancel(&db, &first).await;
@@ -99,7 +106,11 @@ async fn a_finish_committed_first_keeps_its_reply_and_cancelled_child_wakes_its_
     let child = db.store.claim().await.unwrap().unwrap().attempt;
     cancel(&db, &child).await;
     db.store
-        .finish(child.clone(), done("late child reply"))
+        .finish_with(
+            child.clone(),
+            done("late child reply"),
+            RunOutcome::default(),
+        )
         .await
         .unwrap();
     let resumed = db.store.claim().await.unwrap().unwrap();
@@ -108,7 +119,11 @@ async fn a_finish_committed_first_keeps_its_reply_and_cancelled_child_wakes_its_
         serde_json::from_str::<serde_json::Value>(&resumed.work.steps[0].body.0).unwrap()["state"],
         "cancelled"
     );
-    assert!(stale(db.store.finish(child, done("again")).await));
+    assert!(stale(
+        db.store
+            .finish_with(child, done("again"), RunOutcome::default())
+            .await
+    ));
     assert_eq!(
         db.scalar::<i64>("select count(*) from bot_audit where action = 'run.wake'")
             .await,
@@ -163,15 +178,15 @@ async fn terminal_retry_and_expiry_consume_the_last_attempt() {
                 .await
                 .unwrap();
             assert_eq!(spent as u32, limit);
-            db.store
-                .resume(
-                    profile_id(),
-                    run.clone(),
-                    PrincipalId("operator".into()),
-                    "resume".into(),
-                )
-                .await
-                .unwrap();
+            resume_dead(
+                &db.store,
+                &db,
+                profile_id(),
+                run.clone(),
+                PrincipalId("operator".into()),
+            )
+            .await
+            .unwrap();
             let again = runs(&db).claim().await.unwrap().unwrap().attempt;
             runs(&db)
                 .fail(again, Failure::Permanent("invalid"))
@@ -214,7 +229,10 @@ async fn success_permanent_failure_and_cancellation_preserve_already_spent_attem
         assert_eq!(next.run, first.run);
         match end {
             "succeeded" => {
-                db.store.finish(next.clone(), done("done")).await.unwrap();
+                db.store
+                    .finish_with(next.clone(), done("done"), RunOutcome::default())
+                    .await
+                    .unwrap();
             }
             "dead" => {
                 db.store
@@ -226,7 +244,7 @@ async fn success_permanent_failure_and_cancellation_preserve_already_spent_attem
                 cancel(&db, &next).await;
                 assert_eq!(
                     db.store
-                        .finish(next.clone(), done("late reply"))
+                        .finish_with(next.clone(), done("late reply"), RunOutcome::default())
                         .await
                         .unwrap(),
                     Completion::Cancelled

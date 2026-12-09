@@ -317,10 +317,11 @@ async fn a_claim_taken_over_during_the_cleanup_is_not_touched_by_the_late_releas
             .await,
         0
     );
-    RunStore::finish(
+    RunStore::finish_with(
         &*other,
         taken.attempt.clone(),
         done_text("finished after takeover"),
+        bot_core::command::RunOutcome::default(),
     )
     .await
     .unwrap();

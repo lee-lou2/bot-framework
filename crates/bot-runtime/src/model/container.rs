@@ -56,7 +56,7 @@ const REAP_WITHIN: Duration = Duration::from_secs(10);
 pub struct StartError(pub &'static str);
 
 struct PinnedImages {
-    default: String,
+    anchor: String,
     by_program: BTreeMap<String, String>,
 }
 
@@ -65,11 +65,7 @@ impl PinnedImages {
         if let Some(image) = self.by_program.get(program) {
             return Some(image.as_str());
         }
-        if (program == "claude" && self.by_program.is_empty()) || unfirewalled {
-            Some(self.default.as_str())
-        } else {
-            None
-        }
+        unfirewalled.then_some(self.anchor.as_str())
     }
 }
 
@@ -245,7 +241,7 @@ impl Inner {
             .filter(|g| !g.is_empty() && g.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
             .ok_or(StartError("network_no_gateway"))?
             .to_owned();
-        let default = self.pin_image(&self.config.image).await?;
+        let anchor = self.pin_image(&self.config.image).await?;
         let mut by_program = BTreeMap::new();
         for (program, reference) in &self.config.images {
             let pinned = self.pin_image(reference).await?;
@@ -253,10 +249,7 @@ impl Inner {
         }
         Ok(Checked {
             gateway,
-            images: PinnedImages {
-                default,
-                by_program,
-            },
+            images: PinnedImages { anchor, by_program },
         })
     }
 
@@ -370,7 +363,7 @@ impl Inner {
     ) -> Result<ContainerProcess, Error> {
         let pinned = self.pinned.get().ok_or(Error::Unavailable)?;
         let image = match (role, spec) {
-            (Role::Anchor, _) => pinned.default.as_str(),
+            (Role::Anchor, _) => pinned.anchor.as_str(),
             (Role::Model, Some(spec)) => pinned
                 .for_program(&spec.program, self.config.is_unfirewalled())
                 .ok_or(Error::Unavailable)?,

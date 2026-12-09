@@ -43,11 +43,8 @@ impl RunStore for DirectRuns {
         }
         Box::pin(async { Ok(()) })
     }
-    fn finish(&self, _: Attempt, _: Finish) -> PortReply<'_, Completion> {
+    fn finish_with(&self, _: Attempt, _: Finish, _: RunOutcome) -> PortReply<'_, Completion> {
         Box::pin(async { Err(Error::Unavailable) })
-    }
-    fn finish_with(&self, a: Attempt, done: Finish, _: RunOutcome) -> PortReply<'_, Completion> {
-        self.finish(a, done)
     }
     fn fail(&self, _: Attempt, _: Failure) -> PortReply<'_, Retry> {
         Box::pin(async { Err(Error::Unavailable) })

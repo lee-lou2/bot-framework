@@ -37,19 +37,19 @@ async fn the_set_the_seeds_and_the_audit_commit_together() {
     let Some(db) = TestDb::bare().await else {
         return;
     };
-    db.store
-        .replace(
-            None,
-            rev("set-1"),
-            set(&[("personal", "r1"), ("work", "w1")]),
-            vec![
-                seed("personal", "memory/a.md", 1, "first seed"),
-                seed("work", "memory/b.md", 2, "second seed"),
-            ],
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        None,
+        rev("set-1"),
+        set(&[("personal", "r1"), ("work", "w1")]),
+        vec![
+            seed("personal", "memory/a.md", 1, "first seed"),
+            seed("work", "memory/b.md", 2, "second seed"),
+        ],
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(memories_in(&db).await, 2);
     assert_eq!(
         db.scalar::<i64>("select count(*) from bot_audit where action = 'memory.seed'")
@@ -66,19 +66,19 @@ async fn the_set_the_seeds_and_the_audit_commit_together() {
     assert_eq!(db.store.verify().await.unwrap().first_bad, None);
 
     // Republishing an identical seed reuses the existing row.
-    db.store
-        .replace(
-            Some(rev("set-1")),
-            rev("set-2"),
-            set(&[("personal", "r2"), ("work", "w1")]),
-            vec![
-                seed("personal", "memory/a.md", 1, "first seed"),
-                seed("personal", "memory/c.md", 3, "new seed"),
-            ],
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(rev("set-1")),
+        rev("set-2"),
+        set(&[("personal", "r2"), ("work", "w1")]),
+        vec![
+            seed("personal", "memory/a.md", 1, "first seed"),
+            seed("personal", "memory/c.md", 3, "new seed"),
+        ],
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(memories_in(&db).await, 3, "only the new seed is inserted");
     assert_eq!(
         db.scalar::<i64>("select count(*) from bot_audit where action = 'memory.seed'")
@@ -92,16 +92,16 @@ async fn a_bad_seed_or_a_seed_for_a_profile_outside_the_set_rolls_everything_bac
     let Some(db) = TestDb::bare().await else {
         return;
     };
-    db.store
-        .replace(
-            None,
-            rev("set-1"),
-            set(&[("personal", "r1")]),
-            vec![seed("personal", "memory/a.md", 1, "existing seed")],
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        None,
+        rev("set-1"),
+        set(&[("personal", "r1")]),
+        vec![seed("personal", "memory/a.md", 1, "existing seed")],
+        Default::default(),
+    )
+    .await
+    .unwrap();
     let audits = db.scalar::<i64>("select count(*) from bot_audit").await;
     for bad in [
         seed("personal", "memory/x.md", 9, "   "),
@@ -109,16 +109,15 @@ async fn a_bad_seed_or_a_seed_for_a_profile_outside_the_set_rolls_everything_bac
         seed("work", "memory/x.md", 9, "profile outside set"),
         seed("personal", "", 9, "missing path"),
     ] {
-        let result = db
-            .store
-            .replace(
-                Some(rev("set-1")),
-                rev("set-2"),
-                set(&[("personal", "r2")]),
-                vec![seed("personal", "memory/ok.md", 5, "valid seed"), bad],
-                Default::default(),
-            )
-            .await;
+        let result = replace_active(
+            &db.store,
+            Some(rev("set-1")),
+            rev("set-2"),
+            set(&[("personal", "r2")]),
+            vec![seed("personal", "memory/ok.md", 5, "valid seed"), bad],
+            Default::default(),
+        )
+        .await;
         assert!(matches!(result, Err(Error::Invalid)));
         assert_eq!(
             db.store.current().await.unwrap(),
@@ -139,33 +138,32 @@ async fn an_error_in_the_middle_of_the_transaction_leaves_the_previous_set_seeds
     let Some(db) = TestDb::bare().await else {
         return;
     };
-    db.store
-        .replace(
-            None,
-            rev("set-1"),
-            set(&[("personal", "r1")]),
-            vec![seed("personal", "memory/a.md", 1, "existing seed")],
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        None,
+        rev("set-1"),
+        set(&[("personal", "r1")]),
+        vec![seed("personal", "memory/a.md", 1, "existing seed")],
+        Default::default(),
+    )
+    .await
+    .unwrap();
     let audits = db.scalar::<i64>("select count(*) from bot_audit").await;
     // Passes pre-validation (`check_seed`) but triggers a mid-transaction DB constraint error.
     db.sql("alter table bot_memories add constraint reject_poison check (body <> 'poison seed')")
         .await;
-    let result = db
-        .store
-        .replace(
-            Some(rev("set-1")),
-            rev("set-2"),
-            set(&[("personal", "r2")]),
-            vec![
-                seed("personal", "memory/first.md", 2, "first seed (valid)"),
-                seed("personal", "memory/second.md", 3, "poison seed"),
-            ],
-            Default::default(),
-        )
-        .await;
+    let result = replace_active(
+        &db.store,
+        Some(rev("set-1")),
+        rev("set-2"),
+        set(&[("personal", "r2")]),
+        vec![
+            seed("personal", "memory/first.md", 2, "first seed (valid)"),
+            seed("personal", "memory/second.md", 3, "poison seed"),
+        ],
+        Default::default(),
+    )
+    .await;
     assert!(result.is_err(), "constraint violation must fail publish");
     assert_eq!(
         db.store.current().await.unwrap(),
@@ -190,16 +188,16 @@ async fn an_error_in_the_middle_of_the_transaction_leaves_the_previous_set_seeds
     // Dropping the constraint lets the same publish succeed cleanly.
     db.sql("alter table bot_memories drop constraint reject_poison")
         .await;
-    db.store
-        .replace(
-            Some(rev("set-1")),
-            rev("set-2"),
-            set(&[("personal", "r2")]),
-            vec![seed("personal", "memory/second.md", 3, "poison seed")],
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(rev("set-1")),
+        rev("set-2"),
+        set(&[("personal", "r2")]),
+        vec![seed("personal", "memory/second.md", 3, "poison seed")],
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(memories_in(&db).await, 2);
 }
 
@@ -208,26 +206,25 @@ async fn a_losing_cas_inserts_no_seeds() {
     let Some(db) = TestDb::bare().await else {
         return;
     };
-    db.store
-        .replace(
-            None,
-            rev("set-1"),
-            set(&[("personal", "r1")]),
-            vec![],
-            Default::default(),
-        )
-        .await
-        .unwrap();
-    let result = db
-        .store
-        .replace(
-            Some(rev("stale")),
-            rev("set-2"),
-            set(&[("personal", "r2")]),
-            vec![seed("personal", "memory/a.md", 1, "loser seed")],
-            Default::default(),
-        )
-        .await;
+    replace_active(
+        &db.store,
+        None,
+        rev("set-1"),
+        set(&[("personal", "r1")]),
+        vec![],
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    let result = replace_active(
+        &db.store,
+        Some(rev("stale")),
+        rev("set-2"),
+        set(&[("personal", "r2")]),
+        vec![seed("personal", "memory/a.md", 1, "loser seed")],
+        Default::default(),
+    )
+    .await;
     assert!(matches!(result, Err(Error::Conflict)));
     assert_eq!(memories_in(&db).await, 0);
     assert_eq!(db.store.current().await.unwrap(), Some(rev("set-1")));
@@ -242,7 +239,8 @@ async fn racing_publishers_leave_exactly_the_winners_seeds() {
     for n in 0..6u8 {
         let peer = db.peer(&format!("pub-{n}")).await;
         tasks.push(tokio::spawn(async move {
-            peer.replace(
+            replace_active(
+                &peer,
                 None,
                 Revision(format!("set-{n}")),
                 set(&[("personal", &format!("r{n}"))]),

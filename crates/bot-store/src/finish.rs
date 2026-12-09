@@ -325,16 +325,12 @@ pub(crate) async fn push_reply(tx: &mut Tx<'_>, profile: &str, run: &str, body: 
 }
 
 impl Store {
-    pub(crate) async fn finish_run(&self, at: &Attempt, done: Finish) -> R<Completion> {
-        self.finish_run_with(at, done, None).await
-    }
-
-    /// Completes a run atomically with outbox replies, parent wake, and optional usage/truncation telemetry.
+    /// Completes a run atomically with outbox replies, parent wake, and usage/truncation telemetry.
     pub(crate) async fn finish_run_with(
         &self,
         at: &Attempt,
         done: Finish,
-        outcome: Option<RunOutcome>,
+        outcome: RunOutcome,
     ) -> R<Completion> {
         let mut tx = self.pool.begin().await?;
         let parent = parent_of(&mut tx, at).await?;
@@ -376,18 +372,16 @@ impl Store {
             &mut audits,
         )
         .await?;
-        if let Some(outcome) = outcome {
-            sqlx::query(
-                "update bot_runs set truncated = $3, usage_prompt = $4, usage_completion = $5 where profile = $1 and id = $2",
-            )
-            .bind(&run.profile)
-            .bind(&run.id)
-            .bind(outcome.truncated)
-            .bind(outcome.usage.map(|u| i64::try_from(u.prompt).unwrap_or(i64::MAX)))
-            .bind(outcome.usage.map(|u| i64::try_from(u.completion).unwrap_or(i64::MAX)))
-            .execute(&mut *tx)
-            .await?;
-        }
+        sqlx::query(
+            "update bot_runs set truncated = $3, usage_prompt = $4, usage_completion = $5 where profile = $1 and id = $2",
+        )
+        .bind(&run.profile)
+        .bind(&run.id)
+        .bind(outcome.truncated)
+        .bind(outcome.usage.map(|u| i64::try_from(u.prompt).unwrap_or(i64::MAX)))
+        .bind(outcome.usage.map(|u| i64::try_from(u.completion).unwrap_or(i64::MAX)))
+        .execute(&mut *tx)
+        .await?;
         // Suppress replies only for quiet schedules whose final text is `<quiet>` with no attachments.
         let quiet: bool =
             sqlx::query_scalar("select quiet from bot_runs where profile = $1 and id = $2")

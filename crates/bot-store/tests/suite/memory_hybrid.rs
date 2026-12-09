@@ -4,7 +4,6 @@
 use crate::support::*;
 use bot_core::{
     builtin::{MEMORY_FORGET_TOOL, MEMORY_SAVE_TOOL, REVISION},
-    command::*,
     id::*,
     ledger::{CallLedger, StartCall},
     memory::{
@@ -412,15 +411,8 @@ async fn backfill_embeds_seeds_and_skips_if_body_changed_concurrently() {
             .is_empty()
     );
 
-    // Editing the body clears the stale embedding so backfill re-embeds it.
-    memories(&db)
-        .change(
-            cli.attempt.clone(),
-            MemoryChange::Edit {
-                id: id.clone(),
-                text: "Edited seed note".into(),
-            },
-        )
+    // Superseding the row creates a fresh unembedded row so backfill embeds the updated body.
+    save_memory(&db, &cli.attempt, "Edited seed note", Some(id.clone()))
         .await
         .unwrap();
     assert_eq!(
@@ -525,7 +517,7 @@ async fn save_cannot_supersede_shared_profile_memory_and_backfill_fences_stale_s
         (ProfileId("personal".into()), Revision("r1".into())),
         (ProfileId("work".into()), Revision("r1".into())),
     ]);
-    bot_core::profile::ActiveRevisions::replace(
+    replace_active(
         &db.store,
         Some(Revision("set-1".into())),
         Revision("set-2".into()),

@@ -88,6 +88,7 @@ fn valid_scope(text: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
 }
 
+#[cfg(any(test, feature = "testing"))]
 pub fn verify(token: &str, key: &[u8], expect: &Expect, now: u64) -> Result<String, Reject> {
     verify_claims(token, key, expect, now).map(|v| v.subject)
 }

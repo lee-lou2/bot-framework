@@ -222,11 +222,11 @@ name = "bot-broker"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "bot-broker",
  "bot-core",
  "chrono",
  "chrono-tz",
  "hmac",
- "serde",
  "serde_json",
  "sha2",
  "tempfile",
@@ -364,6 +364,7 @@ dependencies = [
  "bot-admin",
  "bot-broker",
  "bot-core",
+ "bot-store",
  "chrono-tz",
  "reqwest",
  "serde_json",

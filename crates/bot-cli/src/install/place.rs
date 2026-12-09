@@ -216,7 +216,6 @@ pub(super) fn install_one(
     Ok((
         Installed {
             revision,
-            state: spec.state,
             dir,
             argv,
         },

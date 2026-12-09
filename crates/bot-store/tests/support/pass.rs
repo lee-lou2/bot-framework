@@ -188,14 +188,14 @@ pub async fn activate(
         (ProfileId("personal".into()), revision.clone()),
         (ProfileId("work".into()), Revision("r1".into())),
     ]);
-    db.store
-        .replace(
-            expected,
-            Revision(format!("set-{}", revision.0)),
-            profiles,
-            vec![],
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    crate::support::replace_active(
+        &db.store,
+        expected,
+        Revision(format!("set-{}", revision.0)),
+        profiles,
+        vec![],
+        Default::default(),
+    )
+    .await
+    .unwrap();
 }

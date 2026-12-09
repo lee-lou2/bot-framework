@@ -159,7 +159,7 @@ fn sandbox_paths_are_absolute_and_the_vm_image_is_pinned_to_a_digest() {
     let digest = "a".repeat(64);
     let ok = parse_sandbox(&json!({
         "srt": {"binary": "/opt/srt/bin/srt", "work_root": "/var/bot/work"},
-        "apple": {"image": format!("registry.example/bot-vm@sha256:{digest}"), "network": "bot-internal", "relay_bind": "192.168.64.1:9300"}
+        "apple": {"images": {"claude": format!("registry.example/bot-vm@sha256:{digest}")}, "network": "bot-internal", "relay_bind": "192.168.64.1:9300"}
     }))
     .unwrap();
     assert_eq!(
@@ -186,17 +186,18 @@ fn sandbox_paths_are_absolute_and_the_vm_image_is_pinned_to_a_digest() {
         ok.apple.as_ref().unwrap().relay_bind.unwrap().to_string(),
         "192.168.64.1:9300"
     );
-    let bare =
-        parse_sandbox(&json!({"apple": {"image": format!("img@sha256:{digest}"), "network": "n"}}))
-            .unwrap()
-            .apple
-            .unwrap();
+    let bare = parse_sandbox(
+        &json!({"apple": {"images": {"claude": format!("img@sha256:{digest}")}, "network": "n"}}),
+    )
+    .unwrap()
+    .apple
+    .unwrap();
     assert_eq!(
         (bare.relay_bind, bare.work_root, bare.instance, bare.binary),
         (None, None, None, None)
     );
     let full = parse_sandbox(
-        &json!({"apple": {"image": format!("img@sha256:{digest}"), "network": "n",
+        &json!({"apple": {"images": {"claude": format!("img@sha256:{digest}")}, "network": "n",
         "relay_bind": "192.168.64.1:0", "work_root": "/var/bot/models", "instance": "worker-a",
         "binary": "/opt/homebrew/bin/container"}}),
     )
@@ -222,7 +223,6 @@ fn sandbox_paths_are_absolute_and_the_vm_image_is_pinned_to_a_digest() {
     .unwrap()
     .apple
     .unwrap();
-    assert_eq!(multi_img.image, None);
     assert_eq!(multi_img.image_for(CliKind::Claude), None);
     assert_eq!(
         multi_img.image_for(CliKind::Codex),
@@ -235,6 +235,10 @@ fn sandbox_paths_are_absolute_and_the_vm_image_is_pinned_to_a_digest() {
     assert!(parse_sandbox(&json!({"apple": {"network": "n"}})).is_err());
     assert!(parse_sandbox(&json!({"apple": {"images": {}, "network": "n"}})).is_err());
     assert!(
+        parse_sandbox(&json!({"apple": {"image": format!("img@sha256:{digest}"), "network": "n"}}))
+            .is_err()
+    );
+    assert!(
         parse_sandbox(
             &json!({"apple": {"images": {"pi": format!("img@sha256:{digest}")}, "network": "n"}})
         )
@@ -246,7 +250,7 @@ fn sandbox_paths_are_absolute_and_the_vm_image_is_pinned_to_a_digest() {
     );
     assert_eq!(parse_sandbox(&json!({})).unwrap(), Sandbox::default());
     let apple = |patch: Value| {
-        let mut base = json!({"image": format!("img@sha256:{digest}"), "network": "n", "relay_bind": "192.168.64.1:9300"});
+        let mut base = json!({"images": {"claude": format!("img@sha256:{digest}")}, "network": "n", "relay_bind": "192.168.64.1:9300"});
         base.as_object_mut()
             .unwrap()
             .extend(patch.as_object().unwrap().clone());
@@ -289,15 +293,15 @@ fn sandbox_paths_are_absolute_and_the_vm_image_is_pinned_to_a_digest() {
             &["16"],
         ),
         (
-            apple(json!({"image": "registry.example/bot-vm:latest"})),
+            apple(json!({"images": {"claude": "registry.example/bot-vm:latest"}})),
             &["digest", "sha256"],
         ),
         (
-            apple(json!({"image": "img@sha256:abc"})),
+            apple(json!({"images": {"claude": "img@sha256:abc"}})),
             &["digest", "sha256"],
         ),
         (
-            apple(json!({"image": format!("img@sha256:{}", "A".repeat(64))})),
+            apple(json!({"images": {"claude": format!("img@sha256:{}", "A".repeat(64))}})),
             &["digest", "sha256"],
         ),
         (
@@ -369,8 +373,7 @@ fn sandbox(image: &str, work: &str, relay: &str) -> Sandbox {
             extra_path: Vec::new(),
         }),
         apple: Some(Apple {
-            image: Some(image.into()),
-            images: BTreeMap::new(),
+            images: BTreeMap::from([("claude".into(), image.into())]),
             network: "net".into(),
             relay_bind: Some(relay.parse().unwrap()),
             work_root: None,
@@ -527,45 +530,29 @@ fn authority_changes_change_the_fingerprint_but_host_paths_and_addresses_do_not(
         assert_ne!(changed, base, "{what}");
     }
     // Host-local paths, addresses, and binary locations are deployment details, not authority.
+    let fp = |sb| with(&same, up(), sb, revisions("r1"), gateway);
+    let local_vm = Sandbox {
+        apple: Some(Apple {
+            relay_bind: None,
+            work_root: Some("/var/bot/models".into()),
+            instance: Some("worker-b".into()),
+            binary: Some("/usr/local/bin/container".into()),
+            ..vm().apple.unwrap()
+        }),
+        ..vm()
+    };
     for (what, same_print) in [
         (
             "work root",
-            with(
-                &same,
-                up(),
-                sandbox("img@sha256:aa", "/work/b", "192.168.64.1:9300"),
-                revisions("r1"),
-                gateway,
-            ),
+            fp(sandbox("img@sha256:aa", "/work/b", "192.168.64.1:9300")),
         ),
         (
             "relay bind",
-            with(
-                &same,
-                up(),
-                sandbox("img@sha256:aa", "/work/a", "10.0.0.5:9400"),
-                revisions("r1"),
-                gateway,
-            ),
+            fp(sandbox("img@sha256:aa", "/work/a", "10.0.0.5:9400")),
         ),
         (
             "omitted relay bind, VM work root, instance, binary",
-            with(
-                &same,
-                up(),
-                Sandbox {
-                    apple: Some(Apple {
-                        relay_bind: None,
-                        work_root: Some("/var/bot/models".into()),
-                        instance: Some("worker-b".into()),
-                        binary: Some("/usr/local/bin/container".into()),
-                        ..vm().apple.unwrap()
-                    }),
-                    ..vm()
-                },
-                revisions("r1"),
-                gateway,
-            ),
+            fp(local_vm),
         ),
     ] {
         assert_eq!(same_print, base, "{what}");

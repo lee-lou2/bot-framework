@@ -180,18 +180,6 @@ impl Create {
     }
 }
 
-/// Pre-core legacy `schedule.create` SHA-256 fingerprint, used solely to replay already-completed receipts.
-pub(super) fn legacy_create_sha256(args: &JsonPayload, default_timezone: &str) -> Option<[u8; 32]> {
-    let mut map = strict_object(args)?;
-    if map.contains_key("cron") && !map.contains_key("timezone") {
-        map.insert(
-            "timezone".into(),
-            Value::String(default_timezone.to_owned()),
-        );
-    }
-    seal(map).map(|sealed| sealed.sha256)
-}
-
 pub(super) fn parse_cancel(args: &JsonPayload) -> Result<(ScheduleId, Sealed), Reject> {
     let map = strict_object(args).ok_or(Reject::Invalid)?;
     let id = match (map.len(), map.get("id")) {

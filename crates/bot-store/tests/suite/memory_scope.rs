@@ -22,13 +22,6 @@ async fn agent_run(db: &TestDb, request: &str, agent: &str) -> RunContext {
     runs(db).claim().await.unwrap().unwrap()
 }
 
-fn edit(id: &MemoryId, text: &str) -> MemoryChange {
-    MemoryChange::Edit {
-        id: id.clone(),
-        text: text.into(),
-    }
-}
-
 use bot_core::state::RunContext;
 
 #[tokio::test]
@@ -45,20 +38,11 @@ async fn edit_and_delete_follow_the_same_agent_scope_as_reading() {
     // Sibling and parent agents cannot mutate a descendant's memory even under the same owner.
     for run in [&other, &parent] {
         assert!(matches!(
-            memories(&db)
-                .change(run.attempt.clone(), edit(&from_research, "tampered"))
-                .await,
+            save_memory(&db, &run.attempt, "tampered", Some(from_research.clone())).await,
             Err(Error::Denied)
         ));
         assert!(matches!(
-            memories(&db)
-                .change(
-                    run.attempt.clone(),
-                    MemoryChange::Delete {
-                        id: from_research.clone()
-                    }
-                )
-                .await,
+            forget_memory(&db, &run.attempt, from_research.clone()).await,
             Err(Error::Denied)
         ));
     }
@@ -70,22 +54,14 @@ async fn edit_and_delete_follow_the_same_agent_scope_as_reading() {
         .await,
         "research note"
     );
-    memories(&db)
-        .change(research.attempt.clone(), edit(&from_parent, "edited"))
+    save_memory(&db, &research.attempt, "edited", Some(from_parent))
         .await
         .unwrap();
-    memories(&db)
-        .change(
-            research.attempt.clone(),
-            edit(&from_research, "self-edited"),
-        )
+    let replaced = save_memory(&db, &research.attempt, "self-edited", Some(from_research))
         .await
-        .unwrap();
-    memories(&db)
-        .change(
-            research.attempt.clone(),
-            MemoryChange::Delete { id: from_research },
-        )
+        .unwrap()
+        .id;
+    forget_memory(&db, &research.attempt, replaced)
         .await
         .unwrap();
 }

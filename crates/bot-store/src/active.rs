@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Extra<'a> {
-    pub prepared: Option<&'a BTreeSet<(ProfileId, Revision)>>,
+    pub prepared: &'a BTreeSet<(ProfileId, Revision)>,
     pub grants: &'a [GrantSpec],
     pub sync_grants: bool,
 }
@@ -88,11 +88,9 @@ impl Store {
             return Err(Error::Conflict.into());
         }
         // Under the `bot_active` lock, verify every pinned revision is in `prepared`; otherwise fail `Stale` without writes.
-        if let Some(prepared) = prepared {
-            let required = crate::profile_bundles::pinned_in(&mut *tx, &profiles).await?;
-            if !required.is_subset(prepared) {
-                return Err(Error::Stale.into());
-            }
+        let required = crate::profile_bundles::pinned_in(&mut *tx, &profiles).await?;
+        if !required.is_subset(prepared) {
+            return Err(Error::Stale.into());
         }
         let removed: Vec<String> = sqlx::query_scalar("select profile from bot_active_profiles")
             .fetch_all(&mut *tx)

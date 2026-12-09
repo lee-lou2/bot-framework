@@ -3,12 +3,7 @@
 
 use std::{env, fs, path::Path};
 
-const KINDS: [(&str, &str); 4] = [
-    ("html", "HTML"),
-    ("css", "CSS"),
-    ("js", "JS"),
-    ("svg", "SVG"),
-];
+const KINDS: [(&str, &str); 3] = [("html", "HTML"), ("css", "CSS"), ("js", "JS")];
 
 fn name_ok(name: &str) -> bool {
     !name.is_empty()
@@ -40,7 +35,7 @@ fn main() {
         match kind {
             Some((_, mime)) if name_ok(&name) => served.push((name, mime)),
             _ => println!(
-                "cargo:warning=skipping ui/{name} (allowed extensions: html, css, js, svg; name: [a-z0-9._-])"
+                "cargo:warning=skipping ui/{name} (allowed extensions: html, css, js; name: [a-z0-9._-])"
             ),
         }
     }

@@ -2,7 +2,9 @@
 
 use crate::support::{TestDb, admin::operator, done, leased_in, outbox, runs};
 use bot_admin::{AdminConfig, AdminDeps, StaticTokens, fake, router};
-use bot_core::{id::Revision, intake::DeliveryOutcome, state::ConversationKind};
+use bot_core::{
+    command::RunOutcome, id::Revision, intake::DeliveryOutcome, state::ConversationKind,
+};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 use std::sync::{
@@ -50,7 +52,10 @@ async fn losing_the_http_response_and_reholding_the_same_reply_does_not_reapply_
         return;
     };
     let run = leased_in(&db, "hold-response", ConversationKind::Direct).await;
-    runs(&db).finish(run.attempt, done("reply")).await.unwrap();
+    runs(&db)
+        .finish_with(run.attempt, done("reply"), RunOutcome::default())
+        .await
+        .unwrap();
     hold_next_delivery(&db).await;
 
     let listener = bot_admin::bind("127.0.0.1:0".parse().unwrap(), false)

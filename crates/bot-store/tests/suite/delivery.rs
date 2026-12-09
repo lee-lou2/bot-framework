@@ -86,7 +86,11 @@ async fn a_run_without_a_destination_or_a_quiet_success_needs_no_draft() {
             .is_none()
     );
     runs(&db)
-        .finish(plain.attempt.clone(), answers(&["reply"]))
+        .finish_with(
+            plain.attempt.clone(),
+            answers(&["reply"]),
+            RunOutcome::default(),
+        )
         .await
         .unwrap();
     let quiet = destination_run_as(&db, "q1", ConversationKind::Direct).await;
@@ -103,7 +107,11 @@ async fn a_run_without_a_destination_or_a_quiet_success_needs_no_draft() {
             .is_none()
     );
     runs(&db)
-        .finish(quiet.attempt.clone(), answers(&["<quiet>"]))
+        .finish_with(
+            quiet.attempt.clone(),
+            answers(&["<quiet>"]),
+            RunOutcome::default(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -131,7 +139,9 @@ async fn a_normal_finish_cannot_complete_a_destination_run_and_bad_answers_freez
     };
     let run = destination_run(&db, ConversationKind::Direct).await;
     assert!(matches!(
-        runs(&db).finish(run.attempt.clone(), done("reply")).await,
+        runs(&db)
+            .finish_with(run.attempt.clone(), done("reply"), RunOutcome::default())
+            .await,
         Err(Error::Conflict)
     ));
     assert_eq!(state_of_run(&db, &run.attempt.run).await, "leased");

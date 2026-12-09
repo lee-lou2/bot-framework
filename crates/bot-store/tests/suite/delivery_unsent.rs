@@ -2,6 +2,7 @@
 
 use crate::support::{delivery::*, *};
 use bot_core::{
+    command::RunOutcome,
     id::*,
     ledger::{ApprovalState, Decision},
     port::{AuditLog, Error},
@@ -542,7 +543,10 @@ async fn cancellation_before_unsent_completion_creates_no_notice() {
     assert!(bodies_to_original(&db).await.is_empty());
     assert_eq!(delivery_row(&db).await.0, "drafted");
     assert_eq!(
-        runs(&db).finish(at, done("late reply")).await.unwrap(),
+        runs(&db)
+            .finish_with(at, done("late reply"), RunOutcome::default())
+            .await
+            .unwrap(),
         bot_core::command::Completion::Cancelled
     );
 }

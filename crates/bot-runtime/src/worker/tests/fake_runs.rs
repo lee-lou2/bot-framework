@@ -94,8 +94,9 @@ impl RunStore for FakeRuns {
         state.steps = pending;
         Box::pin(async { Ok(()) })
     }
-    fn finish(&self, _: Attempt, done: Finish) -> Reply<'_, Completion> {
+    fn finish_with(&self, _: Attempt, done: Finish, outcome: RunOutcome) -> Reply<'_, Completion> {
         let mut state = lock(&self.state);
+        state.outcomes.push(outcome);
         if state.cancel {
             return Box::pin(async { Ok(Completion::Cancelled) });
         }
@@ -104,10 +105,6 @@ impl RunStore for FakeRuns {
             state.finished.push(done);
         }
         Box::pin(async move { error.map_or(Ok(Completion::Succeeded), Err) })
-    }
-    fn finish_with(&self, at: Attempt, done: Finish, outcome: RunOutcome) -> Reply<'_, Completion> {
-        lock(&self.state).outcomes.push(outcome);
-        self.finish(at, done)
     }
     fn fail(&self, _: Attempt, failure: Failure) -> Reply<'_, Retry> {
         lock(&self.state).failed.push(failure);

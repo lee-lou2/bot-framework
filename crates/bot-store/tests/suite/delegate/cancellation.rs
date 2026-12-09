@@ -42,7 +42,7 @@ async fn cancelling_rescans_when_a_new_child_delegates_during_the_first_scan() {
     let prior_at = db.store.claim().await.unwrap().unwrap().attempt;
     assert_eq!(prior, prior_at.run);
     db.store
-        .finish(prior_at, done("prior result"))
+        .finish_with(prior_at, done("prior result"), RunOutcome::default())
         .await
         .unwrap();
     let target = db.store.claim().await.unwrap().unwrap();

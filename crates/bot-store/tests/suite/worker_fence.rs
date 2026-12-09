@@ -23,10 +23,16 @@ async fn remap(db: &TestDb, from: &str, to: &str) {
         (profile_id(), rev("r1")),
         (ProfileId("work".into()), rev("r1")),
     ]);
-    db.store
-        .replace(Some(rev(from)), rev(to), profiles, vec![], BTreeMap::new())
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(rev(from)),
+        rev(to),
+        profiles,
+        vec![],
+        BTreeMap::new(),
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]

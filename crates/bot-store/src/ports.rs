@@ -74,17 +74,13 @@ impl RunStore for Store {
         reply!(async move { self.checkpoint_batch_run(&attempt, steps).await })
     }
 
-    fn finish(&self, attempt: Attempt, done: Finish) -> Reply<'_, Completion> {
-        reply!(async move { self.finish_run(&attempt, done).await })
-    }
-
     fn finish_with(
         &self,
         attempt: Attempt,
         done: Finish,
         outcome: RunOutcome,
     ) -> Reply<'_, Completion> {
-        reply!(async move { self.finish_run_with(&attempt, done, Some(outcome)).await })
+        reply!(async move { self.finish_run_with(&attempt, done, outcome).await })
     }
 
     fn fail(&self, attempt: Attempt, failure: Failure) -> Reply<'_, Retry> {
@@ -97,16 +93,6 @@ impl RunStore for Store {
 }
 
 impl RunAdmin for Store {
-    fn resume(
-        &self,
-        profile: ProfileId,
-        run: RunId,
-        actor: PrincipalId,
-        reason: String,
-    ) -> Reply<'_, ()> {
-        reply!(async move { self.resume_run(&profile, &run, &actor, &reason).await })
-    }
-
     fn cancel(
         &self,
         profile: ProfileId,
@@ -175,47 +161,6 @@ impl ActiveRevisions for Store {
         reply!(self.current_active())
     }
 
-    fn replace(
-        &self,
-        expected: Option<Revision>,
-        next: Revision,
-        profiles: BTreeMap<ProfileId, Revision>,
-        seeds: Vec<MemorySeed>,
-        schedules: BTreeMap<ProfileId, Vec<TriggerSpec>>,
-    ) -> Reply<'_, ()> {
-        reply!(async move {
-            let extra = Extra {
-                prepared: None,
-                grants: &[],
-                sync_grants: true,
-            };
-            self.replace_active(expected, next, profiles, seeds, schedules, extra)
-                .await
-                .map(|_| ())
-        })
-    }
-
-    fn replace_prepared(
-        &self,
-        expected: Option<Revision>,
-        next: Revision,
-        profiles: BTreeMap<ProfileId, Revision>,
-        seeds: Vec<MemorySeed>,
-        schedules: BTreeMap<ProfileId, Vec<TriggerSpec>>,
-        prepared: std::collections::BTreeSet<(ProfileId, Revision)>,
-    ) -> Reply<'_, ()> {
-        reply!(async move {
-            let extra = Extra {
-                prepared: Some(&prepared),
-                grants: &[],
-                sync_grants: true,
-            };
-            self.replace_active(expected, next, profiles, seeds, schedules, extra)
-                .await
-                .map(|_| ())
-        })
-    }
-
     fn replace_granted(
         &self,
         expected: Option<Revision>,
@@ -227,7 +172,7 @@ impl ActiveRevisions for Store {
     ) -> Reply<'_, Vec<(GrantId, GrantSpec)>> {
         reply!(async move {
             let extra = Extra {
-                prepared: Some(&plan.prepared),
+                prepared: &plan.prepared,
                 grants: &plan.grants,
                 sync_grants: true,
             };
@@ -247,7 +192,7 @@ impl ActiveRevisions for Store {
     ) -> Reply<'_, ()> {
         reply!(async move {
             let extra = Extra {
-                prepared: Some(&prepared),
+                prepared: &prepared,
                 grants: &[],
                 sync_grants: false,
             };

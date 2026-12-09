@@ -5,7 +5,6 @@ use bot_core::{
     id::*,
     ledger::{CallPhase, PrivateLedger, PrivateOutcome},
     port::*,
-    profile::ActiveRevisions,
 };
 use std::collections::BTreeMap;
 
@@ -177,16 +176,16 @@ async fn active_revision_follows_the_published_set() {
             .unwrap(),
         Some(Revision("r1".into()))
     );
-    db.store
-        .replace(
-            Some(Revision("set-1".into())),
-            Revision("set-2".into()),
-            set(&[("personal", "r2"), ("work", "r1")]),
-            Vec::new(),
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(Revision("set-1".into())),
+        Revision("set-2".into()),
+        set(&[("personal", "r2"), ("work", "r1")]),
+        Vec::new(),
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         calls(&db)
             .active_revision(run.attempt.clone())
@@ -194,16 +193,16 @@ async fn active_revision_follows_the_published_set() {
             .unwrap(),
         Some(Revision("r2".into()))
     );
-    db.store
-        .replace(
-            Some(Revision("set-2".into())),
-            Revision("set-3".into()),
-            set(&[("work", "r1")]),
-            Vec::new(),
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(Revision("set-2".into())),
+        Revision("set-3".into()),
+        set(&[("work", "r1")]),
+        Vec::new(),
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         calls(&db)
             .active_revision(run.attempt.clone())

@@ -4,7 +4,6 @@ use bot_core::{
     id::{AgentId, Revision},
     ledger::{ApprovalState, Decision},
     port::{DelegationStore, Error, ScheduleStore},
-    profile::ActiveRevisions,
     state::{RunOrigin, TriggerRef},
 };
 use std::{
@@ -98,16 +97,16 @@ async fn a_replaced_profile_leaves_an_approved_call_unconsumed() {
     );
     start.risk = approval.risk;
     start.tool_revision = approval.tool_revision;
-    db.store
-        .replace(
-            Some(Revision("set-1".into())),
-            Revision("set-2".into()),
-            BTreeMap::from([(profile_id(), Revision("r2".into()))]),
-            Vec::new(),
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(Revision("set-1".into())),
+        Revision("set-2".into()),
+        BTreeMap::from([(profile_id(), Revision("r2".into()))]),
+        Vec::new(),
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert!(matches!(calls(&db).start(start).await, Err(Error::Stale)));
     assert_eq!(
         calls(&db).approval(approval.nonce).await.unwrap().state,

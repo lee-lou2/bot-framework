@@ -60,7 +60,7 @@ pub trait ToolRunner: Send + Sync {
     /// Pinned executable/image revision bound into approvals; changing it invalidates prior approvals.
     fn installed(&self, server: &str) -> Option<String>;
 
-    /// Checks whether the sandbox can run `server` (e.g., rejects `state: required` if unsupported).
+    /// Checks whether the sandbox can run `server` before resolving secrets.
     fn admit(&self, _server: &str) -> Result<(), Error> {
         Ok(())
     }

@@ -192,11 +192,8 @@ impl RunStore for FakeRuns {
         }
         Box::pin(async move { if clash { Err(Error::Conflict) } else { Ok(()) } })
     }
-    fn finish(&self, _: Attempt, _: Finish) -> Reply<'_, Completion> {
+    fn finish_with(&self, _: Attempt, _: Finish, _: RunOutcome) -> Reply<'_, Completion> {
         Box::pin(async { Err(Error::Unavailable) })
-    }
-    fn finish_with(&self, a: Attempt, done: Finish, _: RunOutcome) -> Reply<'_, Completion> {
-        self.finish(a, done)
     }
     fn fail(&self, _: Attempt, _: Failure) -> Reply<'_, Retry> {
         Box::pin(async { Err(Error::Unavailable) })
@@ -409,11 +406,8 @@ impl RunStore for PlanningRuns {
         }
         Box::pin(async move { result })
     }
-    fn finish(&self, _: Attempt, _: Finish) -> Reply<'_, Completion> {
+    fn finish_with(&self, _: Attempt, _: Finish, _: RunOutcome) -> Reply<'_, Completion> {
         Box::pin(async { Err(Error::Unavailable) })
-    }
-    fn finish_with(&self, a: Attempt, done: Finish, _: RunOutcome) -> Reply<'_, Completion> {
-        self.finish(a, done)
     }
     fn fail(&self, _: Attempt, _: Failure) -> Reply<'_, Retry> {
         Box::pin(async { Err(Error::Unavailable) })

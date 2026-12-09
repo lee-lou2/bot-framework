@@ -1,9 +1,9 @@
 use super::*;
 use bot_core::{
     command::MemorySeed,
-    id::{AgentId, ProfileId},
+    id::{AgentId, ProfileId, Revision},
     intake::PushTransportId,
-    port::{Error, MemoryStore, RunStore},
+    port::{Error, RunStore},
     schedule::{DeliveryTarget, ScheduleRoutes},
     state::{ConversationKind, Visibility},
 };
@@ -119,8 +119,22 @@ async fn both_dialects_share_only_the_owners_memory_after_private_approval() {
         .enumerate()
         {
             let body = format!("Owner memory {i}");
-            w.pg.store
-                .seed(MemorySeed {
+            let profiles = std::collections::BTreeMap::from([(
+                ProfileId("personal".into()),
+                Revision("r1".into()),
+            )]);
+            let prepared =
+                bot_core::profile::ProfileBundles::pinned_revisions(&*w.pg.store, &profiles)
+                    .await
+                    .unwrap();
+            bot_core::profile::ActiveRevisions::replace_live(
+                &*w.pg.store,
+                bot_core::profile::ActiveRevisions::current(&*w.pg.store)
+                    .await
+                    .unwrap(),
+                Revision(format!("set-seed-{i}")),
+                profiles,
+                vec![MemorySeed {
                     profile: ProfileId("personal".into()),
                     agent: AgentId("main".into()),
                     owner: PrincipalId(owner.into()),
@@ -128,9 +142,12 @@ async fn both_dialects_share_only_the_owners_memory_after_private_approval() {
                     text: body.clone(),
                     path: format!("m{i}.md"),
                     sha256: [1; 32],
-                })
-                .await
-                .unwrap();
+                }],
+                Default::default(),
+                prepared,
+            )
+            .await
+            .unwrap();
             let id: String = sqlx::query_scalar("select id from bot_memories where body = $1")
                 .bind(&body)
                 .fetch_one(w.pg.store.pool())

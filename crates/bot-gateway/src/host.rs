@@ -55,13 +55,12 @@ pub struct SlackHost {
     pub note_prefix: Option<String>,
 }
 
-/// Kept private because `validate` rejects `http`; all validated workspaces use Socket Mode.
+/// Socket Mode is the only supported Slack receive mode; kept to accept explicit `"receive": "socket"`.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Receive {
     #[default]
     Socket,
-    Http,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -72,8 +71,6 @@ pub struct SlackWorkspace {
     /// Secret name resolved under `bot/<profile>/<name>` for the binding-owning profile.
     pub bot_token: String,
     pub app_token: Option<String>,
-    /// Secret name retained for activation fingerprint stability and future HTTP ingress support.
-    pub signing_secret: Option<String>,
     #[serde(default)]
     pub channels: BTreeMap<String, String>,
     /// Explicit opt-in enabling workspace-wide invited channel mention bindings (`channels: true`).
@@ -243,26 +240,14 @@ impl HostConfig {
                 ));
             }
             secret(&format!("{path}.bot_token"), &ws.bot_token)?;
-            for (field, name) in [
-                ("app_token", &ws.app_token),
-                ("signing_secret", &ws.signing_secret),
-            ] {
-                if let Some(name) = name {
-                    secret(&format!("{path}.{field}"), name)?;
-                }
+            if let Some(name) = &ws.app_token {
+                secret(&format!("{path}.app_token"), name)?;
             }
             match ws.receive {
                 Receive::Socket if ws.app_token.is_none() => {
                     return Err(bad(&path, "app_token is required when receive=socket"));
                 }
                 Receive::Socket => {}
-                // Reject explicitly rather than silently ignoring because no Slack HTTP receiver exists.
-                Receive::Http => {
-                    return Err(bad(
-                        &format!("{path}.receive"),
-                        "http receive is not supported yet — this workspace must use socket (app_token)",
-                    ));
-                }
             }
             for (channel_alias, id) in &ws.channels {
                 let channel_path = format!("{path}.channels.{channel_alias}");
@@ -410,6 +395,7 @@ impl HostConfig {
             .expect("validated listen address")
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub fn workspace_by_team(&self, team: &str) -> Option<(&str, &SlackWorkspace)> {
         self.slack
             .workspaces

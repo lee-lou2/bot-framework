@@ -146,7 +146,7 @@ pub struct RunContext {
     pub binding: BindingId,
     /// OpenAI-compatible intake origin when root entered via HTTP API (inherited by children).
     pub api: Option<crate::api::ApiOrigin>,
-    /// Root intake metadata (Slack `message_ts`, Telegram message IDs, HTTP webhook route), inherited by children.
+    /// Root intake metadata (Slack `message_ts`, Telegram message IDs, HTTP webhook route, `knowledge_scope`), inherited by children.
     pub intake: IntakeMeta,
     pub scopes: std::collections::BTreeSet<String>,
     pub private_memory_read: bool,

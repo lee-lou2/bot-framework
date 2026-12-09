@@ -29,13 +29,18 @@ async fn strict_world() -> Option<World> {
 /// Promotes active revision from r1 to r2 after acceptance so listing sees r2 while the run stays pinned to r1.
 async fn promote(w: &World) {
     w.catalog.publish(profile_next());
+    let profiles = BTreeMap::from([(ProfileId("personal".into()), Revision("r2".into()))]);
+    let prepared = bot_core::profile::ProfileBundles::pinned_revisions(&*w.pg.store, &profiles)
+        .await
+        .unwrap();
     w.pg.store
-        .replace(
+        .replace_live(
             Some(Revision("set-1".into())),
             Revision("set-2".into()),
-            BTreeMap::from([(ProfileId("personal".into()), Revision("r2".into()))]),
+            profiles,
             Vec::new(),
             Default::default(),
+            prepared,
         )
         .await
         .unwrap();

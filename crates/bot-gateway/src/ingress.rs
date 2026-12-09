@@ -135,6 +135,7 @@ impl Ingress {
         &self.tracer
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub fn with_uid_resolver(
         mut self,
         resolver: impl Fn(&CliAccount) -> Result<u32, HostError> + Send + Sync + 'static,

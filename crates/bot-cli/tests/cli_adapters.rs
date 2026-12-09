@@ -46,7 +46,7 @@ impl RunStore for MemRuns {
     stub! {
         accept_with(Accept, AcceptExtras) -> RunId; status(RequestKey) -> Option<RequestState>; progress(ProfileId, RunId) -> Option<RunProgress>;
         claim() -> Option<RunContext>; release_for_shutdown(Attempt) -> (); renew(Attempt) -> Beat;
-        finish(Attempt, Finish) -> Completion; finish_with(Attempt, Finish, RunOutcome) -> Completion; fail(Attempt, Failure) -> Retry; history(Attempt, u32) -> Vec<Turn>;
+        finish_with(Attempt, Finish, RunOutcome) -> Completion; fail(Attempt, Failure) -> Retry; history(Attempt, u32) -> Vec<Turn>;
     }
     fn checkpoint_batch(&self, a: Attempt, steps: Vec<Step>) -> Reply<'_, ()> {
         Box::pin(commit_steps(self.0.clone(), a, steps))

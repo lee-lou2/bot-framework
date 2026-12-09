@@ -2,9 +2,9 @@
 
 use crate::support::*;
 use bot_core::{
+    command::RunOutcome,
     id::*,
     port::{Error, RunStore},
-    profile::ActiveRevisions,
     state::RunContext,
 };
 use bot_store::{Config, Store};
@@ -20,10 +20,16 @@ async fn remap(db: &TestDb, from: &str, to: &str) {
         (profile_id(), rev("r1")),
         (ProfileId("work".into()), rev("r1")),
     ]);
-    db.store
-        .replace(Some(rev(from)), rev(to), profiles, vec![], BTreeMap::new())
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(rev(from)),
+        rev(to),
+        profiles,
+        vec![],
+        BTreeMap::new(),
+    )
+    .await
+    .unwrap();
 }
 
 /// Attempt limit of 1 so any un-forgiven reclaim dead-letters immediately.
@@ -137,9 +143,14 @@ async fn a_lease_that_ended_while_the_active_set_was_replaced_does_not_spend_the
         matches!(old.renew(run.attempt.clone()).await, Err(Error::Stale)),
         "old claim is fenced"
     );
-    RunStore::finish(&new, again.attempt.clone(), done("finished on handover"))
-        .await
-        .unwrap();
+    RunStore::finish_with(
+        &new,
+        again.attempt.clone(),
+        done("finished on handover"),
+        RunOutcome::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(state_of_run(&db, &id).await, "succeeded");
 }
 

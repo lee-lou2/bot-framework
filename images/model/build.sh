@@ -6,7 +6,7 @@
 #   images/model/build.sh --cli agy --build-arg AGY_VERSION=... --build-arg AGY_URL=... --build-arg AGY_SHA256=...
 #   NO_CACHE=1 images/model/build.sh [--cli ...]    rebuild fetch and verification without cache
 #
-# Stdout emits only the single digest reference (`name@sha256:...`) for `sandbox.apple.image` / `sandbox.apple.images.<cli>`;
+# Stdout emits only the single digest reference (`name@sha256:...`) for `sandbox.apple.images.<cli>`;
 # progress and summary go to stderr:
 #   ref=$(images/model/build.sh)
 # Env: MODEL_IMAGE_NAME (default bot-model-vm / bot-model-codex / bot-model-agy), MODEL_IMAGE_REGISTRY_PORT (default 5088).
@@ -162,11 +162,9 @@ say "$cli_label : $version"
 say "Size       : $(container image list --verbose 2>/dev/null | awk -v n="$host_ref" -v d="$short" '$1 == n && $3 == d { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9.]+$/ && $(i + 1) ~ /^[KMG]B$/) { print $i, $(i + 1); exit } }') (compressed)"
 say ""
 say "Add to host config (BOT_HOST_CONFIG):"
+say "  \"sandbox\": { \"apple\": { \"images\": { \"$cli\": \"$ref\" }, \"network\": \"<host-only network>\", \"relay_bind\": \"<network host IP:port>\" } }"
 if [ "$cli" = claude ]; then
-  say "  \"sandbox\": { \"apple\": { \"image\": \"$ref\", \"network\": \"<host-only network>\", \"relay_bind\": \"<network host IP:port>\" } }"
   say "Verify (init rejection, firewall, privilege drop, anchor, chat, session): images/model/verify.sh \"$ref\""
-else
-  say "  \"sandbox\": { \"apple\": { \"images\": { \"$cli\": \"$ref\" }, \"network\": \"<host-only network>\", \"relay_bind\": \"<network host IP:port>\" } }"
 fi
 say "Keep this reference: 'container image prune -a' removes unused local images."
 echo "$ref"

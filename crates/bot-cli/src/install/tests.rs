@@ -6,7 +6,6 @@ use std::{
 };
 
 mod remote;
-mod state;
 
 fn write(path: &Path, text: &str, mode: u32) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -24,7 +23,6 @@ fn package(root: &Path) -> ServerSpec {
     ServerSpec {
         root: root.to_owned(),
         command: vec!["bin/server".into(), "--stdio".into()],
-        state: Default::default(),
     }
 }
 
@@ -54,7 +52,6 @@ fn the_servers_section_is_an_object_of_root_and_command() {
         ServerSpec {
             root: "/opt/bot/servers/agenda".into(),
             command: vec!["bin/server".into(), "--stdio".into(), "".into()],
-            state: Default::default(),
         }
     );
     assert!(parse_servers(&json!({})).unwrap().is_empty());
@@ -98,6 +95,10 @@ fn the_servers_section_is_an_object_of_root_and_command() {
         (
             json!({"agenda": {"root": "/a", "command": ["x"], "revision": "abc"}}),
             "revision",
+        ),
+        (
+            json!({"agenda": {"root": "/a", "command": ["x"], "state": "required"}}),
+            "unknown",
         ),
         (
             json!({"agenda": {"root": "/a", "command": ["x"], "env": {}}}),

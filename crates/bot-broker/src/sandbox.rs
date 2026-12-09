@@ -100,7 +100,7 @@ pub trait Sandbox: Send + Sync {
     fn effects_via_proxy(&self) -> bool {
         false
     }
-    /// Pre-flight check run before resolving secrets (e.g., rejects `state: required` servers on stateless sandboxes).
+    /// Pre-flight check run before resolving secrets to ensure `(server, image)` is admitted.
     fn admit(&self, _server: &str, _image: &str) -> Result<(), Error> {
         Ok(())
     }

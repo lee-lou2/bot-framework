@@ -402,12 +402,8 @@ impl RunStore for MemoryStore {
         unavailable()
     }
 
-    fn finish(&self, _: Attempt, _: Finish) -> Reply<'_, Completion> {
+    fn finish_with(&self, _: Attempt, _: Finish, _: RunOutcome) -> Reply<'_, Completion> {
         unavailable()
-    }
-
-    fn finish_with(&self, a: Attempt, done: Finish, _: RunOutcome) -> Reply<'_, Completion> {
-        self.finish(a, done)
     }
 
     fn fail(&self, _: Attempt, _: Failure) -> Reply<'_, Retry> {

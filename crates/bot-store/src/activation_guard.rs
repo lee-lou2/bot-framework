@@ -7,6 +7,7 @@ use std::sync::{Arc, RwLock};
 
 impl Store {
     /// Pins the active-set revision used by gateway/admin roles for authorization.
+    #[cfg(any(test, feature = "testing"))]
     pub fn for_activation(&self, revision: Revision) -> Self {
         self.for_live_activation(Arc::new(RwLock::new(revision)))
     }

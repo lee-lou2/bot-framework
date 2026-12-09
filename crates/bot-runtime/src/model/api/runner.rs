@@ -12,13 +12,11 @@ use crate::model::{
 };
 use bot_core::{
     active::ActiveCheck,
-    auth::{
-        AuthError, AuthResolver, AuthSource, CallerSurface, HeaderMode, ResolvedAuth,
-        StaticAuthResolver,
-    },
+    auth::{AuthError, AuthResolver, AuthSource, CallerSurface, HeaderMode, ResolvedAuth},
     id::{ProfileId, SecretName},
-    port::SecretStore,
 };
+#[cfg(any(test, feature = "testing"))]
+use bot_core::{auth::StaticAuthResolver, port::SecretStore};
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use tokio::time::{Instant, timeout_at};
@@ -133,6 +131,7 @@ pub struct ApiRunner {
 }
 
 impl ApiRunner {
+    #[cfg(any(test, feature = "testing"))]
     pub fn new<S: SecretStore + 'static>(
         settings: ApiSettings,
         secrets: Arc<S>,

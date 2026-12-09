@@ -11,7 +11,7 @@ use bot_broker::{
     resolve::HostPort,
     runner::{Deps as RunnerDeps, HostRegistry, McpRunner, RunnerConfig},
     sandbox::{Process, Sandbox, SandboxSpec},
-    srt::{ServerCommand, SrtConfig, SrtSandbox, supports_state},
+    srt::{ServerCommand, SrtConfig, SrtSandbox},
     sys::OsEntropy,
 };
 use bot_core::{
@@ -62,18 +62,6 @@ fn denied(settings: &Settings, base: &Path) -> Vec<PathBuf> {
     paths.sort();
     paths.dedup();
     paths
-}
-
-/// Rejects `state: required` servers at startup using the same `supports_state` check as `srt::admit`.
-pub(crate) fn refuse_required_state(
-    servers: &BTreeMap<String, install::ServerSpec>,
-) -> Result<(), String> {
-    match servers.iter().find(|(_, spec)| !supports_state(spec.state)) {
-        Some((alias, _)) => Err(format!(
-            "servers.{alias}.state=required: srt sandbox does not support persistent state volumes — refusing to start"
-        )),
-        None => Ok(()),
-    }
 }
 
 pub(super) fn default_work(base: &Path) -> PathBuf {
@@ -168,7 +156,6 @@ impl LiveRunner {
         let (installs, new_sandbox, commands) = if host.servers.is_empty() {
             (Installs::default(), None, BTreeMap::new())
         } else if self.sandbox.current().is_some() {
-            refuse_required_state(&host.servers)?;
             let base = install::default_base(
                 settings.installs.as_deref(),
                 std::env::var("HOME").ok().as_deref(),
@@ -222,7 +209,6 @@ fn server_commands(host: &HostFile, installs: &Installs) -> BTreeMap<String, Ser
                         argv: installed.argv.clone(),
                         revision: installed.revision.0.clone(),
                         install_dir: installed.dir.clone(),
-                        state: installed.state,
                     },
                 )
             })
@@ -318,7 +304,6 @@ pub(crate) async fn local_sandbox(
     settings: &Settings,
     uid: u32,
 ) -> Result<(Installs, SrtSandbox), String> {
-    refuse_required_state(&host.servers)?;
     let base = install::default_base(
         settings.installs.as_deref(),
         std::env::var("HOME").ok().as_deref(),
@@ -350,7 +335,6 @@ pub(crate) async fn local_sandbox(
                         argv: installed.argv.clone(),
                         revision: installed.revision.0.clone(),
                         install_dir: installed.dir.clone(),
-                        state: installed.state,
                     },
                 )
             })
@@ -476,34 +460,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_server_that_requires_state_stops_the_start_because_srt_has_no_persistent_volume() {
-        let servers = install::parse_servers(&serde_json::json!({
-            "plain": {"root": "/opt/a", "command": ["bin/a"]},
-            "stateful": {"root": "/opt/b", "command": ["bin/b"], "state": "required"}
-        }))
-        .unwrap();
-        let error = refuse_required_state(&servers).unwrap_err();
-        assert!(error.contains("servers.stateful.state=required"), "{error}");
-        let only_plain = install::parse_servers(&serde_json::json!({
-            "plain": {"root": "/opt/a", "command": ["bin/a"], "state": "ephemeral"}
-        }))
-        .unwrap();
-        assert!(refuse_required_state(&only_plain).is_ok());
-        assert!(refuse_required_state(&BTreeMap::new()).is_ok());
-    }
-
     #[tokio::test]
-    async fn building_the_runner_refuses_a_required_state_server_before_installing_anything() {
+    async fn building_the_runner_without_local_servers_creates_no_installs_dir() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("server");
-        std::fs::create_dir(&root).unwrap();
         let installs = dir.path().join("installs");
-        let host = crate::host::parse(&format!(
-            r#"{{"version": 1, "servers": {{"stateful": {{"root": "{}", "command": ["bin/s"], "state": "required"}}}}}}"#,
-            root.display()
-        ))
-        .unwrap();
         let settings = Settings::read(&|name| {
             (name == "BOT_INSTALLS").then(|| installs.display().to_string())
         })
@@ -511,22 +471,7 @@ mod tests {
         let secrets = Watched::plain(Arc::new(bot_broker::testing::FakeSecrets::new(&[])));
         let auth: Arc<dyn bot_core::auth::AuthResolver> =
             Arc::new(bot_core::auth::StaticAuthResolver::new(secrets.clone()));
-        let effects: Arc<dyn EffectJournal> = Arc::new(bot_broker::testing::FakeEffects::new());
         let active: Arc<dyn ActiveCheck> = MemoryActive::new(Some("set-1")).check("set-1");
-        let error = build(
-            &host,
-            &settings,
-            &secrets,
-            auth.clone(),
-            effects,
-            0,
-            active.clone(),
-        )
-        .await
-        .err()
-        .unwrap();
-        assert!(error.contains("servers.stateful.state=required"), "{error}");
-        assert!(!installs.exists(), "must not create installs directory");
         let none = crate::host::parse(r#"{"version": 1}"#).unwrap();
         let effects: Arc<dyn EffectJournal> = Arc::new(bot_broker::testing::FakeEffects::new());
         assert!(

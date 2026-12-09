@@ -1,5 +1,9 @@
 use crate::support::*;
-use bot_core::{command::Delegate, id::*, port::*};
+use bot_core::{
+    command::{Delegate, RunOutcome},
+    id::*,
+    port::*,
+};
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -24,7 +28,7 @@ async fn child_result_requires_its_original_grants_target_and_current_revision()
     db.store.delegate(command.clone()).await.unwrap();
     let child = db.store.claim().await.unwrap().unwrap();
     db.store
-        .finish(child.attempt, done("visible"))
+        .finish_with(child.attempt, done("visible"), RunOutcome::default())
         .await
         .unwrap();
     assert!(matches!(

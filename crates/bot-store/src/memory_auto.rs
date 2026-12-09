@@ -301,10 +301,6 @@ impl MemoryStore for Store {
         reply!(async move { self.memory_search_hybrid(&attempt, &query).await })
     }
 
-    fn change(&self, attempt: Attempt, change: MemoryChange) -> Reply<'_, MemoryId> {
-        reply!(async move { self.memory_change(&attempt, change).await })
-    }
-
     fn save(&self, start: StartCall, spec: MemorySave) -> Reply<'_, MemorySaved> {
         reply!(self.memory_save(start, spec))
     }
@@ -358,9 +354,5 @@ impl MemoryStore for Store {
             self.memory_auto_forget(&attempt, &checked_revision, &id)
                 .await
         })
-    }
-
-    fn seed(&self, seed: MemorySeed) -> Reply<'_, ()> {
-        reply!(self.memory_seed(seed))
     }
 }

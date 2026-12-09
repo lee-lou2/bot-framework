@@ -245,7 +245,7 @@ impl Rig {
         // In VM mode, configure `sandbox.apple` so the worker builds production adapter wiring with only upstream faked.
         let host_extra = match &vm {
             Some(vm) => format!(
-                r#"{host_extra}, "sandbox": {{"apple": {{"image": "{}", "network": "{}", "instance": "{}", "work_root": "{}"{}}}}}"#,
+                r#"{host_extra}, "sandbox": {{"apple": {{"images": {{"claude": "{}"}}, "network": "{}", "instance": "{}", "work_root": "{}"{}}}}}"#,
                 vm.image,
                 vm.network,
                 vm.instance,

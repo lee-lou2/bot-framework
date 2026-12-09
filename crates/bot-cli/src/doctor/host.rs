@@ -117,9 +117,6 @@ fn servers(host: &HostFile) -> (Item, Option<BTreeMap<String, Revision>>) {
                 .to_owned(),
         );
     }
-    if let Err(problem) = serve::refuse_required_state(&host.servers) {
-        problems.push(problem);
-    }
     let mut lines = Vec::new();
     for (alias, remote) in &host.remote_servers {
         let literal = remote.host.parse::<std::net::IpAddr>().is_ok();

@@ -390,7 +390,7 @@ fn the_host_only_id_is_reserved_but_not_a_model_tool() {
         CANCEL_TOOL.into(),
         DELIVER_TOOL.into(),
     ]);
-    let ids: Vec<_> = bot_core::builtin::model_tools(&scopes)
+    let ids: Vec<_> = bot_core::builtin::model_tools_for(&scopes, false)
         .map(|spec| spec.id)
         .collect();
     assert_eq!(ids, [CREATE_TOOL, LIST_TOOL, CANCEL_TOOL]);

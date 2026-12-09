@@ -12,7 +12,7 @@ use bot_core::{
     command::{CallResult, Delegate, JsonPayload, ToolCall},
     id::*,
     port::{Broker, DelegationStore, Error},
-    profile::{ActiveRevisions, ApprovalRoute, Snapshot},
+    profile::{ApprovalRoute, Snapshot},
     state::{ConversationKind, Risk, RunContext},
 };
 use std::{collections::BTreeMap, sync::Arc};
@@ -122,7 +122,7 @@ async fn publish_set_2(store: &bot_store::Store) {
         (ProfileId("personal".into()), Revision("r1".into())),
         (ProfileId("work".into()), Revision("r1".into())),
     ]);
-    ActiveRevisions::replace(
+    replace_active(
         store,
         Some(Revision("set-1".into())),
         Revision("set-2".into()),

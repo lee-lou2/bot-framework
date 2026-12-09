@@ -1,13 +1,12 @@
-//! Scoped memory storage (`search`, `preview`, `change`, `seed`), committing root-run private-recall taints before returning private rows.
+//! Scoped memory storage (`search`, `preview`) and seed helpers, committing root-run private-recall taints before returning private rows.
 
 use crate::{
-    audit::{self, Entry},
+    audit::Entry,
     codec::*,
     db::{R, Store},
-    finish::lock_leased,
 };
 use bot_core::{
-    command::{MemoryChange, MemoryHit, MemoryPreview, MemorySeed},
+    command::{MemoryHit, MemoryPreview, MemorySeed},
     id::*,
     port::Error,
     state::Visibility,
@@ -215,111 +214,6 @@ impl Store {
             sha256: Sha256::digest(text.as_bytes()).into(),
             text,
         })
-    }
-
-    pub(crate) async fn memory_change(&self, at: &Attempt, change: MemoryChange) -> R<MemoryId> {
-        let mut tx = self.pool.begin().await?;
-        let run = lock_leased(&mut tx, at).await?;
-        if run.private || run.cancel_requested {
-            return Err(Error::Denied.into());
-        }
-        let me = sqlx::query("select agent, principal, conv_kind, generation from bot_runs where profile = $1 and id = $2")
-            .bind(&run.profile)
-            .bind(&run.id)
-            .fetch_one(&mut *tx)
-            .await?;
-        let (agent, principal, kind): (String, String, String) =
-            (me.get("agent"), me.get("principal"), me.get("conv_kind"));
-        let (id, action, digest) = match change {
-            MemoryChange::Create { text } => {
-                text_ok(&text)?;
-                let id: String = sqlx::query_scalar(
-                    "insert into bot_memories (profile, agent, owner, body) values ($1, $2, $3, $4) returning id",
-                )
-                .bind(&run.profile)
-                .bind(&agent)
-                .bind(&principal)
-                .bind(&text)
-                .fetch_one(&mut *tx)
-                .await?;
-                (id, "memory.create", Some(sha256_text(&text)))
-            }
-            MemoryChange::Edit { id, text } => {
-                text_ok(&text)?;
-                self.owned(&mut tx, &run.profile, &id.0, &principal, &kind, &agent)
-                    .await?;
-                // Reset visibility to private and drop stale embedding on edit so prior share approvals and vectors never cover modified text.
-                sqlx::query(
-                    "update bot_memories
-                     set body = $3, visibility = 'private',
-                         embedding_model = null, embedding_dim = null, embedding_f16 = null,
-                         updated_ms = bot_now_ms()
-                     where profile = $1 and id = $2",
-                )
-                .bind(&run.profile)
-                .bind(&id.0)
-                .bind(&text)
-                .execute(&mut *tx)
-                .await?;
-                (id.0, "memory.edit", Some(sha256_text(&text)))
-            }
-            MemoryChange::Delete { id } => {
-                self.owned(&mut tx, &run.profile, &id.0, &principal, &kind, &agent)
-                    .await?;
-                sqlx::query(
-                    "update bot_memories
-                     set body = '', embedding_model = null, embedding_dim = null, embedding_f16 = null,
-                         deleted_ms = bot_now_ms(), updated_ms = bot_now_ms()
-                     where profile = $1 and id = $2",
-                )
-                    .bind(&run.profile)
-                    .bind(&id.0)
-                    .execute(&mut *tx)
-                    .await?;
-                (id.0, "memory.delete", None)
-            }
-        };
-        let mut entry = Entry::new(&principal, action, &id, "ok");
-        entry.args = digest;
-        audit::append(&mut tx, &run.profile, &entry).await?;
-        tx.commit().await?;
-        Ok(MemoryId(id))
-    }
-
-    /// Locks a memory row and verifies owner, ancestor agent lineage, and DM/CLI context for private rows.
-    async fn owned(
-        &self,
-        tx: &mut crate::db::Tx<'_>,
-        profile: &str,
-        id: &str,
-        principal: &str,
-        kind: &str,
-        agent: &str,
-    ) -> R<sqlx::postgres::PgRow> {
-        let row = sqlx::query(&format!("select {} from bot_memories where profile = $1 and id = $2 and deleted_ms is null for update", crate::cols::MEMORIES))
-            .bind(profile)
-            .bind(id)
-            .fetch_optional(&mut **tx)
-            .await?
-            .ok_or(Error::Missing)?;
-        let private = row.get::<String, _>("visibility") == "private";
-        if row.get::<String, _>("owner") != principal
-            || !lineage(agent).contains(&row.get::<String, _>("agent"))
-            || (private && !matches!(kind, "direct" | "cli"))
-        {
-            return Err(Error::Denied.into());
-        }
-        Ok(row)
-    }
-
-    pub(crate) async fn memory_seed(&self, seed: MemorySeed) -> R<()> {
-        check_seed(&seed).map_err(|_| Error::Invalid)?;
-        let mut tx = self.pool.begin().await?;
-        if seed_in(&mut tx, &seed).await? {
-            audit::append(&mut tx, &seed.profile.0, &seed_audit(&seed)).await?;
-        }
-        tx.commit().await?;
-        Ok(())
     }
 }
 

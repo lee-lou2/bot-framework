@@ -1,4 +1,4 @@
-//! Gateway role wiring: prepares CLI, HTTP/OpenAI, and Slack listeners before activation, then opens ingress.
+//! Gateway role wiring: prepares CLI, HTTP/OpenAI, Slack, and Telegram listeners before activation, then opens ingress.
 // Two-phase startup (`prepare` then `open`) ensures listener/credential/Slack validation failures leave
 // the published active revision untouched.
 use super::{runner, watched::Watched};

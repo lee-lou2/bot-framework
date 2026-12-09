@@ -85,13 +85,6 @@ pub enum CallResult {
 }
 
 #[derive(Clone, Debug)]
-pub enum MemoryChange {
-    Create { text: String },
-    Edit { id: MemoryId, text: String },
-    Delete { id: MemoryId },
-}
-
-#[derive(Clone, Debug)]
 pub struct Occurrence {
     pub profile: ProfileId,
     pub agent: AgentId,

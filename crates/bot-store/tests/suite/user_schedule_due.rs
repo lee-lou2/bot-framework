@@ -364,7 +364,6 @@ async fn cancelling_and_firing_serialize_and_close_is_idempotent() {
 
 #[tokio::test]
 async fn closing_without_a_revision_is_only_for_a_deactivated_profile() {
-    use bot_core::profile::ActiveRevisions;
     let Some(db) = TestDb::new().await else {
         return;
     };
@@ -381,16 +380,16 @@ async fn closing_without_a_revision_is_only_for_a_deactivated_profile() {
             .await,
         Err(Error::Stale)
     ));
-    db.store
-        .replace(
-            Some(Revision("set-1".into())),
-            Revision("set-2".into()),
-            Default::default(),
-            vec![],
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(Revision("set-1".into())),
+        Revision("set-2".into()),
+        Default::default(),
+        vec![],
+        Default::default(),
+    )
+    .await
+    .unwrap();
     users(&db)
         .advance(advance(
             &id,
@@ -437,7 +436,7 @@ async fn a_quiet_completion_sends_no_reply_but_anything_else_still_does() {
             .unwrap();
         let got = runs(&db).claim().await.unwrap().unwrap();
         runs(&db)
-            .finish(got.attempt.clone(), done(text))
+            .finish_with(got.attempt.clone(), done(text), RunOutcome::default())
             .await
             .unwrap();
         assert_eq!(
@@ -501,12 +500,13 @@ async fn a_quiet_marker_that_carries_an_attachment_is_still_sent() {
     })
     .to_string();
     runs(&db)
-        .finish(
+        .finish_with(
             got.attempt.clone(),
             Finish {
                 result: JsonPayload(serde_json::json!({"text": "<quiet>"}).to_string()),
                 answers: vec![JsonPayload(answer)],
             },
+            RunOutcome::default(),
         )
         .await
         .unwrap();

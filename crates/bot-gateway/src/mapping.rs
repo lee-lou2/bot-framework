@@ -32,7 +32,7 @@ pub fn fingerprint(config: &HostConfig) -> Result<[u8; 32], HostError> {
     fingerprint_with(config, &resolve_uid)
 }
 
-/// Validates before hashing so unvalidated configs (e.g. `receive: "http"`) cannot collide with `RECEIVE_SOCKET`.
+/// Validates before hashing so unvalidated configs cannot enter the activation fingerprint.
 pub fn fingerprint_with(
     config: &HostConfig,
     uid_of: &dyn Fn(&CliAccount) -> Result<u32, HostError>,
@@ -56,7 +56,8 @@ pub fn fingerprint_with(
         hash.update([RECEIVE_SOCKET]);
         field(&mut hash, ws.bot_token.as_bytes());
         optional(&mut hash, ws.app_token.as_deref());
-        optional(&mut hash, ws.signing_secret.as_deref());
+        // Retained empty optional marker for retired `signing_secret` to preserve activation fingerprint compatibility.
+        optional(&mut hash, None);
         count(&mut hash, ws.channels.len());
         for (channel, id) in &ws.channels {
             field(&mut hash, channel.as_bytes());
@@ -179,12 +180,11 @@ mod tests {
         let mut value = base();
         let workspaces = &mut value["slack"]["workspaces"];
         workspaces["home"]["receive"] = json!("socket");
-        workspaces["home"]["signing_secret"] = json!("signing-secret");
         workspaces["team"] =
             json!({"team_id": "T2", "bot_token": "team-bot", "app_token": "team-app"});
         assert_eq!(
             hex(print(value)),
-            "59b4cb137574eadc4047467f56bf2deadeb1a9e983d0ab13f3ec61aa2f7b9cf7"
+            "c58358566e39ae3096d22c0c1f665bbd2d73b7adc76faeac337467524ebfb47b"
         );
     }
 
@@ -313,8 +313,8 @@ mod tests {
                 changed(|v| v["slack"]["workspaces"]["home"]["dm"] = json!(false)),
             ),
             (
-                "signing_secret",
-                changed(|v| v["slack"]["workspaces"]["home"]["signing_secret"] = json!("signing")),
+                "app_token",
+                changed(|v| v["slack"]["workspaces"]["home"]["app_token"] = json!("other-app")),
             ),
             (
                 "bot_token",
@@ -408,13 +408,16 @@ mod tests {
     fn a_config_that_validation_refuses_has_no_fingerprint() {
         let uid_of = |account: &CliAccount| Ok(account.uid.unwrap_or(502));
         let mut declared = base();
-        declared["slack"]["workspaces"]["home"]["receive"] = json!("http");
+        declared["slack"]["workspaces"]["home"]
+            .as_object_mut()
+            .unwrap()
+            .remove("app_token");
         let unvalidated: HostConfig = serde_json::from_value(declared).unwrap();
         let error = fingerprint_with(&unvalidated, &uid_of).unwrap_err();
         assert!(
             error
                 .0
-                .starts_with("gateway.slack.workspaces.home.receive: "),
+                .starts_with("gateway.slack.workspaces.home: app_token is required"),
             "{error}"
         );
         let socket: HostConfig = serde_json::from_value(base()).unwrap();

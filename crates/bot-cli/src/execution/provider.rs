@@ -477,11 +477,6 @@ pub fn parse_providers(value: &Value) -> Result<BTreeMap<String, Provider>, Stri
                 Provider::Api(parse_api(fields, &path, ApiKind::OpenAiResponses)?)
             }
             "gemini-api" => Provider::Api(parse_api(fields, &path, ApiKind::Gemini)?),
-            "pi" => {
-                return Err(format!(
-                    "{path}.kind: pi is not supported until an isolation and resume adapter is available"
-                ));
-            }
             other => {
                 return Err(format!(
                     "{path}.kind: unsupported kind `{other}` (expected demo, claude-cli, codex-cli, agy-cli, anthropic-api, openai-api, openai-responses, or gemini-api)"

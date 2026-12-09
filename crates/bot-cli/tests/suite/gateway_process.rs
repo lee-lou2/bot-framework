@@ -41,18 +41,13 @@ fn validate_and_map_work_on_the_example_without_any_service() {
 }
 
 #[test]
-fn a_broker_alone_is_refused_with_an_explanation_and_starts_nothing() {
+fn an_unknown_role_is_refused_and_all_reaches_startup_checks() {
     let profiles = examples();
     let output = bot(
         &[("BOT_PROFILES", profiles.to_str().unwrap())],
         &["serve", "--role", "broker"],
     );
-    assert!(!output.status.success());
-    let message = text(&output);
-    assert!(
-        message.contains("worker") && message.contains("--role worker"),
-        "{message}"
-    );
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
     let all = bot(
         &[("BOT_PROFILES", profiles.to_str().unwrap())],
         &["serve", "--role", "all"],

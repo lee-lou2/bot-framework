@@ -2,7 +2,7 @@
 mod routing;
 
 use crate::support::*;
-use bot_core::{command::*, id::*, intake::*, port::*, profile::ActiveRevisions, state::*};
+use bot_core::{command::*, id::*, intake::*, port::*, state::*};
 use std::{collections::BTreeMap, time::Duration};
 
 const SLACK: DeliveryScope = DeliveryScope::all(PushTransportId::SLACK);
@@ -40,7 +40,10 @@ async fn two_replies(db: &TestDb) -> RunId {
             JsonPayload(r#"{"text":"second"}"#.into()),
         ],
     };
-    runs(db).finish(got.attempt, finish).await.unwrap();
+    runs(db)
+        .finish_with(got.attempt, finish, RunOutcome::default())
+        .await
+        .unwrap();
     run
 }
 
@@ -340,16 +343,16 @@ async fn publishing_a_new_active_revision_invalidates_a_checked_begin() {
     };
     two_replies(&db).await;
     let key = ob(&db).claim(&SLACK, 1).await.unwrap().remove(0).key;
-    db.store
-        .replace(
-            Some(rev("set-1")),
-            rev("set-2"),
-            BTreeMap::from([(ProfileId("personal".into()), rev("r2"))]),
-            Vec::new(),
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(rev("set-1")),
+        rev("set-2"),
+        BTreeMap::from([(ProfileId("personal".into()), rev("r2"))]),
+        Vec::new(),
+        Default::default(),
+    )
+    .await
+    .unwrap();
     assert!(matches!(
         ob(&db).begin(key.clone(), rev("r1")).await,
         Err(Error::Stale)

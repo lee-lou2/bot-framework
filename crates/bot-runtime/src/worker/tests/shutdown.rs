@@ -52,9 +52,6 @@ impl RunStore for Runs {
     fn checkpoint_batch(&self, attempt: Attempt, steps: Vec<Step>) -> Reply<'_, ()> {
         self.inner.checkpoint_batch(attempt, steps)
     }
-    fn finish(&self, attempt: Attempt, done: Finish) -> Reply<'_, Completion> {
-        self.inner.finish(attempt, done)
-    }
     fn finish_with(
         &self,
         attempt: Attempt,
@@ -407,9 +404,6 @@ async fn shutdown_during_claim_releases_immediately_without_starting_model() {
         }
         fn checkpoint_batch(&self, a: Attempt, s: Vec<Step>) -> Reply<'_, ()> {
             self.inner.checkpoint_batch(a, s)
-        }
-        fn finish(&self, a: Attempt, d: Finish) -> Reply<'_, Completion> {
-            self.inner.finish(a, d)
         }
         fn finish_with(&self, a: Attempt, d: Finish, o: RunOutcome) -> Reply<'_, Completion> {
             self.inner.finish_with(a, d, o)

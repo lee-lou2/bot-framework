@@ -1,14 +1,7 @@
 //! HTTP ingress acceptance (PG): route validation, first response mode persistence, and active-revision fencing on fresh requests.
 
 use crate::support::*;
-use bot_core::{
-    command::*,
-    id::*,
-    intake::RequestKey,
-    port::*,
-    profile::{ActiveRevisions, ResponseMode},
-    state::*,
-};
+use bot_core::{command::*, id::*, intake::RequestKey, port::*, profile::ResponseMode, state::*};
 use std::collections::BTreeMap;
 
 fn http(request: &str, mode: ResponseMode) -> Accept {
@@ -141,16 +134,16 @@ async fn a_new_request_is_checked_against_the_active_revision_but_a_redelivery_i
         .accept(http("n1", ResponseMode::Accepted))
         .await
         .unwrap();
-    db.store
-        .replace(
-            Some(Revision("set-1".into())),
-            Revision("set-2".into()),
-            BTreeMap::from([(profile_id(), Revision("r2".into()))]),
-            Vec::new(),
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(Revision("set-1".into())),
+        Revision("set-2".into()),
+        BTreeMap::from([(profile_id(), Revision("r2".into()))]),
+        Vec::new(),
+        Default::default(),
+    )
+    .await
+    .unwrap();
     // Redelivery converges to the original run even after revision changes; fresh requests require r2.
     assert_eq!(
         runs(&db)

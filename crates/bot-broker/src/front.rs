@@ -208,8 +208,10 @@ pub trait CallBook: Send + Sync {
 }
 
 /// Stateless test/simple `CallBook` (`m-<toolUseId>`); never used for production CLI resumes.
+#[cfg(any(test, feature = "testing"))]
 pub struct DirectIds;
 
+#[cfg(any(test, feature = "testing"))]
 impl CallBook for DirectIds {
     fn call_id(
         &self,

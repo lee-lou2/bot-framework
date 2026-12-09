@@ -34,13 +34,7 @@ async fn dead_letter_resume_keeps_the_logical_run() {
         .unwrap();
     assert_eq!(state_of(&db, &run).await, "dead");
 
-    db.store
-        .resume(
-            profile(),
-            run.clone(),
-            operator(),
-            "root cause verified".into(),
-        )
+    resume_dead(&db.store, &db, profile(), run.clone(), operator())
         .await
         .unwrap();
     assert_eq!(state_of(&db, &run).await, "ready");
@@ -57,22 +51,26 @@ async fn dead_letter_resume_keeps_the_logical_run() {
             "select actor || ':' || verdict from bot_audit where action = 'run.resume'",
         )
         .await;
-    assert_eq!(audited, "local:owner:root cause verified");
+    assert_eq!(audited, "local:owner:operator_requested");
 
-    let live = db
-        .store
-        .resume(profile(), run.clone(), operator(), "x".into())
-        .await;
+    let live = bot_core::admin::AdminAct::control_run(
+        &db.store,
+        operator(),
+        bot_core::admin::RunCommand {
+            id: "resume-live".into(),
+            profile: profile(),
+            run: run.clone(),
+            action: bot_core::admin::RunAction::Resume,
+            state: bot_core::state::RunState::Leased,
+            generation: again.attempt.generation,
+            claim_epoch: again.attempt.claim.unwrap(),
+        },
+    )
+    .await;
     assert!(matches!(live, Err(Error::Conflict)));
-    let missing = db
-        .store
-        .resume(profile(), RunId("nope".into()), operator(), "x".into())
-        .await;
+    let missing = resume_dead(&db.store, &db, profile(), RunId("nope".into()), operator()).await;
     assert!(matches!(missing, Err(Error::Missing)));
-    let foreign = db
-        .store
-        .resume(ProfileId("work".into()), run, operator(), "x".into())
-        .await;
+    let foreign = resume_dead(&db.store, &db, ProfileId("work".into()), run, operator()).await;
     assert!(matches!(foreign, Err(Error::Missing)));
 }
 

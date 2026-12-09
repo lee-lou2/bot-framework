@@ -270,13 +270,7 @@ impl MemoryStore for FakeMemory {
     fn preview(&self, _: Attempt, _: MemoryId) -> Reply<'_, MemoryPreview> {
         Box::pin(async { Err(Error::Unavailable) })
     }
-    fn change(&self, _: Attempt, _: MemoryChange) -> Reply<'_, MemoryId> {
-        Box::pin(async { Err(Error::Unavailable) })
-    }
     fn share(&self, _: bot_core::ledger::StartCall, _: MemoryId) -> Reply<'_, MemoryId> {
-        Box::pin(async { Err(Error::Unavailable) })
-    }
-    fn seed(&self, _: MemorySeed) -> Reply<'_, ()> {
         Box::pin(async { Err(Error::Unavailable) })
     }
 }

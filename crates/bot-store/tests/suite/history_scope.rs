@@ -6,7 +6,7 @@ use bot_core::{command::*, id::*, state::*};
 
 async fn finish(db: &TestDb, run: &RunContext, text: &str) {
     runs(db)
-        .finish(run.attempt.clone(), done(text))
+        .finish_with(run.attempt.clone(), done(text), RunOutcome::default())
         .await
         .unwrap();
 }

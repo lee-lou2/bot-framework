@@ -49,9 +49,6 @@ impl RunStore for Spy {
     fn checkpoint_batch(&self, _: Attempt, _: Vec<Step>) -> Reply<'_, ()> {
         unavailable()
     }
-    fn finish(&self, _: Attempt, _: Finish) -> Reply<'_, Completion> {
-        unavailable()
-    }
     fn finish_with(&self, _: Attempt, _: Finish, outcome: RunOutcome) -> Reply<'_, Completion> {
         self.3.lock().unwrap().push(outcome);
         Box::pin(std::future::ready(Ok(Completion::Succeeded)))
@@ -118,10 +115,6 @@ async fn a_finish_with_an_outcome_reaches_the_inner_store_unchanged_even_for_a_s
         vec![outcome, RunOutcome::default()],
         "usage and truncation outcome must pass through unchanged"
     );
-    assert!(matches!(
-        runs.finish(attempt(), done()).await,
-        Err(Error::Unavailable)
-    ));
 }
 
 #[tokio::test]

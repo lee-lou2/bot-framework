@@ -302,7 +302,7 @@ async fn progress_reports_started_tool_and_open_call_with_pending_approval() {
 
     let claimed = runs(&db).claim().await.unwrap().unwrap();
     runs(&db)
-        .finish(claimed.attempt, done("done"))
+        .finish_with(claimed.attempt, done("done"), RunOutcome::default())
         .await
         .unwrap();
     let ended = runs(&db)

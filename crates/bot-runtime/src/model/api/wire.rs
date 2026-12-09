@@ -1,4 +1,4 @@
-//! Shared request-building and strict response-parsing helpers for Anthropic and OpenAI-compatible wire dialects.
+//! Shared request-building and strict response-parsing helpers for Anthropic, OpenAI Chat/Responses, and Gemini wire dialects.
 
 mod anthropic;
 mod gemini;

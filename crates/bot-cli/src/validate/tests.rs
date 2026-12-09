@@ -62,7 +62,7 @@ fn a_profile_with_a_private_trigger_needs_its_fingerprint_key_and_one_without_do
 fn a_claude_alias_needs_the_model_vm_in_the_host_config() {
     let snapshot = profile("personal").build();
     let apple = format!(
-        r#", "sandbox": {{"apple": {{"image": "img@sha256:{}", "network": "bot-internal"}}}}"#,
+        r#", "sandbox": {{"apple": {{"images": {{"claude": "img@sha256:{}"}}, "network": "bot-internal"}}}}"#,
         "a".repeat(64)
     );
     let without = host_with(PROVIDERS);

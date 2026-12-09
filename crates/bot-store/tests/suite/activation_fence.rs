@@ -1,11 +1,11 @@
 use crate::support::*;
 use bot_core::{
     admin::{AdminAct, HoldRef, HoldVerdict},
+    command::RunOutcome,
     id::*,
     intake::{DeliveryOutcome, DeliveryScope, Outbox, PushTransportId, RequestKey},
     ledger::{ApprovalState, CallLedger, Decision, PrivateLedger, PrivateOutcome},
     port::{Error, RunAdmin, RunStore},
-    profile::ActiveRevisions,
     state::ConversationKind,
 };
 use sqlx::Connection;
@@ -21,16 +21,16 @@ async fn remap(db: &TestDb) {
         (profile_id(), rev("r1")),
         (ProfileId("work".into()), rev("r1")),
     ]);
-    db.store
-        .replace(
-            Some(rev("set-1")),
-            rev("set-2"),
-            profiles,
-            vec![],
-            Default::default(),
-        )
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(rev("set-1")),
+        rev("set-2"),
+        profiles,
+        vec![],
+        Default::default(),
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -113,8 +113,7 @@ async fn remapping_revokes_replay_status_approval_and_operator_authority() {
         Err(Error::Stale)
     ));
     assert!(matches!(
-        old.resume(profile_id(), id.clone(), actor.clone(), "resume".into())
-            .await,
+        resume_dead(&old, &db, profile_id(), id.clone(), actor.clone()).await,
         Err(Error::Stale)
     ));
     let hold = HoldRef {
@@ -157,7 +156,10 @@ async fn remapping_fences_private_and_reply_starts_but_accepts_prior_receipts() 
     let started = private::started(&db, "started", 2).await;
     for name in ["sent", "unsent"] {
         let run = leased_in(&db, name, ConversationKind::Direct).await;
-        runs(&db).finish(run.attempt, done(name)).await.unwrap();
+        runs(&db)
+            .finish_with(run.attempt, done(name), RunOutcome::default())
+            .await
+            .unwrap();
     }
     let scope = DeliveryScope::all(PushTransportId::SLACK);
     let mut replies = Outbox::claim(&old, &scope, 2).await.unwrap();

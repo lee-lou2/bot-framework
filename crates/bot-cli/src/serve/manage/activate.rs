@@ -3,7 +3,7 @@ use super::{LiveManager, yaml_edit::DiskTxn};
 use crate::{
     host, install,
     load::check_entrances,
-    serve::{Publication, restore, runner::refuse_required_state, seed},
+    serve::{Publication, restore, seed},
 };
 use bot_core::{
     id::{ProfileId, Revision},
@@ -63,8 +63,6 @@ impl LiveManager {
         if !seed_problems.is_empty() {
             return Err(reject("invalid_seeds", seed_problems.join("\n")));
         }
-        refuse_required_state(&next_host.servers)
-            .map_err(|e| reject("unsupported_server_state", e))?;
         let revisions = install::measure_all(&next_host.servers, &next_host.remote_servers)
             .map_err(|e| reject("server_measure_failed", e))?;
         let publication = Publication::of(&next_set, &next_host, &revisions)

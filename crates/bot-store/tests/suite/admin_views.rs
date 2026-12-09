@@ -207,7 +207,7 @@ async fn holds_carry_the_kind_of_their_source_and_names_cannot_impersonate_anoth
         .unwrap();
     let dm = leased_in(&db, "dm", bot_core::state::ConversationKind::Direct).await;
     runs(&db)
-        .finish(dm.attempt.clone(), done("hello"))
+        .finish_with(dm.attempt.clone(), done("hello"), RunOutcome::default())
         .await
         .unwrap();
     db.sql("update bot_outbox set state = 'held', reason = 'timeout'")
@@ -368,7 +368,11 @@ async fn batched_holds_and_aggregated_status_match_across_profiles_and_hold_kind
 
     let reply_run = leased_in(&db, "reply-hold", ConversationKind::Direct).await;
     runs(&db)
-        .finish(reply_run.attempt.clone(), done("reply body"))
+        .finish_with(
+            reply_run.attempt.clone(),
+            done("reply body"),
+            RunOutcome::default(),
+        )
         .await
         .unwrap();
     let scope = DeliveryScope::all(PushTransportId::SLACK);

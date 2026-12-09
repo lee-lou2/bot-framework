@@ -2,10 +2,9 @@
 
 use crate::support::*;
 use bot_core::{
-    command::{Failure, Retry},
+    command::{Failure, Retry, RunOutcome},
     id::*,
     port::{Error, RunStore},
-    profile::ActiveRevisions,
 };
 use bot_store::{Config, Store};
 use sqlx::Connection;
@@ -20,10 +19,16 @@ async fn remap(db: &TestDb, from: &str, to: &str) {
         (profile_id(), rev("r1")),
         (ProfileId("work".into()), rev("r1")),
     ]);
-    db.store
-        .replace(Some(rev(from)), rev(to), profiles, vec![], BTreeMap::new())
-        .await
-        .unwrap();
+    replace_active(
+        &db.store,
+        Some(rev(from)),
+        rev(to),
+        profiles,
+        vec![],
+        BTreeMap::new(),
+    )
+    .await
+    .unwrap();
 }
 
 fn one_attempt() -> Config {
@@ -102,9 +107,14 @@ async fn a_stale_worker_hands_the_last_attempt_back_without_spending_it_and_a_ne
     assert_eq!(&again.attempt.run, id);
     assert_eq!(again.attempt.generation.0, run.attempt.generation.0 + 1);
     assert_eq!(attempts(&db, id).await, 0);
-    RunStore::finish(&new, again.attempt.clone(), done("finished on handover"))
-        .await
-        .unwrap();
+    RunStore::finish_with(
+        &new,
+        again.attempt.clone(),
+        done("finished on handover"),
+        RunOutcome::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(state_of_run(&db, id).await, "succeeded");
 }
 
@@ -384,8 +394,13 @@ async fn a_lock_timeout_in_the_decision_records_no_failure_and_the_repeat_hands_
         .await
         .unwrap()
         .expect("handover claim");
-    RunStore::finish(&new, resumed.attempt.clone(), done("finished"))
-        .await
-        .unwrap();
+    RunStore::finish_with(
+        &new,
+        resumed.attempt.clone(),
+        done("finished"),
+        RunOutcome::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(state_of_run(&db, &id).await, "succeeded");
 }
