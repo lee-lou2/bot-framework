@@ -236,19 +236,27 @@ impl HttpGateway {
         if !matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
             return error(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed");
         }
-        let subject = match self.authenticate(&ctx, &parts.headers).await {
-            Ok(subject) => subject,
+        let verified = match self.authenticate(&ctx, &parts.headers).await {
+            Ok(verified) => verified,
             Err(failure) => return failure.response(),
         };
-        let Some(principal) = identity::http(endpoint, &subject) else {
+        let Some(principal) = identity::http(endpoint, &verified.subject) else {
             return unauthorized();
         };
         let status_prefix = format!("/{STATUS_SEGMENT}/");
         match rest.strip_prefix(&status_prefix) {
             Some(id) => self.status(&ctx, principal, id, method).await,
             None => {
-                self.submit(&ctx, principal, method, rest, parts.headers, body)
-                    .await
+                self.submit(
+                    &ctx,
+                    principal,
+                    verified.knowledge_scope,
+                    method,
+                    rest,
+                    parts.headers,
+                    body,
+                )
+                .await
             }
         }
     }
@@ -264,7 +272,11 @@ impl HttpGateway {
         }
     }
 
-    async fn authenticate(&self, ctx: &Ctx<'_>, headers: &HeaderMap) -> Result<String, AuthError> {
+    async fn authenticate(
+        &self,
+        ctx: &Ctx<'_>,
+        headers: &HeaderMap,
+    ) -> Result<token::Verified, AuthError> {
         let token = bearer(headers).ok_or(AuthError::Unauthorized)?;
         let key = self.key(ctx).await?;
         let expect = token::Expect {
@@ -272,7 +284,7 @@ impl HttpGateway {
             audience: &ctx.config.audience,
             max_age_secs: ctx.config.max_token_age_secs,
         };
-        token::verify(token, &key, &expect, (self.clock)()).map_err(|reason| {
+        token::verify_claims(token, &key, &expect, (self.clock)()).map_err(|reason| {
             tracing::debug!(endpoint = ctx.endpoint, ?reason, "rejected token");
             AuthError::Unauthorized
         })
@@ -324,10 +336,12 @@ impl HttpGateway {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn submit(
         &self,
         ctx: &Ctx<'_>,
         principal: PrincipalId,
+        knowledge_scope: Option<String>,
         method: &str,
         path: &str,
         headers: HeaderMap,
@@ -340,6 +354,14 @@ impl HttpGateway {
         {
             Some(key) => key.to_owned(),
             None => return error(StatusCode::BAD_REQUEST, "idempotency_key_required"),
+        };
+        // Optional `X-Bot-Thread` header lets external channel connectors share persistent multi-turn history per room/ticket.
+        let thread = match headers.get("x-bot-thread") {
+            None => request.clone(),
+            Some(val) => match val.to_str().ok().filter(|v| valid_request_id(v)) {
+                Some(t) => t.to_owned(),
+                None => return error(StatusCode::BAD_REQUEST, "invalid_thread"),
+            },
         };
         let bytes = match read_body(body, self.ingress.limits().body_bytes, &headers).await {
             Ok(bytes) => bytes,
@@ -363,7 +385,7 @@ impl HttpGateway {
         };
         let admission = self
             .ingress
-            .admit_with(
+            .admit_scoped(
                 &ctx.routes,
                 Inbound {
                     real: Real::Http {
@@ -374,7 +396,7 @@ impl HttpGateway {
                     conversation: Conversation {
                         kind: ConversationKind::Http,
                         id: ctx.endpoint.to_owned(),
-                        thread: Some(request.clone()),
+                        thread: Some(thread),
                     },
                     attachments: Vec::new(),
                     body: value,
@@ -383,6 +405,7 @@ impl HttpGateway {
                         path: path.to_owned(),
                     },
                 },
+                knowledge_scope,
             )
             .await;
         match admission {

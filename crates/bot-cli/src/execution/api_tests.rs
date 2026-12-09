@@ -27,6 +27,7 @@ fn both_api_kinds_take_a_model_an_endpoint_a_secret_name_and_an_optional_output_
             max_tokens: None,
             limit_field: LimitField::MaxTokens,
             effort: None,
+            cache_session: false,
             fallback: None,
         })
     );
@@ -41,6 +42,7 @@ fn both_api_kinds_take_a_model_an_endpoint_a_secret_name_and_an_optional_output_
             max_tokens: Some(2048),
             limit_field: LimitField::MaxTokens,
             effort: None,
+            cache_session: false,
             fallback: None,
         })
     );
@@ -62,6 +64,7 @@ fn both_api_kinds_take_a_model_an_endpoint_a_secret_name_and_an_optional_output_
                 max_tokens: None,
                 limit_field: LimitField::MaxTokens,
                 effort: None,
+                cache_session: false,
                 fallback: None,
             })
         );
@@ -154,9 +157,12 @@ fn unsafe_destinations_missing_keys_and_odd_fields_are_refused_with_the_field_pa
             "{error}"
         );
     }
-    let error = parsed(json!({"kind": "gemini-api"})).unwrap_err();
+    let error = parsed(json!({"kind": "unknown-api"})).unwrap_err();
     assert!(
-        error.contains("anthropic-api") && error.contains("openai-api"),
+        error.contains("anthropic-api")
+            && error.contains("openai-api")
+            && error.contains("openai-responses")
+            && error.contains("gemini-api"),
         "{error}"
     );
 }
@@ -204,6 +210,7 @@ fn api(
         max_tokens,
         limit_field: LimitField::MaxTokens,
         effort: None,
+        cache_session: false,
         fallback: None,
     })
 }
@@ -285,6 +292,7 @@ fn openai_api_takes_max_completion_tokens_or_max_tokens_but_never_both() {
             max_tokens,
             limit_field,
             effort: None,
+            cache_session: false,
             fallback: None,
         })
     };
@@ -331,6 +339,7 @@ fn effort_accepts_five_levels_on_non_demo_providers_and_refuses_bad_values() {
                 max_tokens: None,
                 limit_field: LimitField::MaxTokens,
                 effort: Some(expected),
+                cache_session: false,
                 fallback: None,
             })
         );
@@ -352,6 +361,7 @@ fn effort_accepts_five_levels_on_non_demo_providers_and_refuses_bad_values() {
                 max_tokens: None,
                 limit_field: LimitField::MaxTokens,
                 effort: Some(expected),
+                cache_session: false,
                 fallback: None,
             })
         );
@@ -389,4 +399,26 @@ fn effort_accepts_five_levels_on_non_demo_providers_and_refuses_bad_values() {
     }
     let error = parsed(json!({"kind": "demo", "effort": "medium"})).unwrap_err();
     assert!(error.contains("unknown"), "{error}");
+}
+
+#[test]
+fn cache_session_is_anthropic_api_boolean_and_keeps_fingerprint_stable() {
+    let off = parsed(anthropic(json!({}))).unwrap();
+    let on = parsed(anthropic(json!({"cache_session": true}))).unwrap();
+    assert_eq!(
+        fingerprint(&providers(off)),
+        fingerprint(&providers(on.clone()))
+    );
+    assert!(on.describe("a").contains("cache session"));
+    assert!(parsed(anthropic(json!({"cache_session": "yes"}))).is_err());
+    assert!(
+        parsed(json!({
+            "kind": "openai-responses",
+            "model": "gpt-x",
+            "endpoint": "https://api.openai.com/v1",
+            "secret": "k",
+            "cache_session": true
+        }))
+        .is_err()
+    );
 }

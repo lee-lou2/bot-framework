@@ -36,6 +36,7 @@ async fn slack_message_ts_and_attachments_load_on_root_and_delegated_children() 
             reaction: None,
         }),
         chain: None,
+        knowledge_scope: None,
     };
     let root = db.store.accept_with(cmd, extras).await.unwrap();
     let parent = db.store.claim().await.unwrap().unwrap();
@@ -99,6 +100,7 @@ async fn slack_message_ts_and_attachments_load_on_root_and_delegated_children() 
             reaction: Some("eyes".into()),
         }),
         chain: None,
+        knowledge_scope: None,
     };
     let react_run = db.store.accept_with(react, react_extras).await.unwrap();
     // Claim resumes parent first; finish parent, then claim reaction run.
@@ -262,4 +264,167 @@ async fn telegram_message_and_reply_ids_persist_inherit_on_delegation_and_ignore
     assert_eq!(claimed_spoof.attempt.run, spoof_run);
     assert!(claimed_spoof.intake.message_id.is_none());
     assert!(claimed_spoof.intake.reply_to_message_id.is_none());
+    assert!(claimed_spoof.intake.knowledge_scope.is_none());
+}
+
+#[tokio::test]
+async fn http_knowledge_scope_persists_inherits_detects_conflicts_and_threads_history() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    db.publish().await;
+
+    // 1) Authenticated HTTP request with `knowledge_scope` + shared connector thread.
+    let mut turn1 = accept_as(
+        "personal",
+        "conn-msg-1",
+        "http:inbox/connector",
+        ConversationKind::Http,
+        "inbox",
+        "What is the shipping fee?",
+    );
+    turn1.event.conversation.thread = Some("room-42".into());
+    let extras1 = AcceptExtras {
+        knowledge_scope: Some("tenant-alpha".into()),
+        ..Default::default()
+    };
+    let root1 = db
+        .store
+        .accept_with(turn1.clone(), extras1.clone())
+        .await
+        .unwrap();
+
+    // Idempotent replay with same scope converges; different scope conflicts.
+    assert_eq!(
+        db.store.accept_with(turn1.clone(), extras1).await.unwrap(),
+        root1
+    );
+    let err = db
+        .store
+        .accept_with(
+            turn1,
+            AcceptExtras {
+                knowledge_scope: Some("tenant-beta".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, bot_core::port::Error::Conflict), "{err:?}");
+
+    // Non-HTTP intake with knowledge_scope is rejected.
+    let cli_req = accept_as(
+        "personal",
+        "cli-bad-scope",
+        OWNER,
+        ConversationKind::Cli,
+        "cli",
+        "hi",
+    );
+    assert!(matches!(
+        db.store
+            .accept_with(
+                cli_req,
+                AcceptExtras {
+                    knowledge_scope: Some("tenant-alpha".into()),
+                    ..Default::default()
+                },
+            )
+            .await,
+        Err(bot_core::port::Error::Invalid)
+    ));
+
+    // Parent & delegated child inherit `knowledge_scope`.
+    let parent = db.store.claim().await.unwrap().unwrap();
+    assert_eq!(parent.attempt.run, root1);
+    assert_eq!(
+        parent.intake.knowledge_scope.as_deref(),
+        Some("tenant-alpha")
+    );
+    let child_id = db
+        .store
+        .delegate(Delegate {
+            parent: parent.attempt.clone(),
+            checked_revision: Revision("r1".into()),
+            step: "del-1".into(),
+            child: AgentId("main/research".into()),
+            instruction: "check policy".into(),
+            scopes: ["run".to_owned()].into(),
+        })
+        .await
+        .unwrap();
+    let child = db.store.claim().await.unwrap().unwrap();
+    assert_eq!(child.attempt.run, child_id);
+    assert_eq!(
+        child.intake.knowledge_scope.as_deref(),
+        Some("tenant-alpha")
+    );
+    db.store
+        .finish(child.attempt, done("3000 KRW"))
+        .await
+        .unwrap();
+
+    let parent_resumed = db.store.claim().await.unwrap().unwrap();
+    db.store
+        .finish(parent_resumed.attempt, done("Shipping is 3000 KRW."))
+        .await
+        .unwrap();
+
+    // 2) Turn 2 on the same `room-42` thread sees Turn 1 history; `room-99` does not.
+    let mut turn2 = accept_as(
+        "personal",
+        "conn-msg-2",
+        "http:inbox/connector",
+        ConversationKind::Http,
+        "inbox",
+        "And return shipping?",
+    );
+    turn2.event.conversation.thread = Some("room-42".into());
+    db.store
+        .accept_with(
+            turn2,
+            AcceptExtras {
+                knowledge_scope: Some("tenant-alpha".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let t2 = db.store.claim().await.unwrap().unwrap();
+    let hist2: Vec<String> = db
+        .store
+        .history(t2.attempt.clone(), 20)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.text)
+        .collect();
+    assert_eq!(
+        hist2,
+        vec!["What is the shipping fee?", "Shipping is 3000 KRW."]
+    );
+    db.store
+        .finish(t2.attempt, done("Free returns."))
+        .await
+        .unwrap();
+
+    let mut other_room = accept_as(
+        "personal",
+        "conn-msg-3",
+        "http:inbox/connector",
+        ConversationKind::Http,
+        "inbox",
+        "Hello",
+    );
+    other_room.event.conversation.thread = Some("room-99".into());
+    db.store.accept(other_room).await.unwrap();
+    let other = db.store.claim().await.unwrap().unwrap();
+    assert!(
+        db.store
+            .history(other.attempt, 20)
+            .await
+            .unwrap()
+            .is_empty(),
+        "different connector thread must stay isolated"
+    );
 }

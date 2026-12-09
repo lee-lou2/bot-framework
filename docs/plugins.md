@@ -104,9 +104,9 @@ Tools performing multiple external writes declare `effects: true` to record step
 
 ## Built-In Tools Exposed to Models
 
-All 15 framework-reserved tool IDs (`delegate`, `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`, `schedule.deliver`, `skill.inspect`, `skill.create`, `skill.update`, `skill.delete`, `mcp.add`, `mcp.remove`) cannot be declared in `tools.yaml`.
+All 18 framework-reserved tool IDs (`delegate`, `tool.search`, `knowledge.search`, `knowledge.read`, `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`, `schedule.deliver`, `skill.inspect`, `skill.create`, `skill.update`, `skill.delete`, `mcp.add`, `mcp.remove`) cannot be declared in `tools.yaml`.
 
-- `anthropic-api`, `openai-api`, and VM CLI runners expose `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, and `schedule.cancel` when within the agent's scope cap, plus `delegate` (`{"agent":"main/research","instruction":"Summarize today's agenda"}`) for agents with direct children. The host uses `schedule.deliver` internally for delivery-draft approval.
+- `anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`, and VM CLI runners expose `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, and `schedule.cancel` when within the agent's scope cap, plus `delegate` (`{"agent":"main/research","instruction":"Summarize today's agenda"}`) for agents with direct children, `tool.search` when deferred tool discovery (`tool_exposure: deferred` or `auto` with >16 skill tools) is active, and `knowledge.search`/`knowledge.read` when a profile or agent `knowledge/knowledge.yaml` configures searchable collections (`indexed_graph`, `decision_tree`, or `synced_source`). The host uses `schedule.deliver` internally for delivery-draft approval.
 - For profile `super_admins` holding the matching scopes, the 6 live-management tools below are also exposed (hidden from non-super-admins; direct calls fail with `not_super_admin`). VM CLI runners (`claude-cli`, `codex-cli`, `agy-cli`) expose dot names as underscores (`memory_share`, `skill_create`); API runners map aliases per request.
 
 | Super-admin tool | Class | Behavior |

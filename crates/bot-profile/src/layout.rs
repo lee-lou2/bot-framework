@@ -47,13 +47,13 @@ pub fn discover(tree: &Tree, limits: &Limits, issues: &mut Issues) -> Layout {
     let mut layout = Layout::default();
     for file in tree.child_files("") {
         match file {
-            "profile.yaml" => {}
+            "profile.yaml" | "guard.yaml" => {}
             "rules.md" => layout.rules = Some(file.to_owned()),
             _ => unknown(
                 issues,
                 "unknown-file",
                 file,
-                "Profile root may only contain profile.yaml and rules.md",
+                "Profile root may only contain profile.yaml, rules.md, and guard.yaml",
             ),
         }
     }
@@ -70,7 +70,7 @@ pub fn discover(tree: &Tree, limits: &Limits, issues: &mut Issues) -> Layout {
             );
         }
     }
-    layout.knowledge = documents(tree, "knowledge", &["md", "txt"], issues);
+    layout.knowledge = knowledge_documents(tree, "knowledge", issues);
     layout.skills = skills(tree, "skills", limits, issues);
     agents(tree, limits, issues, &mut layout);
     layout
@@ -78,6 +78,20 @@ pub fn discover(tree: &Tree, limits: &Limits, issues: &mut Issues) -> Layout {
 
 fn unknown(issues: &mut Issues, code: &'static str, path: &str, hint: &str) {
     issues.error(code, path, format!("Unknown entry. {hint}"));
+}
+
+fn knowledge_documents(tree: &Tree, dir: &str, issues: &mut Issues) -> Vec<String> {
+    if tree.file(&join(dir, "knowledge.yaml")).is_some() {
+        // Declarative knowledge folder (`knowledge.yaml` + `GUIDE.md` + collections): validated & loaded by `HostKnowledge`.
+        let _ = documents(
+            tree,
+            dir,
+            &["md", "txt", "yaml", "yml", "json", "jsonl"],
+            issues,
+        );
+        return Vec::new();
+    }
+    documents(tree, dir, &["md", "txt"], issues)
 }
 
 fn documents(tree: &Tree, dir: &str, exts: &[&str], issues: &mut Issues) -> Vec<String> {
@@ -236,7 +250,7 @@ fn agents(tree: &Tree, limits: &Limits, issues: &mut Issues, layout: &mut Layout
         };
         agent_entries(tree, &dir, &mut agent, issues);
         agent.memory = documents(tree, &join(&dir, "memory"), &["md"], issues);
-        agent.knowledge = documents(tree, &join(&dir, "knowledge"), &["md", "txt"], issues);
+        agent.knowledge = knowledge_documents(tree, &join(&dir, "knowledge"), issues);
         agent.skills = skills(tree, &join(&dir, "skills"), limits, issues);
         let children = join(&dir, "agents");
         for file in tree.child_files(&children) {
@@ -266,11 +280,12 @@ fn agent_entries(tree: &Tree, dir: &str, agent: &mut AgentFiles, issues: &mut Is
             "AGENT.md" => agent.agent_md = path,
             "env.yaml" => agent.env = Some(path),
             "triggers.yaml" => agent.triggers = Some(path),
+            "guard.yaml" => {}
             _ => unknown(
                 issues,
                 "unknown-file",
                 &path,
-                "Agent directory may only contain AGENT.md, env.yaml, and triggers.yaml",
+                "Agent directory may only contain AGENT.md, env.yaml, triggers.yaml, and guard.yaml",
             ),
         }
     }
@@ -383,6 +398,36 @@ mod tests {
             ["knowledge/guide.md", "knowledge/sub/meeting notes.txt"]
         );
         assert_eq!(layout.agents[0].memory, ["agents/main/memory/a.md"]);
+    }
+
+    #[test]
+    fn allows_declarative_knowledge_and_guard_yaml_while_rejecting_unknown_extensions() {
+        let (layout, codes) = run(&[
+            "profile.yaml",
+            "guard.yaml",
+            "knowledge/knowledge.yaml",
+            "knowledge/GUIDE.md",
+            "knowledge/policies/shipping.md",
+            "knowledge/catalog/items.jsonl",
+            "knowledge/trees/faq.json",
+            "agents/main/AGENT.md",
+            "agents/main/guard.yaml",
+            "agents/main/knowledge/knowledge.yaml",
+            "agents/main/knowledge/notes.txt",
+        ]);
+        assert!(codes.is_empty(), "{codes:?}");
+        // Declarative knowledge folders bypass legacy Snapshot.knowledge loading.
+        assert!(layout.knowledge.is_empty());
+        assert!(layout.agents[0].knowledge.is_empty());
+
+        // Unknown file extensions inside a declarative knowledge folder still fail closed.
+        let (_, bad_codes) = run(&[
+            "profile.yaml",
+            "knowledge/knowledge.yaml",
+            "knowledge/dump.csv",
+            "agents/main/AGENT.md",
+        ]);
+        assert_eq!(bad_codes, ["bad-document"]);
     }
 
     #[test]

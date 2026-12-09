@@ -7,6 +7,7 @@ mod deliver;
 mod deliver_commit;
 mod destination;
 mod env;
+mod knowledge;
 mod ledger;
 mod legacy;
 mod limited;
@@ -21,6 +22,7 @@ mod remote;
 mod revision;
 mod schedule;
 mod secret_check;
+mod tool_search;
 mod unrouted;
 mod wake;
 

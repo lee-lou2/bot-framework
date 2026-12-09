@@ -278,6 +278,7 @@ mod tests {
                 knowledge: Vec::new(),
                 memory_seeds: Vec::new(),
                 triggers: Vec::new(),
+                tool_exposure: Default::default(),
             },
         );
         for a in 0..12 {
@@ -338,6 +339,7 @@ mod tests {
                     knowledge: Vec::new(),
                     memory_seeds: Vec::new(),
                     triggers: Vec::new(),
+                    tool_exposure: Default::default(),
                 },
             );
         }

@@ -66,6 +66,7 @@ Because this entrance serves plaintext HTTP, it binds loopback by default; exter
 
 - **Route**: `POST|PUT|PATCH|DELETE|GET /{endpoint-alias}{trigger-path}`.
 - **Required headers**: `Authorization: Bearer <HS256 JWT>` (verifies `iss`, `aud`, `exp`, `nbf`; `alg: HS256` only; key ≥ 32 bytes) and `Idempotency-Key` (reused on retries).
+- **Optional connector headers & claims**: `X-Bot-Thread` (1–128 ASCII `[A-Za-z0-9._:-]`, `400 invalid_thread` if malformed) binds distinct webhook deliveries from an external channel connector to a shared persistent multi-turn conversation thread (omitted defaults to `Idempotency-Key`). An optional HS256-signed `bot_scope` JWT claim carries a host-authenticated per-request knowledge scope (persisted on the root request, inherited by delegated children, included in idempotency conflict detection, and never overriding a static agent `BOT_KNOWLEDGE_SCOPE` env pin).
 - **Routing and auth order**: unregistered aliases return `404` before auth; registered endpoints authenticate before path lookup (`401` with no reason leaked). Auth and intake share one routing table; key cache is scoped by `(profile, binding, revision, secret name)`.
 
 | Response | Condition |

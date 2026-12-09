@@ -219,9 +219,8 @@ async fn both_dialects_record_and_return_a_schedule_beyond_the_time_limit_as_inv
         );
         assert_eq!(api.seen().len(), 2);
         assert!(
-            api.seen()[1].json()["messages"]
-                .to_string()
-                .contains(r#""invalid""#)
+            convo_slot(kind, &api.seen()[1].json()).contains(r#""invalid""#),
+            "{kind:?}"
         );
         assert_eq!(
             w.pg.scalar::<i64>("select count(*) from bot_audit where action = 'call.invalid' and target = 'schedule.create'").await,
@@ -260,10 +259,10 @@ async fn schedule_error_reaches_model(
     let seen = api.seen();
     assert_eq!(seen.len(), 2);
     let body = seen[1].json();
-    let content = &body["messages"].as_array().unwrap().last().unwrap()["content"];
     assert_eq!(
-        content.as_str().or_else(|| content[0]["content"].as_str()),
-        Some(expected)
+        last_tool_output(kind, &body).as_deref(),
+        Some(expected),
+        "{kind:?}"
     );
     assert!(view::marks(&w, &run).await.is_empty());
     assert_eq!(
@@ -432,18 +431,13 @@ async fn both_dialects_approve_the_destination_then_each_draft_and_can_list_and_
         assert_eq!(worker.run_once().await, Some(Outcome::Succeeded));
         let seen = api.seen();
         assert!(
-            seen[before + 1].json()["messages"]
-                .to_string()
-                .contains(&id)
+            convo_slot(kind, &seen[before + 1].json()).contains(&id),
+            "{kind:?}"
         );
         let last = seen.last().unwrap().json();
-        let content = &last["messages"].as_array().unwrap().last().unwrap()["content"];
-        let result = content
-            .as_str()
-            .or_else(|| content[0]["content"].as_str())
-            .unwrap();
+        let result = last_tool_output(kind, &last).unwrap();
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(result).unwrap(),
+            serde_json::from_str::<serde_json::Value>(&result).unwrap(),
             json!({"schedules":[]})
         );
         assert_eq!(

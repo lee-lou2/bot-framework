@@ -66,6 +66,7 @@ Slack 워크스페이스 `receive` 규칙:
 
 - **경로**: `POST|PUT|PATCH|DELETE|GET /{endpoint-alias}{trigger-path}`.
 - **필수 헤더**: `Authorization: Bearer <HS256 JWT>`(`iss`, `aud`, `exp`, `nbf` 검증; `alg: HS256`만 허용; 키 ≥ 32바이트) 및 `Idempotency-Key`(재시도 시 재사용).
+- **선택적 커넥터 헤더 및 클레임**: `X-Bot-Thread`(1–128자 ASCII `[A-Za-z0-9._:-]`, 형식 오류 시 `400 invalid_thread`)는 외부 채널 커넥터의 서로 다른 웹훅 전달을 하나의 지속적 멀티턴 대화 스레드로 묶어 대화 이력을 유지합니다(생략 시 `Idempotency-Key` 사용). 선택적 HS256 서명 JWT 클레임 `bot_scope`는 호스트 인증 요청별 지식 스코프를 전달합니다(루트 요청에 영속 저장되어 위임 자식에 상속되고 멱등 충돌 감지에 포함되며, 에이전트에 정적으로 고정된 `BOT_KNOWLEDGE_SCOPE` 환경 변수를 덮어쓰지 않음).
 - **라우팅 및 인증 순서**: 미등록 별칭은 인증 전에 `404`를 반환합니다. 등록된 엔드포인트는 경로 조회 전에 인증하며 실패 시 사유를 노출하지 않고 `401`을 반환합니다. 인증과 접수는 단일 라우팅 테이블을 공유하고, 키 캐시는 `(profile, binding, revision, secret name)` 단위로 격리됩니다.
 
 | 응답 | 조건 |

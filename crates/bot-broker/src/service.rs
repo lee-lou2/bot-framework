@@ -12,6 +12,7 @@ mod decide;
 mod deliver;
 mod exec;
 mod gate;
+mod knowledge;
 mod manage;
 pub(crate) mod memory;
 pub(crate) mod pass;
@@ -22,6 +23,7 @@ pub(crate) mod share;
 mod site;
 #[cfg(test)]
 mod tests;
+mod tool_search;
 mod wake;
 
 use crate::{
@@ -32,6 +34,7 @@ use crate::{
 use bot_core::{
     command::*,
     id::*,
+    knowledge::KnowledgePort,
     ledger::CallLedger,
     manage::ProfileManager,
     memory::Embedder,
@@ -84,6 +87,8 @@ pub struct BrokerService {
     manager: Option<Arc<dyn ProfileManager>>,
     /// Optional host embedding provider for `memory.search` and `memory.save`; absent falls back to lexical.
     embedder: Option<Arc<dyn Embedder>>,
+    /// Optional declarative knowledge port for built-in `knowledge.search` and `knowledge.read`.
+    knowledge: Option<Arc<dyn KnowledgePort>>,
 }
 
 impl BrokerService {
@@ -98,7 +103,13 @@ impl BrokerService {
             routes: None,
             manager: None,
             embedder: None,
+            knowledge: None,
         }
+    }
+
+    pub fn with_knowledge(mut self, knowledge: Arc<dyn KnowledgePort>) -> Self {
+        self.knowledge = Some(knowledge);
+        self
     }
 
     pub fn with_embedder(mut self, embedder: Arc<dyn Embedder>) -> Self {

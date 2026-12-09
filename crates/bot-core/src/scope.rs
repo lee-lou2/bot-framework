@@ -172,6 +172,7 @@ mod tests {
             knowledge: Vec::new(),
             memory_seeds: Vec::new(),
             triggers: Vec::new(),
+            tool_exposure: Default::default(),
         }
     }
 

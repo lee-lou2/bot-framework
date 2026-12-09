@@ -5,7 +5,7 @@
 //! | Category | Modules |
 //! |---|---|
 //! | Data vocabulary | `id`, `command`, `state`, `profile`, `identity`, `grant`, `pass`, `mcp`, `install`, `attachments`, `builtin`, `memory` |
-//! | Port traits | `port` (core), `auth` (`AuthResolver`, `CredentialStore`), `active`, `ledger`, `intake`, `schedule`, `manage`, `admin`, `trace`, `issue`, `sandbox` (model VM), `memory` (`Embedder`, `MemoryJudge`) |
+//! | Port traits | `port` (core), `auth` (`AuthResolver`, `CredentialStore`), `active`, `ledger`, `intake`, `schedule`, `manage`, `admin`, `trace`, `issue`, `sandbox` (model VM), `memory` (`Embedder`, `MemoryJudge`), `knowledge` (`KnowledgePort`), `guard` (`GuardPort`) |
 //! | Adapter contracts | `slack`, `cards` (owner-DM approval cards), `api` (OpenAI-compatible ingress), `cli` (VM model CLI invocation, not CLI ingress) |
 //! | Bit-exact algorithms | `cron`, `canon` (RFC 8785), `json` (strict parser), `scope`, `random`, `redact` |
 //!
@@ -23,12 +23,14 @@ pub mod cli;
 pub mod command;
 pub mod cron;
 pub mod grant;
+pub mod guard;
 pub mod id;
 pub mod identity;
 pub mod install;
 pub mod intake;
 pub mod issue;
 pub mod json;
+pub mod knowledge;
 pub mod ledger;
 pub mod manage;
 pub mod mcp;

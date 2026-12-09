@@ -1,7 +1,12 @@
 //! Shared request-building and strict response-parsing helpers for Anthropic and OpenAI-compatible wire dialects.
 
 mod anthropic;
+mod gemini;
 mod openai;
+mod responses;
+mod sse;
+
+pub use gemini::valid_model_segment as valid_gemini_model;
 
 use super::{names::NameTable, runner::ApiSettings, transport::Header};
 use crate::model::{
@@ -20,6 +25,10 @@ pub enum ApiKind {
     Anthropic,
     /// `POST {endpoint}/chat/completions` (OpenAI-compatible; `endpoint` includes `/v1`).
     OpenAi,
+    /// `POST {endpoint}/responses` (OpenAI Responses API; `endpoint` includes `/v1`).
+    OpenAiResponses,
+    /// `POST {endpoint}/v1beta/models/{model}:generateContent` (Google Gemini Native API).
+    Gemini,
 }
 
 pub(crate) struct Built {
@@ -28,10 +37,12 @@ pub(crate) struct Built {
 }
 
 impl ApiKind {
-    pub(crate) fn path(self) -> &'static str {
+    pub(crate) fn path(self, model: &str) -> String {
         match self {
-            ApiKind::Anthropic => anthropic::PATH,
-            ApiKind::OpenAi => openai::PATH,
+            ApiKind::Anthropic => anthropic::PATH.to_owned(),
+            ApiKind::OpenAi => openai::PATH.to_owned(),
+            ApiKind::OpenAiResponses => responses::PATH.to_owned(),
+            ApiKind::Gemini => gemini::path_for(model),
         }
     }
 
@@ -44,6 +55,8 @@ impl ApiKind {
         let fixed = match self {
             ApiKind::Anthropic => anthropic::base_headers(),
             ApiKind::OpenAi => openai::base_headers(),
+            ApiKind::OpenAiResponses => responses::base_headers(),
+            ApiKind::Gemini => gemini::base_headers(),
         };
         let built = match (mode, key) {
             (Some(mode), Some(key)) => {
@@ -68,6 +81,8 @@ impl ApiKind {
         match self {
             ApiKind::Anthropic => anthropic::build(settings, request),
             ApiKind::OpenAi => openai::build(settings, request),
+            ApiKind::OpenAiResponses => responses::build(settings, request),
+            ApiKind::Gemini => gemini::build(settings, request),
         }
     }
 
@@ -80,6 +95,13 @@ impl ApiKind {
         names: &NameTable,
     ) -> Result<ModelStep, ModelError> {
         let text = std::str::from_utf8(body).map_err(|_| invalid())?;
+        match self {
+            ApiKind::OpenAiResponses => {
+                return responses::parse_body(settings, text, request, names);
+            }
+            ApiKind::Gemini => return gemini::parse_body(settings, text, request, names),
+            ApiKind::Anthropic | ApiKind::OpenAi => {}
+        }
         let value: Value = serde_json::from_str(text).map_err(|_| invalid())?;
         if bot_core::json::parse(text).is_none() {
             return Err(if self.has_tool_calls(&value) {
@@ -91,6 +113,7 @@ impl ApiKind {
         match self {
             ApiKind::Anthropic => anthropic::parse(settings, &value, request, names),
             ApiKind::OpenAi => openai::parse(settings, &value, request, names),
+            ApiKind::OpenAiResponses | ApiKind::Gemini => unreachable!(),
         }
     }
 
@@ -110,6 +133,7 @@ impl ApiKind {
                 .pointer("/choices/0/message/tool_calls")
                 .and_then(Value::as_array)
                 .is_some_and(|calls| !calls.is_empty()),
+            ApiKind::OpenAiResponses | ApiKind::Gemini => false,
         }
     }
 }

@@ -106,10 +106,10 @@ pub(crate) async fn load(tx: &mut Tx<'_>, profile: &str, id: &str) -> R<RunConte
                 x.reply_transport as root_reply_transport, q.request as root_request,
                 q.api_endpoint as root_api_endpoint, q.api_model as root_api_model,
                 q.http_method as root_http_method, q.http_path as root_http_path,
-                q.slack_key as root_slack_key
+                q.slack_key as root_slack_key, q.knowledge_scope as root_knowledge_scope
          from bot_runs r join bot_runs x on x.profile = r.profile and x.id = r.root
               left join lateral (
-                  select request, api_endpoint, api_model, http_method, http_path, slack_key
+                  select request, api_endpoint, api_model, http_method, http_path, slack_key, knowledge_scope
                   from bot_requests
                   where profile = x.profile and run = x.id
                   order by created_ms asc
@@ -162,6 +162,7 @@ pub(crate) async fn load(tx: &mut Tx<'_>, profile: &str, id: &str) -> R<RunConte
         },
         message_id,
         reply_to_message_id,
+        knowledge_scope: r.get("root_knowledge_scope"),
     };
     let own_attachments: Vec<String> = r.get("attachments");
     let attachments = if own_attachments.is_empty() {

@@ -41,6 +41,7 @@ fn agent(parent: Option<&str>, skills: bool) -> Agent {
         knowledge: vec![],
         memory_seeds: vec![],
         triggers: vec![],
+        tool_exposure: Default::default(),
     };
     if skills {
         agent.skills.insert(
@@ -441,11 +442,29 @@ pub(super) fn rig_with_relays(model: Arc<dyn ModelRunner>, relays: Arc<dyn Relay
     rig_full(Arc::new(SingleModel(model)), config(), relays)
 }
 
+pub(super) fn rig_snapshot(snap: Snapshot, model: Arc<dyn ModelRunner>) -> Rig {
+    rig_custom(
+        snap,
+        Arc::new(SingleModel(model)),
+        config(),
+        Arc::new(NoRelays),
+    )
+}
+
 pub(super) fn rig_models(models: Arc<dyn Models>, cfg: WorkerConfig) -> Rig {
-    rig_full(models, cfg, Arc::new(NoRelays))
+    rig_custom(snapshot(), models, cfg, Arc::new(NoRelays))
 }
 
 fn rig_full(models: Arc<dyn Models>, cfg: WorkerConfig, relays: Arc<dyn Relays>) -> Rig {
+    rig_custom(snapshot(), models, cfg, relays)
+}
+
+fn rig_custom(
+    snap: Snapshot,
+    models: Arc<dyn Models>,
+    cfg: WorkerConfig,
+    relays: Arc<dyn Relays>,
+) -> Rig {
     let runs = FakeRuns::new();
     let broker = Arc::new(FakeBroker {
         script: Mutex::new(VecDeque::new()),
@@ -455,7 +474,7 @@ fn rig_full(models: Arc<dyn Models>, cfg: WorkerConfig, relays: Arc<dyn Relays>)
     let delegation = Arc::new(FakeDelegation::default());
     let memory = Arc::new(FakeMemory::default());
     let gateway = Arc::new(FakeGateway::default());
-    let catalog = FakeCatalog::new(snapshot());
+    let catalog = FakeCatalog::new(snap);
     let ledger = Arc::new(FakeLedger {
         runs: Some(runs.clone()),
         ..FakeLedger::default()

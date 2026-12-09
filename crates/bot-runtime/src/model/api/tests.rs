@@ -82,6 +82,7 @@ pub(super) fn settings(kind: ApiKind) -> ApiSettings {
         max_tokens: None,
         limit_field: Default::default(),
         effort: None,
+        cache_session: false,
     }
 }
 

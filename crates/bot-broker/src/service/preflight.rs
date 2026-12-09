@@ -90,6 +90,12 @@ impl Preflight for BrokerService {
             if tool.0 == SHARE_TOOL {
                 return Ok(share::judged(&args));
             }
+            if tool.0 == bot_core::builtin::TOOL_SEARCH_TOOL {
+                return Ok(super::tool_search::judged(&args));
+            }
+            if super::knowledge::is_builtin(&tool.0) {
+                return Ok(super::knowledge::judged(&tool.0, &args));
+            }
             if memory::is_builtin(&tool.0) {
                 return Ok(memory::judged(&tool.0, &args));
             }

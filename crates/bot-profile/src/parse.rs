@@ -30,6 +30,8 @@ pub struct ParsedAgent {
     pub description: Option<String>,
     /// Read-only built-in tools declared in this AGENT.md (not inherited).
     pub builtin: BTreeSet<Builtin>,
+    /// Tool schema exposure mode declared in this AGENT.md (not inherited).
+    pub tool_exposure: bot_core::profile::ToolExposure,
     pub part: String,
     pub env: BTreeMap<String, String>,
     pub skills: Vec<Arc<Skill>>,
@@ -425,6 +427,17 @@ fn agent(
                 .collect()
         })
         .unwrap_or_default();
+    let tool_exposure = parsed
+        .meta
+        .as_ref()
+        .and_then(|m| m.get("tool_exposure"))
+        .and_then(Value::as_str)
+        .map(|mode| match mode {
+            "deferred" => bot_core::profile::ToolExposure::Deferred,
+            "auto" => bot_core::profile::ToolExposure::Auto,
+            _ => bot_core::profile::ToolExposure::Direct,
+        })
+        .unwrap_or_default();
     let env = files
         .env
         .as_deref()
@@ -442,6 +455,7 @@ fn agent(
         model,
         description,
         builtin,
+        tool_exposure,
         env,
         skills: skills(
             tree,

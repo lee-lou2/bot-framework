@@ -72,7 +72,7 @@ VM CLI 모드(`claude-cli`, `codex-cli`, `agy-cli`)에서 워커는 공유 앵�
 
 ### 모델 러너 선택
 
-일반 대화와 브로커 도구 호출에는 기본적으로 직접 API 러너(`anthropic-api`, `openai-api`)를 사용하세요. CLI 에이전트 하니스가 필요하거나(또는 에이전트가 격리된 `/bot` 파일 읽기를 위해 `builtin: [read]`를 선언한 `claude-cli`인 경우) Apple `container` VM 기반 CLI 러너(`claude-cli`, `codex-cli`, `agy-cli`)를 사용합니다.
+일반 대화와 브로커 도구 호출에는 기본적으로 직접 API 러너(`anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`)를 사용하세요. CLI 에이전트 하니스가 필요하거나(또는 에이전트가 격리된 `/bot` 파일 읽기를 위해 `builtin: [read]`를 선언한 `claude-cli`인 경우) Apple `container` VM 기반 CLI 러너(`claude-cli`, `codex-cli`, `agy-cli`)를 사용합니다.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../diagrams/model-execution-paths-dark.svg">
@@ -82,7 +82,7 @@ VM CLI 모드(`claude-cli`, `codex-cli`, `agy-cli`)에서 워커는 공유 앵�
 
 | 러너 | 워커 호스트 | 모델 프로세스 | 프로바이더 키 처리 | 사용 가능한 내장 도구 |
 |---|---|---|---|---|
-| `anthropic-api`, `openai-api` | Linux, macOS | 없음 — 워커가 VM 없이 업스트림 HTTP API를 직접 호출합니다. | 요청 전송 직전에 `SecretStore`에서 읽어 요청 헤더에 첨부합니다. 루프백 엔드포인트에서만 생략할 수 있습니다. | 스코프 제한 `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`; 슈퍼 관리자 전용 `skill.inspect`, `skill.create`, `skill.update`, `skill.delete`, `mcp.add`, `mcp.remove`; 직계 자식용 `delegate`. 파일 내장 도구를 선언하면 `unsupported_builtin`으로 영구 실패합니다. |
+| `anthropic-api`, `openai-api`, `openai-responses`, `gemini-api` | Linux, macOS | 없음 — 워커가 VM 없이 업스트림 HTTP API를 직접 호출합니다. | 요청 전송 직전에 `SecretStore`에서 읽어 요청 헤더에 첨부합니다. 루프백 엔드포인트에서만 생략할 수 있습니다. | 스코프 제한 `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`; 슈퍼 관리자 전용 `skill.inspect`, `skill.create`, `skill.update`, `skill.delete`, `mcp.add`, `mcp.remove`; 직계 자식용 `delegate`; `tool_exposure` 지연 모드 시 `tool.search`; 프로필 또는 에이전트의 `knowledge/knowledge.yaml`에 검색 가능한 컬렉션이 선언된 경우 `knowledge.search`와 `knowledge.read`. 파일 내장 도구를 선언하면 `unsupported_builtin`으로 영구 실패합니다. |
 | `claude-cli` | Apple `container`가 설치된 macOS | 브로커 릴레이에 연결된 일회용 VM에서 Claude Code를 실행합니다. | 호스트 브로커의 모델 프록시만 읽으며, VM에는 세션 토큰만 전달합니다. | 위 모든 도구에 더해, 프로필이 허용한 경우 격리 기반 `read`를 사용할 수 있습니다. |
 | `codex-cli`, `agy-cli` | Apple `container`가 설치된 macOS | 브로커 릴레이에 연결된 일회용 VM에서 Codex CLI 또는 Antigravity CLI를 실행합니다. | 호스트 브로커의 모델 프록시만 읽으며, VM에는 세션 토큰만 전달합니다. | 위 모든 브로커 도구. 파일 내장 도구(`read`, `grep`, `glob`)를 선언하면 `unsupported_builtin`으로 실패합니다. |
 
@@ -92,9 +92,10 @@ VM CLI 모드(`claude-cli`, `codex-cli`, `agy-cli`)에서 워커는 공유 앵�
 
 단계별(staged) 워커는 각 턴에서 계획된 도구 호출을 저장합니다. 호출 중 하나가 승인을 대기하면 재개 시 동일한 계획을 재생하고, 실행 전 거부는 호출 ID 기준으로 재생합니다. 위임 외의 도구는 CLI 프런트와 같은 `Broker::call` 게이트를 통과합니다. 긴 도구 결과는 JSON 구조(`"isError"`, `"structuredContent"`와 꼬리 오류 로그)를 보존하는 60/40 앞뒤 절단으로 `8,000`자 이내로 제한하고, 과거 대화 턴은 턴당 24 KiB 앞뒤 상한을 두며(퇴출 시 고아 선두 assistant 턴 제거), `context_limit` 오류 시 저장된 체크포인트를 변경하지 않고 이전 교환만 메모리에서 1회 압축해 재시도합니다. ([신뢰성](reliability.md))
 
-- **엔드포인트 및 파라미터:** `anthropic-api`는 `POST {endpoint}/v1/messages`(Anthropic Messages)로 요청하며 최대 3개의 `cache_control: {"type":"ephemeral"}` 프롬프트 캐시 지점(도구 정의 끝, 동적 `## Reference Documents`/`## Request Context`/`## Current Time` 앞의 정적 시스템 접두사, 멀티턴 교환 이력)을 설정하고 MCP `"isError": true`를 `tool_result.is_error`로 전달합니다. `openai-api`는 `POST {endpoint}/chat/completions`(`endpoint`에 `/v1` 포함; OpenAI, Gemini 호환, Ollama, vLLM 지원)로 요청합니다. 예: `{"kind":"anthropic-api","model":"<upstream-id>","endpoint":"https://api.anthropic.com","secret":"<secret-name>","max_tokens":4096,"effort":"medium"}`.
+- **엔드포인트 및 파라미터:** `anthropic-api`는 `POST {endpoint}/v1/messages`(Anthropic Messages)로 요청하며 최대 3개의 `cache_control: {"type":"ephemeral"}` 프롬프트 캐시 지점(도구 정의 끝, 동적 `## Reference Documents`/`## Request Context`/`## Current Time` 앞의 정적 시스템 접두사, 멀티턴 교환 이력)을 설정하고 MCP `"isError": true`를 `tool_result.is_error`로 전달합니다. `openai-api`는 `POST {endpoint}/chat/completions`(`endpoint`에 `/v1` 포함; OpenAI, Gemini 호환, Ollama, vLLM 지원)로 요청합니다. `openai-responses`는 `POST {endpoint}/responses`(`endpoint`에 `/v1` 포함; `store: false`, `stream: true`, `instructions`, 암호화된 `reasoning` 연속성을 전송하며 SSE와 JSON 응답을 모두 파싱)로 요청합니다. `gemini-api`는 `POST {endpoint}/v1beta/models/{model}:generateContent`(정적 시크릿은 `x-goog-api-key`, 관리형 자격 증명은 `Bearer`, `thoughtSignature` 보존, JSON 및 SSE 응답 파싱)로 요청합니다. 예: `{"kind":"anthropic-api","model":"<upstream-id>","endpoint":"https://api.anthropic.com","secret":"<secret-name>","max_tokens":4096,"effort":"medium"}`.
   - 출력 상한: `max_tokens`, 또는 `openai-api`에서는 `max_completion_tokens`(둘 중 최대 하나만 지정; 그대로 전송하므로 최신 OpenAI 모델은 `max_completion_tokens`, 호환 서버는 `max_tokens`를 사용 가능).
-  - 선택적 `effort`(`low`, `medium`, `high`, `xhigh`, `max`): `anthropic-api`에서는 `output_config.effort`, `openai-api`에서는 `reasoning_effort`로 매핑되며 미설정 시 생략됩니다.
+  - 선택적 `effort`(`low`, `medium`, `high`, `xhigh`, `max`): `anthropic-api`에서는 `output_config.effort`, `openai-api`에서는 `reasoning_effort`, `openai-responses`에서는 `reasoning.effort`, `gemini-api`에서는 `generationConfig.thinkingConfig`로 매핑되며 미설정 시 생략됩니다.
+  - 선택적 `cache_session`(`anthropic-api` 불리언, 기본 `false`): 프로바이더 지문과 프로필 ID의 해시로 결정론적 무-PII `metadata.user_id`를 전송해 풀링 프록시에서도 업스트림 KV 캐시 친화도를 유지하며 활성화 지문에는 영향을 주지 않습니다.
 - **대상 주소 및 구버전 리비전 가드:** `https`만 허용되며, 루프백 IP 리터럴(`127.0.0.0/8`, `::1`, 예: 로컬 Ollama)에 한해 `http`를 허용합니다. 호스트명 `localhost`, 사설 LAN `http`, 임베드된 자격 증명(`user@`), 쿼리, 프래그먼트는 설정 로드 시 거부되며, `secret`은 루프백에서만 선택 사항입니다. 프로바이더 `kind`, `model`, 전체 기본 `endpoint`, `secret` 이름은 활성화 지문에 포함됩니다(`max_tokens`, `max_completion_tokens`, `effort`는 미포함). 워커는 시크릿을 읽기 전과 전송 직전 **두 번** 스토어에서 활성 리비전을 검증합니다(프록시 경로의 `GuardedUpstream`과 동일하며 I/O 중 가드를 점유하지 않음). 구버전 워커는 읽은 키를 폐기하고 전송을 건너뛰며 일시적 오류 `stale_worker`를 보고해 큐가 깔끔하게 재할당하도록 합니다.
 - **전송 및 유출 방지:** 리다이렉트, 숨은 재시도, 커넥션 풀링은 비활성화되어 있으며 연결·전체(`Limits::total`)·응답 본문 제한과 취소 중단이 적용됩니다. 요청 시크릿이 업스트림 응답 어디에든(원본 또는 이스케이프 해제 형태 — 최종 텍스트, 동반 텍스트, 인자, 프로바이더 상태) 나타나면 아무것도 체크포인트하거나 브로커로 보내지 않고 `secret_in_response`로 실패합니다.
 - **오류 분류 (러너 내부 재시도 없음; 워커 정책이 결정):**
@@ -179,13 +180,15 @@ flowchart LR
 | 크레이트 | 책임 | 내부 런타임 의존성 |
 |---|---|---|
 | `bot-core` | 공통 ID, 상태 타입, 포트 트레이트, 내장 도구 테이블, 결정적 알고리즘 | 없음 |
+| `bot-guard` | 독립 결정론 L1 하드 가드레일(우회 정규화, 논스 봉투, PII·시크릿 마스킹, 신뢰 코퍼스 사실 검증, 선언형 정책 규칙, 페일클로즈 복구) | 없음 |
+| `bot-knowledge` | 독립 선언형 폴더·가이드 지식 커널(`inline_cached`, SQLite `indexed_graph` FTS5 + 1–2홉 관계 확장, `decision_tree`, `synced_source`, 스코프 격리, 권한 우선순위) | 없음 |
 | `bot-profile` | 프로필 탐색, 검증, 번들 패킹, 리비전 생성 | `bot-core` |
 | `bot-store` | PostgreSQL 큐, 하이브리드 `f16` 메모리, 호출/이펙트 원장, 승인, 아웃박스, 감사 체인 | `bot-core` |
-| `bot-runtime` | 워커 루프, 스케줄러, 위임, 임베딩·메모리 판단기, 직접 API(`anthropic-api`, `openai-api`) 및 Apple `container` VM CLI 러너 | `bot-core` |
+| `bot-runtime` | 워커 루프, 스케줄러, 위임, 임베딩·메모리 판단기, 직접 API(`anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`) 및 Apple `container` VM CLI 러너 | `bot-core` |
 | `bot-broker` | 도구 권한 검증, 승인, 모델 프록시, VM 릴레이, `srt` 샌드박스 MCP 러너 | `bot-core` |
 | `bot-gateway` | CLI, Slack, HTTP(OpenAI 호환) 접수 및 아웃박스 전달 | `bot-core` |
 | `bot-admin` | Admin API/UI 및 OTLP 트레이스/로그 + Sentry 호환 이슈 익스포터(모든 역할에서 사용) | `bot-core` |
-| `bot-cli` | `bot` 바이너리, 호스트 설정, `SecretStore` 구현, 역할 배선 | 위 7개 전체 |
+| `bot-cli` | `bot` 바이너리, 호스트 설정, `SecretStore` 구현, 역할 배선 | 위 9개 전체 |
 
 중간 6개 크레이트는 런타임 `[dependencies]`에서 서로 의존하지 않습니다(통합 테스트용 `[dev-dependencies]`에서만 동료 크레이트와 `testing` 테스트 더블을 연결). 공통 상위 트레이트가 없는 두 개의 독립된 샌드박스 포트가 존재합니다. `ContainerSandbox`는 모델 VM용 `bot_core::sandbox::Sandbox<ModelSpec>`을 구현하고, `SrtSandbox`는 MCP 도구용 `bot_broker::sandbox::Sandbox`를 구현하며, `bot-cli`가 각 어댑터를 독립적으로 주입합니다.
 

@@ -227,6 +227,15 @@ pub const DELIVER_TOOL: &str = "schedule.deliver";
 pub const DELEGATE_TOOL: &str = "delegate";
 pub const DELEGATE_DESCRIPTION: &str =
     "Delegate work to a direct child agent and receive its result.";
+pub const TOOL_SEARCH_TOOL: &str = "tool.search";
+pub const TOOL_SEARCH_DESCRIPTION: &str = "Search available deferred tools by keyword or description. Matching tools become callable on the next turn.";
+pub const TOOL_SEARCH_SCHEMA: &str = r#"{"additionalProperties":false,"properties":{"limit":{"maximum":20,"minimum":1,"type":"integer"},"query":{"maxLength":512,"minLength":1,"type":"string"}},"required":["query"],"type":"object"}"#;
+pub const KNOWLEDGE_SEARCH_TOOL: &str = "knowledge.search";
+pub const KNOWLEDGE_SEARCH_DESCRIPTION: &str = "Search profile knowledge collections (policies, products, FAQs, synced docs) with temporal validity, scope isolation, and governing relation context.";
+pub const KNOWLEDGE_SEARCH_SCHEMA: &str = r#"{"additionalProperties":false,"properties":{"as_of_date":{"description":"Optional YYYY-MM-DD date override; omit to use today's profile date.","maxLength":10,"minLength":10,"type":"string"},"category":{"description":"Optional exact document category filter; omit unless you know the exact category name. Never pass store or tenant IDs here.","maxLength":128,"minLength":1,"type":"string"},"kind":{"description":"Optional exact document kind filter; omit for broad search.","maxLength":64,"minLength":1,"type":"string"},"limit":{"description":"Optional max hits (1..20); omit for default 8.","maximum":20,"minimum":1,"type":"integer"},"query":{"description":"Short keyword or natural-language search query.","maxLength":1024,"minLength":1,"type":"string"}},"required":["query"],"type":"object"}"#;
+pub const KNOWLEDGE_READ_TOOL: &str = "knowledge.read";
+pub const KNOWLEDGE_READ_DESCRIPTION: &str = "Read one full knowledge document by ID, SKU, or alias at an optional YYYY-MM-DD date, including governing overrides and related references.";
+pub const KNOWLEDGE_READ_SCHEMA: &str = r#"{"additionalProperties":false,"properties":{"as_of_date":{"description":"Optional YYYY-MM-DD date override; omit to use today's profile date.","maxLength":10,"minLength":10,"type":"string"},"collection":{"description":"Optional exact collection ID; omit unless disambiguating.","maxLength":128,"minLength":1,"type":"string"},"doc_id":{"description":"Document ID, SKU, or exact alias to read.","maxLength":256,"minLength":1,"type":"string"}},"required":["doc_id"],"type":"object"}"#;
 
 pub fn delegate_schema<'a>(children: impl IntoIterator<Item = &'a AgentId>) -> Value {
     let ids: Vec<&str> = children.into_iter().map(|id| id.0.as_str()).collect();
@@ -242,7 +251,14 @@ pub fn delegate_schema<'a>(children: impl IntoIterator<Item = &'a AgentId>) -> V
 }
 
 pub fn reserved(id: &str) -> bool {
-    matches!(id, DELIVER_TOOL | DELEGATE_TOOL) || MODEL_TOOLS.iter().any(|tool| id == tool.id)
+    matches!(
+        id,
+        DELIVER_TOOL
+            | DELEGATE_TOOL
+            | TOOL_SEARCH_TOOL
+            | KNOWLEDGE_SEARCH_TOOL
+            | KNOWLEDGE_READ_TOOL
+    ) || MODEL_TOOLS.iter().any(|tool| id == tool.id)
 }
 
 /// Body kind redacted in storage and re-verified against the approval fingerprint in the admin API.

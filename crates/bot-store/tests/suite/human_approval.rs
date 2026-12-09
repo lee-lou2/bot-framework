@@ -88,6 +88,7 @@ async fn a_redelivered_event_and_a_reused_evidence_cannot_approve_twice() {
             AcceptExtras {
                 source: Some(source("Ev1", "1.1")),
                 chain: Some(chain("confirm")),
+                knowledge_scope: None,
             },
         )
         .await
@@ -105,6 +106,7 @@ async fn a_redelivered_event_and_a_reused_evidence_cannot_approve_twice() {
             AcceptExtras {
                 source: Some(source("Ev1", "1.1")),
                 chain: Some(chain("confirm")),
+                knowledge_scope: None,
             },
         )
         .await
@@ -265,6 +267,7 @@ async fn evidence_is_only_made_from_an_authenticated_human_direct_tool_event_wit
         AcceptExtras {
             source: Some(source("Ev-b", "1.1")),
             chain: None,
+            knowledge_scope: None,
         },
     )
     .await;
@@ -275,6 +278,7 @@ async fn evidence_is_only_made_from_an_authenticated_human_direct_tool_event_wit
             AcceptExtras {
                 source: Some(source("Ev-c", "1.1")),
                 chain: Some(chain("confirm")),
+                knowledge_scope: None,
             },
         )
         .await;
@@ -291,6 +295,7 @@ async fn evidence_is_only_made_from_an_authenticated_human_direct_tool_event_wit
             AcceptExtras {
                 source: Some(source("Ev-d", "1.1")),
                 chain: Some(chain("confirm")),
+                knowledge_scope: None,
             },
         )
         .await;
@@ -310,6 +315,7 @@ async fn evidence_is_only_made_from_an_authenticated_human_direct_tool_event_wit
             AcceptExtras {
                 source: Some(source("Ev-e", "1.1")),
                 chain: Some(mismatched),
+                knowledge_scope: None,
             },
         )
         .await;
@@ -330,6 +336,7 @@ async fn evidence_is_only_made_from_an_authenticated_human_direct_tool_event_wit
         AcceptExtras {
             source: Some(source("Ev-f", "1.1")),
             chain: Some(chain("confirm")),
+            knowledge_scope: None,
         },
     )
     .await;

@@ -257,3 +257,50 @@ fn managed_provider_auth_binds_authority_distinct_from_static_secrets() {
     assert_ne!(api_secret, api_oauth);
     assert_ne!(api_oauth, api_sa);
 }
+
+#[test]
+fn openai_responses_and_gemini_api_kinds_have_distinct_stable_fingerprint_tags() {
+    let responses = print(json!({"a": {
+        "kind": "openai-responses",
+        "model": "gpt-x",
+        "endpoint": "https://api.openai.com/v1",
+        "secret": "openai-key"
+    }}));
+    let gemini = print(json!({"a": {
+        "kind": "gemini-api",
+        "model": "gemini-4-neon",
+        "endpoint": "https://generativelanguage.googleapis.com",
+        "secret": "gemini-key"
+    }}));
+    assert_ne!(responses, print(json!({"a": openai()})));
+    assert_ne!(responses, gemini);
+    assert_ne!(gemini, print(json!({"a": agy()})));
+    // Effort and max_tokens remain operational tuning and must not alter activation fingerprints.
+    let responses_tuned = print(json!({"a": {
+        "kind": "openai-responses",
+        "model": "gpt-x",
+        "endpoint": "https://api.openai.com/v1",
+        "secret": "openai-key",
+        "max_tokens": 8192,
+        "effort": "high"
+    }}));
+    let gemini_tuned = print(json!({"a": {
+        "kind": "gemini-api",
+        "model": "gemini-4-neon",
+        "endpoint": "https://generativelanguage.googleapis.com",
+        "secret": "gemini-key",
+        "max_tokens": 8192,
+        "effort": "low"
+    }}));
+    assert_eq!(responses, responses_tuned);
+    assert_eq!(gemini, gemini_tuned);
+    assert!(
+        parse_providers(&json!({"a": {
+            "kind": "gemini-api",
+            "model": "../evil",
+            "endpoint": "https://generativelanguage.googleapis.com",
+            "secret": "gemini-key"
+        }}))
+        .is_err()
+    );
+}

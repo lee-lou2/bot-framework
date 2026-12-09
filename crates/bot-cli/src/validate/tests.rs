@@ -279,3 +279,76 @@ async fn the_same_key_value_in_two_profiles_is_caught_too() {
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(!problems[0].contains(value), "{problems:?}");
 }
+
+#[tokio::test]
+async fn real_profile_with_declarative_knowledge_and_guard_yaml_passes_full_validate() {
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = dir.path().join("profiles");
+    let p = profiles.join("personal");
+    std::fs::create_dir_all(p.join("knowledge/policies")).unwrap();
+    std::fs::create_dir_all(p.join("agents/main")).unwrap();
+    std::fs::write(
+        p.join("profile.yaml"),
+        r#"version: 1
+id: personal
+timezone: Asia/Seoul
+model: assistant
+roles:
+  owner: [run]
+members:
+  - {identity: "local:owner", roles: [owner]}
+bindings:
+  - {id: desk, adapter: cli, account: owner, agent: main}
+secrets: []
+policy:
+  scopes: [run]
+  approve: []
+"#,
+    )
+    .unwrap();
+    std::fs::write(p.join("agents/main/AGENT.md"), "Help customers politely.\n").unwrap();
+    std::fs::write(
+        p.join("guard.yaml"),
+        "strip_mild_markdown: true\nfallback_message: \"Checking shortly.\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        p.join("agents/main/guard.yaml"),
+        "strip_mild_markdown: true\nstructure:\n  max_bubbles: 2\n",
+    )
+    .unwrap();
+    std::fs::write(p.join("knowledge/GUIDE.md"), "Check policies first.\n").unwrap();
+    std::fs::write(
+        p.join("knowledge/knowledge.yaml"),
+        r#"version: 1
+guide_path: GUIDE.md
+collections:
+  - id: policies
+    path: policies
+    strategy: inline_cached
+    authority: policy
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        p.join("knowledge/policies/shipping.md"),
+        "---\nid: policy/shipping\ntitle: Shipping\nstatus: active\n---\nStandard fee is 3000 KRW.\n",
+    )
+    .unwrap();
+
+    let profiles_str = profiles.to_string_lossy().into_owned();
+    let settings = Settings::read(&|key| match key {
+        "BOT_PROFILES" => Some(profiles_str.clone()),
+        _ => None,
+    })
+    .unwrap();
+    // Must pass `bot-profile` layout discovery + `HostKnowledge::validate` + `HostGuard::load`.
+    run(&settings)
+        .await
+        .expect("valid profile with knowledge.yaml & guard.yaml");
+
+    // Corrupting guard.yaml must fail offline validation.
+    std::fs::write(p.join("guard.yaml"), "strip_mild_markdown: [not-a-bool]\n").unwrap();
+    let err = run(&settings).await.unwrap_err();
+    assert!(err.contains("guard.yaml"), "{err}");
+}

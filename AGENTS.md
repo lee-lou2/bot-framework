@@ -37,6 +37,8 @@ Rust workspace that runs bots from declarative profile directories (agents, skil
 | Crate | Responsibility | Entry Points |
 |---|---|---|
 | `bot-core` | Cross-role types, port traits, and bit-exact algorithms (cron, canonical JSON, hashing) | `crates/bot-core/src/{lib,port,command,state}.rs` |
+| `bot-guard` | Standalone deterministic L1 hard-floor guardrails (normalization, nonce envelopes, PII/secret redaction, fact grounding, policy rules) | `crates/bot-guard/src/{lib,pipeline,pii,fact,leak,link,pattern,envelope,structure}.rs` |
+| `bot-knowledge` | Standalone declarative folder-and-guide knowledge kernel (inline, SQLite FTS5 graph, decision-tree, synced-source) | `crates/bot-knowledge/src/{lib,engine,index,tree,inline,sync,lint}.rs` |
 | `bot-profile` | Profile directory loading into validated snapshots and revisions | `crates/bot-profile/src/{lib,registry}.rs` |
 | `bot-store` | PostgreSQL queue, call ledger, outbox, audit chain (public surface is `Store` via ports) | `crates/bot-store/src/{lib,ports}.rs`, `crates/bot-store/migrations/` |
 | `bot-runtime` | Worker loop, scheduler, delegation, model runners | `crates/bot-runtime/src/{worker/mod,model/mod,context}.rs` |

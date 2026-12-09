@@ -40,7 +40,7 @@ pub struct CliProvider {
     pub fallback: Option<String>,
 }
 
-/// Direct API provider config (`anthropic-api` / `openai-api`); keeps raw endpoint text for authority hashing.
+/// Direct API provider config (`anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`); keeps raw endpoint text for authority hashing.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ApiProvider {
     pub kind: ApiKind,
@@ -54,6 +54,8 @@ pub struct ApiProvider {
     /// Upstream field name (`max_tokens` or OpenAI-only `max_completion_tokens`).
     pub limit_field: LimitField,
     pub effort: Option<Effort>,
+    /// Optional Anthropic prompt-cache affinity flag (`metadata.user_id` derived from opaque hashes; operational tuning, not authority).
+    pub cache_session: bool,
     pub fallback: Option<String>,
 }
 
@@ -257,6 +259,17 @@ fn parse_api(
             "auth",
             "max_tokens",
             "effort",
+            "cache_session",
+            "fallback",
+        ],
+        ApiKind::OpenAiResponses | ApiKind::Gemini => &[
+            "kind",
+            "model",
+            "endpoint",
+            "secret",
+            "auth",
+            "max_tokens",
+            "effort",
             "fallback",
         ],
         ApiKind::OpenAi => &[
@@ -273,6 +286,11 @@ fn parse_api(
     };
     only(fields, allowed, path)?;
     let model = text(fields, "model", path)?;
+    if kind == ApiKind::Gemini && !bot_runtime::model::valid_gemini_model(model) {
+        return Err(format!(
+            "{path}.model: must contain only ASCII letters, digits, hyphens, underscores, or single dots"
+        ));
+    }
     let endpoint_text = text(fields, "endpoint", path)?;
     let endpoint =
         ApiEndpoint::parse(endpoint_text).map_err(|reason| format!("{path}.endpoint: {reason}"))?;
@@ -296,6 +314,12 @@ fn parse_api(
     } else {
         ("max_tokens", LimitField::MaxTokens)
     };
+    let cache_session = match fields.get("cache_session") {
+        None => false,
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| format!("{path}.cache_session: must be a boolean"))?,
+    };
     Ok(ApiProvider {
         kind,
         model: model.to_owned(),
@@ -305,6 +329,7 @@ fn parse_api(
         max_tokens: parse_max_tokens(fields, path, name)?,
         limit_field,
         effort: parse_effort(fields, path)?,
+        cache_session,
         fallback: parse_fallback(fields, path)?,
     })
 }
@@ -448,6 +473,10 @@ pub fn parse_providers(value: &Value) -> Result<BTreeMap<String, Provider>, Stri
             "agy-cli" => Provider::Cli(parse_cli(fields, &path, CliKind::Agy)?),
             "anthropic-api" => Provider::Api(parse_api(fields, &path, ApiKind::Anthropic)?),
             "openai-api" => Provider::Api(parse_api(fields, &path, ApiKind::OpenAi)?),
+            "openai-responses" => {
+                Provider::Api(parse_api(fields, &path, ApiKind::OpenAiResponses)?)
+            }
+            "gemini-api" => Provider::Api(parse_api(fields, &path, ApiKind::Gemini)?),
             "pi" => {
                 return Err(format!(
                     "{path}.kind: pi is not supported until an isolation and resume adapter is available"
@@ -455,7 +484,7 @@ pub fn parse_providers(value: &Value) -> Result<BTreeMap<String, Provider>, Stri
             }
             other => {
                 return Err(format!(
-                    "{path}.kind: unsupported kind `{other}` (expected demo, claude-cli, codex-cli, agy-cli, anthropic-api, or openai-api)"
+                    "{path}.kind: unsupported kind `{other}` (expected demo, claude-cli, codex-cli, agy-cli, anthropic-api, openai-api, openai-responses, or gemini-api)"
                 ));
             }
         };

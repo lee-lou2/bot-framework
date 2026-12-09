@@ -12,12 +12,16 @@ testing = []
 [dependencies]
 base64.workspace = true
 bot-core.workspace = true
+bot-guard.workspace = true
+bot-knowledge.workspace = true
 bot-profile.workspace = true
 bot-store.workspace = true
 bot-runtime.workspace = true
 bot-broker.workspace = true
 bot-gateway.workspace = true
 bot-admin.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
 clap.workspace = true
 reqwest.workspace = true
 ring.workspace = true

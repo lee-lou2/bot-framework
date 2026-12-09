@@ -26,6 +26,14 @@
       "uniqueItems": true,
       "maxItems": 3,
       "default": []
+    },
+    "tool_exposure": {
+      "enum": [
+        "direct",
+        "deferred",
+        "auto"
+      ],
+      "default": "direct"
     }
   },
   "additionalProperties": false

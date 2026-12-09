@@ -11,6 +11,7 @@ use crate::model::{
 };
 use bot_core::command::{JsonPayload, RunOutcome, TokenUsage};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
 pub(super) const PATH: &str = "/v1/messages";
@@ -23,6 +24,29 @@ const MAX_ORIGINAL_ID: usize = 128;
 const MAX_THINKING_BLOCKS: usize = 16;
 /// Caps opaque provider state per turn to stay well under the 1 MiB checkpoint limit.
 const MAX_STATE_BYTES: usize = 128 * 1024;
+
+fn cache_session_user_id(settings: &ApiSettings, request: &ModelRequest) -> String {
+    let mut hash = Sha256::new();
+    hash.update(b"bot-anthropic-cache-v1\0");
+    hash.update(settings.fingerprint().as_bytes());
+    hash.update(b"\0");
+    hash.update(request.attempt.profile.0.as_bytes());
+    let digest = hash.finalize();
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    format!(
+        "user_{}_account__session_{}-{}-{}-{}-{}",
+        hex,
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32],
+    )
+}
 
 fn id_ok(id: &str) -> bool {
     (1..=MAX_ORIGINAL_ID).contains(&id.len()) && id.bytes().all(|b| (0x21..=0x7e).contains(&b))
@@ -209,6 +233,9 @@ pub(super) fn build(settings: &ApiSettings, request: &ModelRequest) -> Result<Bu
     });
     if let Some(effort) = settings.effort {
         body["output_config"] = json!({"effort": effort.as_str()});
+    }
+    if settings.cache_session {
+        body["metadata"] = json!({"user_id": cache_session_user_id(settings, request)});
     }
     if !request.system.trim().is_empty() {
         let (static_part, dynamic_part) = crate::context::split_system_prefix(&request.system);

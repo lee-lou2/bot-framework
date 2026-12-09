@@ -249,4 +249,20 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn agent_frontmatter_validates_tool_exposure() {
+        for mode in ["direct", "deferred", "auto"] {
+            let (meta, codes) = run(
+                &format!("---\ntool_exposure: {mode}\n---\nbody"),
+                &Kind::Agent,
+            );
+            assert!(codes.is_empty(), "{mode}: {codes:?}");
+            assert_eq!(meta.unwrap()["tool_exposure"].as_str(), Some(mode));
+        }
+        assert_eq!(
+            run("---\ntool_exposure: lazy\n---\nbody", &Kind::Agent).1,
+            ["schema"]
+        );
+    }
 }

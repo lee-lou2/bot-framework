@@ -74,6 +74,19 @@ async fn refusal_before_approval(kind: ApiKind) {
                 .unwrap();
             assert_eq!(result["content"], "invalid");
         }
+        ApiKind::OpenAiResponses => {
+            let result = request["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["type"] == "function_call_output" && m["call_id"] == "bad")
+                .unwrap();
+            assert_eq!(result["output"], "invalid");
+        }
+        ApiKind::Gemini => {
+            let text = request["contents"].to_string();
+            assert!(text.contains("\"error\":\"invalid\""));
+        }
     }
     assert!(w.runner.jobs().is_empty());
 }

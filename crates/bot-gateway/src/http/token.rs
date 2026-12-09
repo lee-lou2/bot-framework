@@ -72,7 +72,32 @@ fn seconds(value: Option<&Value>) -> Option<f64> {
     value?.as_f64().filter(|n| n.is_finite() && *n >= 0.0)
 }
 
+/// Authenticated claims extracted from an HS256 JWT.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Verified {
+    pub subject: String,
+    /// Optional host-signed tenant/knowledge scope (`bot_scope` claim).
+    pub knowledge_scope: Option<String>,
+}
+
+fn valid_scope(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= 128
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+}
+
 pub fn verify(token: &str, key: &[u8], expect: &Expect, now: u64) -> Result<String, Reject> {
+    verify_claims(token, key, expect, now).map(|v| v.subject)
+}
+
+pub fn verify_claims(
+    token: &str,
+    key: &[u8],
+    expect: &Expect,
+    now: u64,
+) -> Result<Verified, Reject> {
     let claims = signed_payload(token, key)?;
     if claims.get("iss").and_then(Value::as_str) != Some(expect.issuer) {
         return Err(Reject::Issuer);
@@ -101,10 +126,19 @@ pub fn verify(token: &str, key: &[u8], expect: &Expect, now: u64) -> Result<Stri
     {
         return Err(Reject::TooLong);
     }
-    match claims.get("sub").and_then(Value::as_str) {
-        Some(sub) if !sub.is_empty() => Ok(sub.to_owned()),
-        _ => Err(Reject::Subject),
-    }
+    let subject = match claims.get("sub").and_then(Value::as_str) {
+        Some(sub) if !sub.is_empty() => sub.to_owned(),
+        _ => return Err(Reject::Subject),
+    };
+    let knowledge_scope = match claims.get("bot_scope") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if valid_scope(s) => Some(s.clone()),
+        _ => return Err(Reject::Malformed),
+    };
+    Ok(Verified {
+        subject,
+        knowledge_scope,
+    })
 }
 
 #[cfg(any(test, feature = "testing"))]

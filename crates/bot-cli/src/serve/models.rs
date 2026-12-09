@@ -88,6 +88,7 @@ fn api_runner(
         max_tokens: config.max_tokens,
         limit_field: config.limit_field,
         effort: config.effort,
+        cache_session: config.cache_session,
     };
     let runner = ApiRunner::with_resolver(settings, parts.auth.clone(), parts.gate.clone())
         .map_err(|reason| format!("model alias {alias}: {reason}"))?;
@@ -245,6 +246,7 @@ mod tests {
                 max_tokens: None,
                 limit_field: LimitField::MaxTokens,
                 effort: None,
+                cache_session: false,
                 fallback: None,
             }),
         );
@@ -264,6 +266,7 @@ mod tests {
                 max_tokens: None,
                 limit_field: LimitField::MaxTokens,
                 effort: None,
+                cache_session: false,
                 fallback: None,
             }),
         );

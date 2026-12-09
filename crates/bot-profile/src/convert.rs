@@ -60,6 +60,7 @@ fn agent(a: &model::Agent) -> Agent {
     Agent {
         description: a.description.clone(),
         builtin: a.builtin.clone(),
+        tool_exposure: a.tool_exposure,
         parent: a.parent.clone(),
         model: a.model.clone(),
         instructions: a.parts.join("\n\n"),

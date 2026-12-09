@@ -43,6 +43,7 @@ pub struct ToolDeps<'a> {
     pub uid: u32,
     pub routes: Arc<dyn ScheduleRoutes>,
     pub active: Arc<dyn ActiveCheck>,
+    pub knowledge: Option<Arc<dyn bot_core::knowledge::KnowledgePort>>,
 }
 
 pub struct Tools {
@@ -69,6 +70,7 @@ pub async fn build(deps: ToolDeps<'_>) -> Result<Tools, String> {
         uid,
         routes,
         active,
+        knowledge,
     } = deps;
     let ledger = store.clone() as Arc<dyn CallLedger>;
     let live_runner = runner::build(
@@ -112,6 +114,9 @@ pub async fn build(deps: ToolDeps<'_>) -> Result<Tools, String> {
     .with_routes(routes);
     if let Some(embedder) = embedder {
         service = service.with_embedder(embedder);
+    }
+    if let Some(knowledge) = knowledge {
+        service = service.with_knowledge(knowledge);
     }
 
     if let Some(profiles_root) = settings.profiles.clone() {

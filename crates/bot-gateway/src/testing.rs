@@ -47,6 +47,7 @@ pub fn profile(id: &str) -> Fixture {
         knowledge: Vec::new(),
         memory_seeds: Vec::new(),
         triggers: Vec::new(),
+        tool_exposure: Default::default(),
     };
     Fixture {
         snapshot: Snapshot {
@@ -228,6 +229,7 @@ pub struct Accepted {
     pub route: Option<HttpRoute>,
     pub source: Option<SlackSource>,
     pub chain: Option<PassChain>,
+    pub knowledge_scope: Option<String>,
 }
 
 #[derive(Default)]
@@ -300,10 +302,12 @@ impl RunStore for MemoryStore {
             .as_ref()
             .map(|r| format!("{} {}", r.method, r.path));
         let fingerprint = format!(
-            "{}\u{1e}{}\u{1e}{}",
+            "{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}",
             command.event.body.0,
             target_text(&command.target),
-            route.clone().unwrap_or_default()
+            route.clone().unwrap_or_default(),
+            command.event.conversation.thread.as_deref().unwrap_or(""),
+            extras.knowledge_scope.as_deref().unwrap_or("")
         );
         let record = Accepted {
             reply_transport: command.reply_transport,
@@ -329,6 +333,7 @@ impl RunStore for MemoryStore {
             route: command.event.http.clone(),
             source: extras.source,
             chain: extras.chain,
+            knowledge_scope: extras.knowledge_scope,
         };
         let mut inner = self.inner.lock().unwrap();
         let result = if let Some(error) = inner.fail_next.take() {

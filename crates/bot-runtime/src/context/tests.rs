@@ -77,6 +77,7 @@ fn agent(parent: Option<&str>, instructions: &str) -> Agent {
         knowledge: vec![],
         memory_seeds: vec![],
         triggers: vec![],
+        tool_exposure: Default::default(),
     }
 }
 

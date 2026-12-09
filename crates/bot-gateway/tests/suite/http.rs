@@ -376,3 +376,123 @@ async fn a_store_outage_is_503_and_a_missing_or_short_key_fails_closed() {
         assert!(rig.store.accepted().is_empty());
     }
 }
+
+#[tokio::test]
+async fn connector_thread_header_and_signed_bot_scope_claim() {
+    let rig = rig().await;
+    let scoped_tok = sign(
+        &json!({
+            "iss": "https://issuer.example",
+            "aud": "bot",
+            "sub": "svc",
+            "exp": NOW + 3600,
+            "bot_scope": "tenant-alpha"
+        }),
+        KEY,
+    );
+    let other_scope_tok = sign(
+        &json!({
+            "iss": "https://issuer.example",
+            "aud": "bot",
+            "sub": "svc",
+            "exp": NOW + 3600,
+            "bot_scope": "tenant-beta"
+        }),
+        KEY,
+    );
+    let bad_scope_tok = sign(
+        &json!({
+            "iss": "https://issuer.example",
+            "aud": "bot",
+            "sub": "svc",
+            "exp": NOW + 3600,
+            "bot_scope": "bad/scope"
+        }),
+        KEY,
+    );
+
+    let first = send(
+        rig.addr,
+        "POST",
+        "/inbox/notify",
+        &[
+            ("Authorization", &format!("Bearer {scoped_tok}")),
+            ("Idempotency-Key", "m1"),
+            ("X-Bot-Thread", "room-42"),
+            ("Content-Type", "application/json"),
+        ],
+        r#"{"text":"hello"}"#,
+    )
+    .await;
+    assert_eq!(first.status, 202, "{}", first.body);
+
+    let second = send(
+        rig.addr,
+        "POST",
+        "/inbox/notify",
+        &[
+            ("Authorization", &format!("Bearer {scoped_tok}")),
+            ("Idempotency-Key", "m2"),
+            ("X-Bot-Thread", "room-42"),
+            ("Content-Type", "application/json"),
+        ],
+        r#"{"text":"follow up"}"#,
+    )
+    .await;
+    assert_eq!(second.status, 202, "{}", second.body);
+
+    let records = rig.store.accepted();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].conversation, "http:inbox:room-42");
+    assert_eq!(records[1].conversation, "http:inbox:room-42");
+    assert_eq!(records[0].knowledge_scope.as_deref(), Some("tenant-alpha"));
+    assert_eq!(records[1].knowledge_scope.as_deref(), Some("tenant-alpha"));
+
+    // Reusing an Idempotency-Key with a different signed bot_scope conflicts (409).
+    let conflict = send(
+        rig.addr,
+        "POST",
+        "/inbox/notify",
+        &[
+            ("Authorization", &format!("Bearer {other_scope_tok}")),
+            ("Idempotency-Key", "m1"),
+            ("X-Bot-Thread", "room-42"),
+            ("Content-Type", "application/json"),
+        ],
+        r#"{"text":"hello"}"#,
+    )
+    .await;
+    assert_eq!(conflict.status, 409);
+
+    // Invalid X-Bot-Thread returns 400 invalid_thread.
+    let bad_thread = send(
+        rig.addr,
+        "POST",
+        "/inbox/notify",
+        &[
+            ("Authorization", &format!("Bearer {scoped_tok}")),
+            ("Idempotency-Key", "m3"),
+            ("X-Bot-Thread", "bad thread/id"),
+            ("Content-Type", "application/json"),
+        ],
+        r#"{"text":"hello"}"#,
+    )
+    .await;
+    assert_eq!(bad_thread.status, 400);
+    assert_eq!(bad_thread.json()["error"], "invalid_thread");
+
+    // Malformed bot_scope claim in JWT fails auth (401).
+    let bad_jwt = send(
+        rig.addr,
+        "POST",
+        "/inbox/notify",
+        &[
+            ("Authorization", &format!("Bearer {bad_scope_tok}")),
+            ("Idempotency-Key", "m4"),
+            ("Content-Type", "application/json"),
+        ],
+        r#"{"text":"hello"}"#,
+    )
+    .await;
+    assert_eq!(bad_jwt.status, 401);
+}

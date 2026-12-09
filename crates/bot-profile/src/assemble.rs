@@ -73,6 +73,7 @@ pub fn assemble(parsed: Parsed, issues: &mut Issues) -> Option<Built> {
                 model,
                 description,
                 builtin: src.builtin.clone(),
+                tool_exposure: src.tool_exposure,
                 parts,
                 env,
                 skills,

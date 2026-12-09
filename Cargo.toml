@@ -2,6 +2,8 @@
 resolver = "3"
 members = [
     "crates/bot-core",
+    "crates/bot-guard",
+    "crates/bot-knowledge",
     "crates/bot-profile",
     "crates/bot-store",
     "crates/bot-runtime",
@@ -19,6 +21,8 @@ publish = false
 
 [workspace.dependencies]
 bot-core = { path = "crates/bot-core" }
+bot-guard = { path = "crates/bot-guard" }
+bot-knowledge = { path = "crates/bot-knowledge" }
 bot-profile = { path = "crates/bot-profile" }
 bot-store = { path = "crates/bot-store" }
 bot-runtime = { path = "crates/bot-runtime" }
@@ -51,4 +55,7 @@ tracing-subscriber = "=0.3.23"
 uuid = { version = "=1.29.3", features = ["v4", "serde"] }
 jiff-tzdb = "=1.0.0"
 regex = { version = "=1.13.2", default-features = false, features = ["std", "unicode"] }
+rusqlite = { version = "=0.32.1", features = ["bundled"] }
 saphyr-parser = "=0.4.0"
+thiserror = "=2.0.21"
+unicode-normalization = "=0.1.26"

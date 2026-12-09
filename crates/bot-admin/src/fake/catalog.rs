@@ -79,6 +79,7 @@ fn agent(
         knowledge: Vec::new(),
         memory_seeds: Vec::new(),
         triggers,
+        tool_exposure: Default::default(),
     }
 }
 

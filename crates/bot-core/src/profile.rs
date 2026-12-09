@@ -44,11 +44,28 @@ pub enum Builtin {
     Glob,
 }
 
+/// Controls whether skill MCP tools are declared eagerly upfront or discovered on demand via `tool.search`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ToolExposure {
+    /// Declare all authorized skill tool schemas upfront on every turn (legacy default).
+    #[default]
+    Direct,
+    /// Expose only built-in tools plus `tool.search` upfront; activate matching skill schemas after search.
+    Deferred,
+    /// Expose directly when visible skill tools <= `AUTO_DEFER_THRESHOLD`, else defer behind `tool.search`.
+    Auto,
+}
+
+/// Maximum upfront skill tools before `ToolExposure::Auto` switches to `tool.search`.
+pub const AUTO_DEFER_THRESHOLD: usize = 16;
+
 #[derive(Clone, Debug)]
 pub struct Agent {
     pub description: String,
     /// Declared explicitly in this `AGENT.md`; not inherited from parent and empty by default.
     pub builtin: BTreeSet<Builtin>,
+    /// Tool schema exposure mode declared on this `AGENT.md` (not inherited; defaults to `Direct`).
+    pub tool_exposure: ToolExposure,
     pub parent: Option<AgentId>,
     /// `model`, `instructions`, `env`, `scopes`, `skills`, and `knowledge` include ancestor inheritance.
     pub model: String,

@@ -12,6 +12,8 @@ testing = []
 [dependencies]
 base64.workspace = true
 bot-core.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
 hmac.workspace = true
 serde.workspace = true
 # Workspace serde_json enables float_roundtrip for deterministic canonical JSON and hashes.

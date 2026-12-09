@@ -95,6 +95,7 @@ fn blank_agent(parent: Option<AgentId>) -> Agent {
         knowledge: vec![],
         memory_seeds: vec![],
         triggers: vec![],
+        tool_exposure: Default::default(),
     }
 }
 

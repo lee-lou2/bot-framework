@@ -248,7 +248,7 @@ fn the_key_goes_only_in_a_secret_authorization_header() {
             .iter()
             .all(|(_, _, secret)| !secret)
     );
-    assert_eq!(KIND.path(), "/chat/completions");
+    assert_eq!(KIND.path("m"), "/chat/completions");
 }
 
 #[test]

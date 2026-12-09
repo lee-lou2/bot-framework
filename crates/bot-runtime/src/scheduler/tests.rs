@@ -477,6 +477,7 @@ fn the_schedule_set_comes_from_the_snapshots_cron_triggers() {
         knowledge: vec![],
         memory_seeds: vec![],
         triggers: vec![],
+        tool_exposure: Default::default(),
     };
     main.triggers.push(Trigger {
         id: "morning".into(),

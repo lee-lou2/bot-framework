@@ -10,6 +10,8 @@ mod decide;
 mod gateway;
 mod grants;
 mod guard;
+pub(crate) mod guard_port;
+pub(crate) mod knowledge;
 mod manage;
 mod models;
 mod quiesce;

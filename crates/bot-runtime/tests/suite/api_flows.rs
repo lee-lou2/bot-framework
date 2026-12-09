@@ -121,11 +121,11 @@ async fn a_tool_call_goes_through_the_real_broker_and_its_result_reaches_the_nex
         assert_eq!(seen.len(), 2);
         // Untrusted tool output belongs only in conversation messages, never in the system slot.
         let second = seen[1].json();
-        assert!(second["messages"].to_string().contains("Walk"), "{kind:?}");
-        let system = match kind {
-            ApiKind::Anthropic => second["system"].to_string(),
-            ApiKind::OpenAi => second["messages"][0].to_string(),
-        };
+        assert!(
+            crate::support::api::convo_slot(kind, &second).contains("Walk"),
+            "{kind:?}"
+        );
+        let system = crate::support::api::system_slot(kind, &second);
         assert!(
             !system.contains("Walk"),
             "{kind:?}: tool output leaked into system prompt"
@@ -187,37 +187,12 @@ async fn an_approval_wait_resumes_without_asking_the_model_again_and_keeps_the_u
         let seen = api.seen();
         assert_eq!(seen.len(), 2, "{kind:?}: resume resent the first turn");
         let body = seen[1].json();
-        let messages = body["messages"].as_array().unwrap();
-        match kind {
-            ApiKind::Anthropic => {
-                assert!(
-                    messages
-                        .iter()
-                        .any(|m| m["content"].to_string().contains("tool_use"))
-                );
-                assert!(
-                    messages
-                        .iter()
-                        .any(|m| m["content"].to_string().contains("tool_result"))
-                );
-            }
-            ApiKind::OpenAi => {
-                let assistant = messages
-                    .iter()
-                    .find(|m| m["tool_calls"].is_array())
-                    .expect("assistant tool call");
-                assert_eq!(assistant["tool_calls"][0]["id"], "call_up_1");
-                assert_eq!(
-                    assistant["tool_calls"][0]["extra_content"],
-                    json!({"google": {"thought_signature": "SIG-ONE"}})
-                );
-                let result = messages
-                    .iter()
-                    .find(|m| m["role"] == "tool")
-                    .expect("tool result");
-                assert_eq!(result["tool_call_id"], "call_up_1");
-            }
-        }
+        crate::support::api::assert_replayed_call_and_signature(
+            kind,
+            &body,
+            "call_up_1",
+            "SIG-ONE",
+        );
         assert_eq!(stored_usage(&w, &run).await, "14/6", "{kind:?}");
         assert_eq!(
             w.pg.scalar::<i64>(&format!(
@@ -264,14 +239,12 @@ async fn a_delegated_child_uses_the_same_provider_and_the_parents_usage_is_then_
         let seen = api.seen();
         assert_eq!(seen.len(), 3);
         assert!(
-            seen[1].json()["messages"]
-                .to_string()
-                .contains("Ask research to check the agenda")
+            convo_slot(kind, &seen[1].json()).contains("Ask research to check the agenda"),
+            "{kind:?}"
         );
         assert!(
-            seen[2].json()["messages"]
-                .to_string()
-                .contains("Research result: no events")
+            convo_slot(kind, &seen[2].json()).contains("Research result: no events"),
+            "{kind:?}"
         );
         assert!(
             w.status("req-parent")
@@ -528,9 +501,8 @@ async fn a_failed_delegation_that_created_no_child_leaves_the_runs_usage_known()
             0
         );
         assert!(
-            api.seen()[1].json()["messages"]
-                .to_string()
-                .contains("\"invalid\"")
+            convo_slot(kind, &api.seen()[1].json()).contains("\"invalid\""),
+            "{kind:?}"
         );
         assert_eq!(stored_usage(&w, &run).await, "14/6", "{kind:?}");
     }

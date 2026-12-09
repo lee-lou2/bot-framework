@@ -214,6 +214,8 @@ pub struct Agent {
     pub description: String,
     /// Read-only built-in tools explicitly enabled on this agent (not inherited).
     pub builtin: BTreeSet<Builtin>,
+    /// Tool schema exposure mode declared on this agent (not inherited).
+    pub tool_exposure: bot_core::profile::ToolExposure,
     /// Ordered instruction parts: `rules.md` -> ancestors -> self.
     pub parts: Vec<String>,
     pub env: BTreeMap<String, String>,

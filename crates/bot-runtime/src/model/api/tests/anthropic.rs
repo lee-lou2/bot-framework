@@ -267,7 +267,7 @@ fn headers_carry_the_key_only_as_a_secret_header() {
             .iter()
             .all(|(_, _, secret)| !secret)
     );
-    assert_eq!(KIND.path(), "/v1/messages");
+    assert_eq!(KIND.path("m"), "/v1/messages");
 }
 
 fn message(stop: &str, content: Value, usage: Value) -> Value {

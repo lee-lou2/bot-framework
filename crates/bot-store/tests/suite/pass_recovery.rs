@@ -251,6 +251,7 @@ async fn a_reaction_chain_that_passes_everywhere_calls_the_default_agent_once_ev
         let extras = AcceptExtras {
             source: Some(source.clone()),
             chain: Some(built.clone()),
+            knowledge_scope: None,
         };
         (command, extras)
     };

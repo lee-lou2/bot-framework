@@ -7,6 +7,7 @@ mod control;
 mod delivery;
 mod exec;
 mod fallback;
+mod guard;
 mod memory;
 mod session;
 mod span;
@@ -18,6 +19,8 @@ pub use delivery::Delivery;
 use crate::host::{Deps, Handback, Quiesce, WorkerConfig};
 use bot_core::{
     command::{Failure, Finish, Retry, RunOutcome},
+    guard::GuardPort,
+    knowledge::KnowledgePort,
     memory::{Embedder, MemoryJudge},
 };
 use std::sync::Arc;
@@ -65,6 +68,8 @@ pub struct Worker {
     pub(crate) quiesce: Option<Arc<dyn Quiesce>>,
     pub(crate) embedder: Option<Arc<dyn Embedder>>,
     pub(crate) memory_judge: Option<Arc<dyn MemoryJudge>>,
+    pub(crate) knowledge: Option<Arc<dyn KnowledgePort>>,
+    pub(crate) guard: Option<Arc<dyn GuardPort>>,
 }
 
 impl Worker {
@@ -77,7 +82,21 @@ impl Worker {
             quiesce: None,
             embedder: None,
             memory_judge: None,
+            knowledge: None,
+            guard: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_knowledge(mut self, knowledge: Arc<dyn KnowledgePort>) -> Self {
+        self.knowledge = Some(knowledge);
+        self
+    }
+
+    #[must_use]
+    pub fn with_guard(mut self, guard: Arc<dyn GuardPort>) -> Self {
+        self.guard = Some(guard);
+        self
     }
 
     #[must_use]

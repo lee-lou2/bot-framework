@@ -18,7 +18,7 @@ use sqlx::Row;
 
 /// Hashes only external inputs (conversation, attachments, canonical body, and HTTP route).
 /// Excludes `Accept.target` so redeliveries after a profile revision change converge on the original run instead of conflicting.
-fn input_digest(a: &Accept, body: &Value) -> R<[u8; 32]> {
+fn input_digest(a: &Accept, body: &Value, knowledge_scope: Option<&str>) -> R<[u8; 32]> {
     let c = &a.event.conversation;
     let mut doc = json!({
         "conversation": {"kind": kind_str(&c.kind), "id": c.id, "thread": c.thread},
@@ -28,6 +28,9 @@ fn input_digest(a: &Accept, body: &Value) -> R<[u8; 32]> {
     // HTTP requests include method and path without altering non-HTTP digest bytes.
     if let Some(route) = &a.event.http {
         doc["http"] = json!({"method": route.method, "path": route.path});
+    }
+    if let Some(scope) = knowledge_scope {
+        doc["knowledge_scope"] = json!(scope);
     }
     Ok(sha256_text(&doc.to_string()))
 }
@@ -58,6 +61,10 @@ pub(crate) struct Checked {
 }
 
 pub(crate) fn check(a: &Accept) -> R<Checked> {
+    check_with_scope(a, None)
+}
+
+pub(crate) fn check_with_scope(a: &Accept, knowledge_scope: Option<&str>) -> R<Checked> {
     let e = &a.event;
     let agent = agent_of(&a.target).clone();
     ids_ok(&[
@@ -70,6 +77,11 @@ pub(crate) fn check(a: &Accept) -> R<Checked> {
         &agent.0,
     ])?;
     if e.conversation.thread.as_deref().is_some_and(|t| !id_ok(t)) {
+        return invalid();
+    }
+    if let Some(scope) = knowledge_scope
+        && (e.conversation.kind != ConversationKind::Http || !id_ok(scope))
+    {
         return invalid();
     }
     // HTTP conversations must carry a validated route, and vice versa.
@@ -90,7 +102,7 @@ pub(crate) fn check(a: &Accept) -> R<Checked> {
     }
     let (body, body_text) = canonical(&e.body)?;
     Ok(Checked {
-        digest: input_digest(a, &body)?,
+        digest: input_digest(a, &body, knowledge_scope)?,
         target: target_json(&a.target)?,
         agent,
         scopes,
@@ -153,7 +165,7 @@ impl Store {
             return invalid();
         }
         let chain = extras.chain.as_ref();
-        let c = check(&a)?;
+        let c = check_with_scope(&a, extras.knowledge_scope.as_deref())?;
         let e = &a.event;
         let profile = &e.profile.0;
         // Deduplicate verified Slack events across binding/profile reassignments.
@@ -176,8 +188,8 @@ impl Store {
         // Persist response mode on first accept without including it in the dedup digest.
         let fresh = sqlx::query(
             "insert into bot_requests (profile, binding, principal, request, input_sha256, run,
-                                       http_method, http_path, http_response, slack_key)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) on conflict do nothing",
+                                       http_method, http_path, http_response, slack_key, knowledge_scope)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) on conflict do nothing",
         )
         .bind(profile)
         .bind(&e.binding.0)
@@ -189,6 +201,7 @@ impl Store {
         .bind(e.http.as_ref().map(|h| h.path.as_str()))
         .bind(e.http.as_ref().map(|h| response_str(h.response)))
         .bind(&slack_key)
+        .bind(&extras.knowledge_scope)
         .execute(&mut *tx)
         .await?
         .rows_affected()

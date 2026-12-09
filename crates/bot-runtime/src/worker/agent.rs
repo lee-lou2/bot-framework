@@ -136,13 +136,38 @@ impl Worker {
             Err(Error::Stale | Error::Denied | Error::Missing) => return Flow::Lost,
             Err(_) => Vec::new(),
         };
-        let assembled = match context::assemble(&ContextInput {
-            snapshot: &snapshot,
-            run: ctx,
-            history: &history,
-            memory: &memory,
-            now: SystemTime::now(),
-        }) {
+        let now = SystemTime::now();
+        let knowledge_ctx = match &self.knowledge {
+            Some(kb) => {
+                let scope = snapshot
+                    .agents
+                    .get(&ctx.agent)
+                    .and_then(|a| a.env.get("BOT_KNOWLEDGE_SCOPE"))
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .or(ctx.intake.knowledge_scope.as_deref());
+                let as_of = context::local_date(now, &snapshot.timezone);
+                match kb.context_for(&attempt.profile, &ctx.agent, scope, &as_of) {
+                    Ok(kctx) => kctx,
+                    Err(Error::Denied | Error::Invalid) => {
+                        return Flow::Fail(Failure::Permanent("knowledge_scope_denied"));
+                    }
+                    Err(Error::Stale | Error::Missing) => return Flow::Lost,
+                    Err(_) => return Flow::Fail(Failure::Transient("knowledge_unavailable")),
+                }
+            }
+            None => None,
+        };
+        let assembled = match context::assemble_with_knowledge(
+            &ContextInput {
+                snapshot: &snapshot,
+                run: ctx,
+                history: &history,
+                memory: &memory,
+                now,
+            },
+            knowledge_ctx.as_ref(),
+        ) {
             Ok(assembled) => assembled,
             Err(ContextError::UnknownAgent(_)) => {
                 return Flow::Fail(Failure::Permanent("unknown_agent"));
@@ -190,7 +215,7 @@ impl Worker {
             )))
         });
         let limits = loop_limits(self.cfg.limits, snapshot, &ctx.agent);
-        let request = assembled.into_request(
+        let request = assembled.clone().into_request(
             ctx.attempt.clone(),
             Vec::new(),
             limits,
@@ -204,7 +229,15 @@ impl Worker {
         self.model_span(span, attempt_index, &alias, meta.as_ref(), started, &result);
         match result {
             Ok(ModelStep::Final { text, outcome, .. }) => {
-                answer(ctx, &text, outcome, ctx.attempt.generation == Generation(1))
+                let verified = self
+                    .guard_reply(ctx, control, span, &assembled, &[], None, text)
+                    .await;
+                answer(
+                    ctx,
+                    &verified,
+                    outcome,
+                    ctx.attempt.generation == Generation(1),
+                )
             }
             Ok(ModelStep::Calls { .. }) => Flow::Fail(Failure::Permanent("invalid_model_output")),
             Err(error) => model_error(control, error),
@@ -274,6 +307,17 @@ impl Worker {
                     );
                     match result {
                         Ok(ModelStep::Final { text, outcome, .. }) => {
+                            let verified = self
+                                .guard_reply(
+                                    ctx,
+                                    control,
+                                    span,
+                                    &assembled,
+                                    &exchanges,
+                                    Some(runner),
+                                    text,
+                                )
+                                .await;
                             let total = step_usage(
                                 &usages,
                                 exchanges.len(),
@@ -283,7 +327,7 @@ impl Worker {
                             );
                             return answer(
                                 ctx,
-                                &text,
+                                &verified,
                                 RunOutcome {
                                     usage: total,
                                     ..outcome
@@ -479,6 +523,8 @@ fn compacted_request(
     const STUB: &str = r#"{"compacted":"earlier tool output omitted to fit context window"}"#;
     let mut reduced = false;
     let mut compact_assembled = assembled.clone();
+    // Preserve schemas already discovered via earlier `tool.search` exchanges before stubbing outputs.
+    compact_assembled.promote_discovered(exchanges);
     let keep_tail = if compact_assembled.conversation.len() >= 2
         && compact_assembled.conversation[compact_assembled.conversation.len() - 2]
             .text

@@ -10,6 +10,7 @@ use crate::model::{
 use bot_core::{
     command::{JsonPayload, MemoryHit, Target, Turn, Work},
     id::{AgentId, Attempt, ToolId},
+    knowledge::KnowledgeContext,
     profile::{Agent, Builtin, Document, Snapshot},
     state::{Risk, RunContext},
 };
@@ -24,6 +25,7 @@ use tokio::sync::watch;
 
 mod chat;
 pub use chat::is_chat;
+mod deferred;
 mod memory;
 pub use memory::REFERENCE_HEADER;
 mod request;
@@ -63,13 +65,31 @@ pub struct Assembled {
     pub system: String,
     pub conversation: Vec<Message>,
     pub tools: Vec<ToolSpec>,
+    /// Authorized skill tools deferred behind `tool.search`; activated deterministically from prior search results.
+    pub deferred_tools: Vec<ToolSpec>,
     pub delegates: Vec<AgentId>,
     /// Read-only built-in tools declared directly on this agent (not inherited).
     pub builtin: BTreeSet<Builtin>,
     pub knowledge: Vec<String>,
+    /// Verified knowledge document texts injected into this run (used for trusted-only L1 fact grounding).
+    pub trusted_knowledge: Vec<String>,
 }
 
 impl Assembled {
+    /// Returns upfront tools plus any deferred tools whose IDs were returned by prior `tool.search` calls.
+    pub(crate) fn active_tools(&self, exchanges: &[Exchange]) -> Vec<ToolSpec> {
+        deferred::active_tools(&self.tools, &self.deferred_tools, exchanges)
+    }
+
+    /// Materializes already-discovered deferred tools into `self.tools` before in-memory compaction
+    /// stubs out earlier `tool.search` payloads.
+    pub(crate) fn promote_discovered(&mut self, exchanges: &[Exchange]) {
+        if self.deferred_tools.is_empty() || exchanges.is_empty() {
+            return;
+        }
+        self.tools = self.active_tools(exchanges);
+    }
+
     pub fn into_request(
         self,
         attempt: Attempt,
@@ -79,12 +99,13 @@ impl Assembled {
         relay: Option<RelayChannel>,
         session: Option<Session>,
     ) -> ModelRequest {
+        let tools = self.active_tools(&exchanges);
         ModelRequest {
             attempt,
             model: self.model,
             system: self.system,
             conversation: self.conversation,
-            tools: self.tools,
+            tools,
             exchanges,
             limits,
             cancel,
@@ -192,6 +213,17 @@ pub(crate) fn current_input(work: &Work) -> Result<String, ContextError> {
         (false, false) if instruction == body => body.to_owned(),
         (false, false) => format!("{instruction}\n\nInput:\n{body}"),
     })
+}
+
+pub(crate) fn local_date(now: SystemTime, zone: &str) -> String {
+    let tz: Tz = zone.parse().unwrap_or(chrono_tz::UTC);
+    let secs = now
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let local = DateTime::<Utc>::from_timestamp(secs, 0)
+        .unwrap_or_default()
+        .with_timezone(&tz);
+    local.format("%Y-%m-%d").to_string()
 }
 
 fn clock(now: SystemTime, zone: &str) -> String {
@@ -367,6 +399,13 @@ pub(crate) fn split_system_prefix(system: &str) -> (&str, Option<&str>) {
 }
 
 pub fn assemble(input: &ContextInput<'_>) -> Result<Assembled, ContextError> {
+    assemble_with_knowledge(input, None)
+}
+
+pub fn assemble_with_knowledge(
+    input: &ContextInput<'_>,
+    knowledge_ctx: Option<&KnowledgeContext>,
+) -> Result<Assembled, ContextError> {
     let (snapshot, run) = (input.snapshot, input.run);
     let agent = snapshot
         .agents
@@ -390,7 +429,24 @@ pub fn assemble(input: &ContextInput<'_>) -> Result<Assembled, ContextError> {
     let effective = effective_scopes(snapshot, agent, run);
     let super_admin = snapshot.is_super_admin(&run.principal);
     let visible = visible_tools(agent, &effective);
-    let mut tools: Vec<ToolSpec> = visible.iter().map(|(_, spec)| spec.clone()).collect();
+    let defer = match agent.tool_exposure {
+        bot_core::profile::ToolExposure::Direct => false,
+        bot_core::profile::ToolExposure::Deferred => !visible.is_empty(),
+        bot_core::profile::ToolExposure::Auto => {
+            visible.len() > bot_core::profile::AUTO_DEFER_THRESHOLD
+        }
+    };
+    let (mut tools, deferred_tools): (Vec<ToolSpec>, Vec<ToolSpec>) = if defer {
+        (
+            vec![deferred::search_tool()],
+            visible.iter().map(|(_, spec)| spec.clone()).collect(),
+        )
+    } else {
+        (
+            visible.iter().map(|(_, spec)| spec.clone()).collect(),
+            Vec::new(),
+        )
+    };
     tools.extend(
         bot_core::builtin::model_tools_for(&effective, super_admin).map(|spec| ToolSpec {
             id: ToolId(spec.id.into()),
@@ -409,12 +465,19 @@ pub fn assemble(input: &ContextInput<'_>) -> Result<Assembled, ContextError> {
     if !children.is_empty() {
         tools.push(delegate_tool(&children));
     }
+    if knowledge_ctx.is_some_and(|k| k.searchable) {
+        tools.extend(deferred::knowledge_tools());
+    }
 
     let query = match (&chat, &run.work.target) {
         (Some(_), _) | (None, Target::Tool { .. }) => question.clone(),
         (None, Target::Agent { instruction, .. }) => format!("{instruction}\n{question}"),
     };
-    let docs = select_knowledge(&query, &agent.knowledge);
+    let docs = if knowledge_ctx.is_some() {
+        Vec::new()
+    } else {
+        select_knowledge(&query, &agent.knowledge)
+    };
 
     // Order static prompt sections first for cross-turn KV-cache prefix reuse, and dynamic per-turn sections last.
     let mut sections = Vec::new();
@@ -435,6 +498,9 @@ pub fn assemble(input: &ContextInput<'_>) -> Result<Assembled, ContextError> {
     if !skills.is_empty() {
         sections.push(format!("## Skills\n{}", skills.join("\n\n")));
     }
+    if defer {
+        sections.push(deferred::section(agent, &visible));
+    }
     if !children.is_empty() {
         let lines: Vec<String> = children
             .iter()
@@ -453,6 +519,22 @@ pub fn assemble(input: &ContextInput<'_>) -> Result<Assembled, ContextError> {
     }
     if effective.contains(bot_core::builtin::MEMORY_SAVE_TOOL) {
         sections.push(memory::TOOL_GUIDANCE.to_owned());
+    }
+    if let Some(kctx) = knowledge_ctx {
+        if let Some(guide) = kctx
+            .guide
+            .as_deref()
+            .map(str::trim)
+            .filter(|g| !g.is_empty())
+        {
+            sections.push(format!("## Knowledge Guide\n{guide}"));
+        }
+        if !kctx.inline_sections.is_empty() {
+            sections.push(format!(
+                "## Knowledge\n{}",
+                kctx.inline_sections.join("\n\n")
+            ));
+        }
     }
     if !docs.is_empty() {
         let body: Vec<String> = docs
@@ -490,14 +572,20 @@ pub fn assemble(input: &ContextInput<'_>) -> Result<Assembled, ContextError> {
         }
     };
     memory::place(&mut conversation, reference);
+    let mut trusted_knowledge: Vec<String> = docs.iter().map(|d| d.text.clone()).collect();
+    if let Some(kctx) = knowledge_ctx {
+        trusted_knowledge.extend(kctx.trusted_texts.iter().cloned());
+    }
     Ok(Assembled {
         model: agent.model.clone(),
         system: sections.join("\n\n"),
         conversation,
         tools,
+        deferred_tools,
         delegates: children.into_iter().map(|(id, _)| id).collect(),
         builtin: agent.builtin.clone(),
         knowledge: docs.iter().map(|d| d.relative_path.clone()).collect(),
+        trusted_knowledge,
     })
 }
 

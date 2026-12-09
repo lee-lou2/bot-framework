@@ -44,6 +44,7 @@ fn snapshot_with_timeout(timeout_secs: Option<u32>) -> Snapshot {
         knowledge: vec![],
         memory_seeds: vec![],
         triggers: vec![],
+        tool_exposure: Default::default(),
     };
     Snapshot {
         id: ProfileId("personal".into()),

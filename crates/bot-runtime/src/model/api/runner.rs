@@ -95,6 +95,8 @@ pub struct ApiSettings {
     pub max_tokens: Option<u32>,
     pub limit_field: LimitField,
     pub effort: Option<Effort>,
+    /// Sends a deterministic, zero-PII hashed `metadata.user_id` on Anthropic API calls for upstream prompt-cache affinity.
+    pub cache_session: bool,
 }
 
 impl ApiSettings {
@@ -150,6 +152,12 @@ impl ApiRunner {
         if settings.model.trim().is_empty() {
             return Err("model ID cannot be empty".to_owned());
         }
+        if settings.kind == ApiKind::Gemini && !wire::valid_gemini_model(&settings.model) {
+            return Err(
+                "Gemini model ID must contain only ASCII letters, digits, hyphens, underscores, or single dots"
+                    .to_owned(),
+            );
+        }
         let client = ApiClient::new(settings.endpoint.is_loopback())?;
         Ok(Self {
             settings,
@@ -162,9 +170,9 @@ impl ApiRunner {
     fn header_mode(&self, source: &AuthSource) -> HeaderMode {
         match (self.settings.kind, source) {
             (ApiKind::Anthropic, AuthSource::Secret(_)) => HeaderMode::ApiKey("x-api-key"),
-            (ApiKind::Anthropic, AuthSource::Credential { .. }) | (ApiKind::OpenAi, _) => {
-                HeaderMode::Bearer
-            }
+            (ApiKind::Gemini, AuthSource::Secret(_)) => HeaderMode::ApiKey("x-goog-api-key"),
+            (ApiKind::Anthropic | ApiKind::Gemini, AuthSource::Credential { .. })
+            | (ApiKind::OpenAi | ApiKind::OpenAiResponses, _) => HeaderMode::Bearer,
         }
     }
 
@@ -222,7 +230,10 @@ impl ApiRunner {
             None => (None, None, Vec::new(), Vec::new()),
         };
         let headers = self.settings.kind.headers(mode, key.as_deref(), &extra);
-        let url = self.settings.endpoint.url(self.settings.kind.path());
+        let url = self
+            .settings
+            .endpoint
+            .url(&self.settings.kind.path(&self.settings.model));
         match self
             .client
             .post(&url, headers, body, request.limits.idle)
@@ -305,7 +316,8 @@ impl ModelRunner for ApiRunner {
     fn meta(&self, _alias: &str) -> Option<ModelMeta> {
         let provider = match self.settings.kind {
             ApiKind::Anthropic => "anthropic",
-            ApiKind::OpenAi => "openai",
+            ApiKind::OpenAi | ApiKind::OpenAiResponses => "openai",
+            ApiKind::Gemini => "google",
         };
         Some(ModelMeta {
             provider,
@@ -371,7 +383,7 @@ fn known_error_type(body: &[u8]) -> &'static str {
     let Ok(value) = serde_json::from_slice::<Value>(body) else {
         return "unknown";
     };
-    for pointer in ["/error/type", "/error/code"] {
+    for pointer in ["/error/type", "/error/code", "/error/status"] {
         if let Some(raw) = value.pointer(pointer).and_then(Value::as_str)
             && let Some(known) = classify_error_type(raw)
         {
@@ -383,17 +395,17 @@ fn known_error_type(body: &[u8]) -> &'static str {
 
 fn classify_error_type(raw: &str) -> Option<&'static str> {
     match raw {
-        "invalid_request_error" => Some("invalid_request_error"),
-        "authentication_error" => Some("authentication_error"),
-        "permission_error" => Some("permission_error"),
-        "not_found_error" => Some("not_found_error"),
+        "invalid_request_error" | "INVALID_ARGUMENT" => Some("invalid_request_error"),
+        "authentication_error" | "UNAUTHENTICATED" => Some("authentication_error"),
+        "permission_error" | "PERMISSION_DENIED" => Some("permission_error"),
+        "not_found_error" | "NOT_FOUND" => Some("not_found_error"),
         "request_too_large" => Some("request_too_large"),
-        "rate_limit_error" => Some("rate_limit_error"),
+        "rate_limit_error" | "RESOURCE_EXHAUSTED" => Some("rate_limit_error"),
         "api_error" => Some("api_error"),
-        "overloaded_error" => Some("overloaded_error"),
+        "overloaded_error" | "UNAVAILABLE" => Some("overloaded_error"),
         "insufficient_quota" => Some("insufficient_quota"),
         "billing_error" => Some("billing_error"),
-        "server_error" => Some("server_error"),
+        "server_error" | "INTERNAL" => Some("server_error"),
         "model_not_found" => Some("model_not_found"),
         "context_length_exceeded" => Some("context_length_exceeded"),
         _ => None,

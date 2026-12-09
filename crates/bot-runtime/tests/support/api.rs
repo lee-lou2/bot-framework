@@ -162,8 +162,8 @@ impl ActiveCheck for RevokedByKeyRead {
 
 pub fn endpoint(kind: ApiKind, api: &FakeApi) -> ApiEndpoint {
     let text = match kind {
-        ApiKind::Anthropic => api.url(),
-        ApiKind::OpenAi => format!("{}/v1", api.url()),
+        ApiKind::Anthropic | ApiKind::Gemini => api.url(),
+        ApiKind::OpenAi | ApiKind::OpenAiResponses => format!("{}/v1", api.url()),
     };
     ApiEndpoint::parse(&text).expect("loopback endpoint")
 }
@@ -172,6 +172,8 @@ pub fn path(kind: ApiKind) -> &'static str {
     match kind {
         ApiKind::Anthropic => "/v1/messages",
         ApiKind::OpenAi => "/v1/chat/completions",
+        ApiKind::OpenAiResponses => "/v1/responses",
+        ApiKind::Gemini => "/v1beta/models/model-x:generateContent",
     }
 }
 
@@ -185,6 +187,7 @@ pub fn settings(kind: ApiKind, api: &FakeApi, secret: Option<&str>) -> ApiSettin
         max_tokens: None,
         limit_field: Default::default(),
         effort: None,
+        cache_session: false,
     }
 }
 
@@ -197,7 +200,12 @@ pub fn api_runner(kind: ApiKind, api: &FakeApi) -> ApiRunner {
     .expect("api runner")
 }
 
-pub const KINDS: [ApiKind; 2] = [ApiKind::Anthropic, ApiKind::OpenAi];
+pub const KINDS: [ApiKind; 4] = [
+    ApiKind::Anthropic,
+    ApiKind::OpenAi,
+    ApiKind::OpenAiResponses,
+    ApiKind::Gemini,
+];
 
 #[derive(Clone)]
 pub struct Call {
@@ -219,11 +227,14 @@ pub fn call(tool: &'static str, args: Value) -> Call {
 fn usage_json(kind: ApiKind, usage: Option<(u64, u64)>) -> Value {
     match (kind, usage) {
         (_, None) => json!({}),
-        (ApiKind::Anthropic, Some((input, output))) => {
+        (ApiKind::Anthropic | ApiKind::OpenAiResponses, Some((input, output))) => {
             json!({"input_tokens": input, "output_tokens": output})
         }
         (ApiKind::OpenAi, Some((prompt, completion))) => {
             json!({"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion})
+        }
+        (ApiKind::Gemini, Some((prompt, completion))) => {
+            json!({"promptTokenCount": prompt, "candidatesTokenCount": completion})
         }
     }
 }
@@ -239,6 +250,15 @@ pub fn text(kind: ApiKind, text: &str, usage: Option<(u64, u64)>) -> Reply {
             "id": "chatcmpl-1", "object": "chat.completion",
             "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
             "usage": usage_json(kind, usage),
+        }),
+        ApiKind::OpenAiResponses => json!({
+            "id": "resp_1", "status": "completed",
+            "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}],
+            "usage": usage_json(kind, usage),
+        }),
+        ApiKind::Gemini => json!({
+            "candidates": [{"content": {"role": "model", "parts": [{"text": text}]}, "finishReason": "STOP"}],
+            "usageMetadata": usage_json(kind, usage),
         }),
     };
     Reply::Json(200, body.to_string())
@@ -283,9 +303,168 @@ pub fn calls(kind: ApiKind, text: &str, calls: Vec<Call>, usage: Option<(u64, u6
                     "usage": usage_json(kind, usage),
                 })
             }
+            ApiKind::OpenAiResponses => {
+                let mut output = Vec::new();
+                if !text.is_empty() {
+                    output.push(json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}));
+                }
+                for call in &calls {
+                    if let Some(signature) = call.signature {
+                        output.push(json!({"type": "reasoning", "summary": [], "encrypted_content": signature}));
+                    }
+                    output.push(json!({
+                        "type": "function_call", "call_id": call.id,
+                        "name": seen.alias(call.tool), "arguments": call.args,
+                    }));
+                }
+                json!({
+                    "id": "resp_1", "status": "completed", "output": output,
+                    "usage": usage_json(kind, usage),
+                })
+            }
+            ApiKind::Gemini => {
+                let mut parts = Vec::new();
+                if !text.is_empty() {
+                    parts.push(json!({"text": text}));
+                }
+                for call in &calls {
+                    let args: Value = serde_json::from_str(&call.args).unwrap();
+                    let mut fc = json!({"name": seen.alias(call.tool), "args": args});
+                    if !call.id.is_empty() {
+                        fc["id"] = json!(call.id);
+                    }
+                    let mut part = json!({"functionCall": fc});
+                    if let Some(signature) = call.signature {
+                        part["thoughtSignature"] = json!(signature);
+                    }
+                    parts.push(part);
+                }
+                json!({
+                    "candidates": [{"content": {"role": "model", "parts": parts}, "finishReason": "STOP"}],
+                    "usageMetadata": usage_json(kind, usage),
+                })
+            }
         };
         Reply::Json(200, body.to_string())
     }))
+}
+
+pub fn system_slot(kind: ApiKind, body: &Value) -> String {
+    match kind {
+        ApiKind::Anthropic => body["system"].to_string(),
+        ApiKind::OpenAi => body["messages"][0].to_string(),
+        ApiKind::OpenAiResponses => body["instructions"].to_string(),
+        ApiKind::Gemini => body["systemInstruction"].to_string(),
+    }
+}
+
+pub fn convo_slot(kind: ApiKind, body: &Value) -> String {
+    match kind {
+        ApiKind::Anthropic | ApiKind::OpenAi => body["messages"].to_string(),
+        ApiKind::OpenAiResponses => body["input"].to_string(),
+        ApiKind::Gemini => body["contents"].to_string(),
+    }
+}
+
+pub fn last_tool_output(kind: ApiKind, body: &Value) -> Option<String> {
+    match kind {
+        ApiKind::Anthropic => {
+            let content = &body["messages"].as_array()?.last()?["content"];
+            content
+                .as_str()
+                .or_else(|| content[0]["content"].as_str())
+                .map(str::to_owned)
+        }
+        ApiKind::OpenAi => body["messages"]
+            .as_array()?
+            .last()?
+            .get("content")?
+            .as_str()
+            .map(str::to_owned),
+        ApiKind::OpenAiResponses => body["input"]
+            .as_array()?
+            .iter()
+            .rev()
+            .find(|item| item["type"] == "function_call_output")?
+            .get("output")?
+            .as_str()
+            .map(str::to_owned),
+        ApiKind::Gemini => {
+            let resp = body["contents"]
+                .as_array()?
+                .last()?
+                .get("parts")?
+                .as_array()?
+                .last()?
+                .get("functionResponse")?
+                .get("response")?;
+            resp.get("result")
+                .or_else(|| resp.get("error"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        }
+    }
+}
+
+pub fn assert_replayed_call_and_signature(kind: ApiKind, body: &Value, id: &str, sig: &str) {
+    match kind {
+        ApiKind::Anthropic => {
+            let text = body["messages"].to_string();
+            assert!(text.contains("tool_use") && text.contains("tool_result"));
+        }
+        ApiKind::OpenAi => {
+            let messages = body["messages"].as_array().unwrap();
+            let a = messages
+                .iter()
+                .find(|m| m["tool_calls"].is_array())
+                .unwrap();
+            assert_eq!(a["tool_calls"][0]["id"], id);
+            assert_eq!(
+                a["tool_calls"][0]["extra_content"],
+                json!({"google": {"thought_signature": sig}})
+            );
+            let r = messages.iter().find(|m| m["role"] == "tool").unwrap();
+            assert_eq!(r["tool_call_id"], id);
+        }
+        ApiKind::OpenAiResponses => {
+            let input = body["input"].as_array().unwrap();
+            assert!(
+                input
+                    .iter()
+                    .any(|i| i["type"] == "reasoning" && i["encrypted_content"] == sig)
+            );
+            assert!(
+                input
+                    .iter()
+                    .any(|i| i["type"] == "function_call" && i["call_id"] == id)
+            );
+            assert!(
+                input
+                    .iter()
+                    .any(|i| i["type"] == "function_call_output" && i["call_id"] == id)
+            );
+        }
+        ApiKind::Gemini => {
+            let contents = body["contents"].as_array().unwrap();
+            let model = contents.iter().find(|c| c["role"] == "model").unwrap();
+            let fc_part = model["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p.get("functionCall").is_some())
+                .unwrap();
+            assert_eq!(fc_part["thoughtSignature"], sig);
+            assert_eq!(fc_part["functionCall"]["id"], id);
+            let user = contents.iter().rev().find(|c| c["role"] == "user").unwrap();
+            let fr_part = user["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p.get("functionResponse").is_some())
+                .unwrap();
+            assert_eq!(fr_part["functionResponse"]["id"], id);
+        }
+    }
 }
 
 pub fn cut(kind: ApiKind, with_call: bool) -> Reply {
@@ -306,6 +485,22 @@ pub fn cut(kind: ApiKind, with_call: bool) -> Reply {
                     json!({"content": "partial answer"})
                 };
                 json!({"choices": [{"message": message, "finish_reason": "length"}], "usage": {"prompt_tokens": 5, "completion_tokens": 4096}})
+            }
+            ApiKind::OpenAiResponses => {
+                let output = if with_call {
+                    json!([{"type": "function_call", "call_id": "t", "name": seen.alias("agenda.delete"), "arguments": "{\"event\":\"e"}])
+                } else {
+                    json!([{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "partial answer"}]}])
+                };
+                json!({"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}, "output": output, "usage": {"input_tokens": 5, "output_tokens": 4096}})
+            }
+            ApiKind::Gemini => {
+                let parts = if with_call {
+                    json!([{"functionCall": {"name": seen.alias("agenda.delete"), "args": {"event": "e"}}}])
+                } else {
+                    json!([{"text": "partial answer"}])
+                };
+                json!({"candidates": [{"content": {"role": "model", "parts": parts}, "finishReason": "MAX_TOKENS"}], "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 4096}})
             }
         };
         Reply::Json(200, body.to_string())

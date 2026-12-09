@@ -63,6 +63,8 @@ pub struct AcceptExtras {
     pub source: Option<crate::slack::SlackSource>,
     /// Direct-tool pass chain; the first candidate is `Accept.target`.
     pub chain: Option<crate::pass::PassChain>,
+    /// Host-authenticated per-request knowledge scope (never populated from request bodies or models).
+    pub knowledge_scope: Option<String>,
 }
 
 #[derive(Clone, Debug)]

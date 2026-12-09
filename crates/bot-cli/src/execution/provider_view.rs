@@ -38,6 +38,8 @@ impl Provider {
                 let kind = match api.kind {
                     ApiKind::Anthropic => "anthropic-api",
                     ApiKind::OpenAi => "openai-api",
+                    ApiKind::OpenAiResponses => "openai-responses",
+                    ApiKind::Gemini => "gemini-api",
                 };
                 let key = match (&api.secret, &api.auth) {
                     (Some(name), _) => format!("secret {name}"),
@@ -55,12 +57,17 @@ impl Provider {
                 let effort_note = api
                     .effort
                     .map_or_else(String::new, |e| format!(" · effort {e}"));
+                let cache_note = if api.cache_session {
+                    " · cache session"
+                } else {
+                    ""
+                };
                 let fallback_note = api
                     .fallback
                     .as_deref()
                     .map_or_else(String::new, |fb| format!(" · fallback {fb}"));
                 format!(
-                    "{alias}: {kind} · model {} · upstream {} · {key}{limit}{effort_note}{fallback_note}",
+                    "{alias}: {kind} · model {} · upstream {} · {key}{limit}{effort_note}{cache_note}{fallback_note}",
                     api.model,
                     upstream_host(&api.endpoint)
                 )
@@ -116,11 +123,14 @@ impl Provider {
                 max_tokens: _,
                 limit_field: _,
                 effort: _,
+                cache_session: _,
                 fallback,
             }) => {
                 hash.update([match kind {
                     ApiKind::Anthropic => 2,
                     ApiKind::OpenAi => 3,
+                    ApiKind::OpenAiResponses => 6,
+                    ApiKind::Gemini => 7,
                 }]);
                 field(hash, model.as_bytes());
                 field(hash, endpoint.as_bytes());

@@ -253,6 +253,7 @@ pub(super) fn snapshot(members: &[&str], with_binding: bool) -> Arc<Snapshot> {
         knowledge: vec![],
         memory_seeds: vec![],
         triggers: vec![],
+        tool_exposure: Default::default(),
     };
     Arc::new(Snapshot {
         id: ProfileId("personal".into()),

@@ -386,6 +386,17 @@ pub async fn run(settings: &Settings) -> Result<(), String> {
         problems.extend(weak_http_keys(&*store, snapshot, &loaded.host.gateway).await);
         problems.extend(crate::serve::seed::problems(snapshot));
     }
+    if let Some(profiles_root) = settings.profiles.as_deref() {
+        problems.extend(crate::serve::knowledge::HostKnowledge::validate(
+            profiles_root,
+            loaded.registry.as_ref(),
+        ));
+        if let Err(err) =
+            crate::serve::guard_port::HostGuard::load(profiles_root, loaded.registry.as_ref())
+        {
+            problems.push(err);
+        }
+    }
     for (profile, names) in all_needed_secrets(active.values().map(AsRef::as_ref), &loaded.host) {
         problems.extend(missing_named(&*store, &profile, names, &settings.secrets).await);
     }

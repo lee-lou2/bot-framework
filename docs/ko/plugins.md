@@ -104,9 +104,9 @@ bot mcp sync <skill-dir-under-BOT_PROFILES>
 
 ## 모델에 노출되는 내장 도구
 
-프레임워크 예약 도구 ID 15개(`delegate`, `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`, `schedule.deliver`, `skill.inspect`, `skill.create`, `skill.update`, `skill.delete`, `mcp.add`, `mcp.remove`)는 `tools.yaml`에 선언할 수 없습니다.
+프레임워크 예약 도구 ID 18개(`delegate`, `tool.search`, `knowledge.search`, `knowledge.read`, `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`, `schedule.deliver`, `skill.inspect`, `skill.create`, `skill.update`, `skill.delete`, `mcp.add`, `mcp.remove`)는 `tools.yaml`에 선언할 수 없습니다.
 
-- `anthropic-api`, `openai-api` 및 VM CLI 러너는 에이전트 스코프 상한 내에 있을 때 `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`을 노출하며, 직계 자식이 있는 에이전트에는 `delegate`(`{"agent":"main/research","instruction":"Summarize today's agenda"}`)를 추가로 노출합니다. `schedule.deliver`는 호스트가 전달 초안 승인용으로 내부 사용합니다.
+- `anthropic-api`, `openai-api`, `openai-responses`, `gemini-api` 및 VM CLI 러너는 에이전트 스코프 상한 내에 있을 때 `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`을 노출하며, 직계 자식이 있는 에이전트에는 `delegate`(`{"agent":"main/research","instruction":"Summarize today's agenda"}`)를, 지연 도구 탐색(`tool_exposure: deferred` 또는 16개 초과 `auto`)이 활성화된 경우 `tool.search`를, 프로필 또는 에이전트의 `knowledge/knowledge.yaml`이 검색 가능한 컬렉션(`indexed_graph`, `decision_tree`, `synced_source`)을 선언한 경우 `knowledge.search`/`knowledge.read`를 추가로 노출합니다. `schedule.deliver`는 호스트가 전달 초안 승인용으로 내부 사용합니다.
 - 프로필 `super_admins`가 해당 스코프를 보유하면 아래 6개 실시간 관리 도구도 함께 노출됩니다(비슈퍼관리자에게는 숨겨지며 직접 호출 시 `not_super_admin`으로 실패). VM CLI 러너(`claude-cli`, `codex-cli`, `agy-cli`)는 점 표기 이름을 밑줄(`memory_share`, `skill_create`)로 노출하며 API 러너는 요청별로 별칭을 매핑합니다.
 
 | 슈퍼관리자 도구 | 등급 | 동작 |

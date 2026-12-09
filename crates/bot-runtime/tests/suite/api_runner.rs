@@ -38,19 +38,22 @@ async fn a_final_answer_travels_over_real_http_with_the_key_only_in_the_secret_h
                 assert_eq!(seen[0].header("x-api-key"), Some(KEY));
                 assert_eq!(seen[0].header("anthropic-version"), Some("2023-06-01"));
             }
-            ApiKind::OpenAi => {
+            ApiKind::OpenAi | ApiKind::OpenAiResponses => {
                 assert_eq!(
                     seen[0].header("authorization"),
                     Some(format!("Bearer {KEY}").as_str())
                 );
             }
+            ApiKind::Gemini => {
+                assert_eq!(seen[0].header("x-goog-api-key"), Some(KEY));
+            }
         }
         assert_eq!(seen[0].header("content-type"), Some("application/json"));
         let json = seen[0].json();
-        assert_eq!(json["model"], "model-x");
-        let messages = json["messages"].as_array().unwrap();
         match kind {
             ApiKind::Anthropic => {
+                assert_eq!(json["model"], "model-x");
+                let messages = json["messages"].as_array().unwrap();
                 let blocks = json["system"].as_array().expect("system block array");
                 assert_eq!(blocks.len(), 1);
                 assert_eq!(blocks[0]["text"], "profile instructions");
@@ -58,8 +61,24 @@ async fn a_final_answer_travels_over_real_http_with_the_key_only_in_the_secret_h
                 assert_eq!(messages.len(), 1);
             }
             ApiKind::OpenAi => {
+                assert_eq!(json["model"], "model-x");
+                let messages = json["messages"].as_array().unwrap();
                 assert_eq!(messages[0]["role"], "system");
                 assert_eq!(messages.len(), 2);
+            }
+            ApiKind::OpenAiResponses => {
+                assert_eq!(json["model"], "model-x");
+                assert_eq!(json["instructions"], "profile instructions");
+                assert_eq!(json["store"], false);
+                assert_eq!(json["stream"], true);
+                assert_eq!(json["input"].as_array().unwrap().len(), 1);
+            }
+            ApiKind::Gemini => {
+                assert_eq!(
+                    json["systemInstruction"]["parts"][0]["text"],
+                    "profile instructions"
+                );
+                assert_eq!(json["contents"].as_array().unwrap().len(), 1);
             }
         }
     }
@@ -103,6 +122,8 @@ async fn a_tool_call_comes_back_with_the_tool_id_restored_and_a_made_up_name_is_
             let body = match kind {
                 ApiKind::Anthropic => serde_json::json!({"content": [{"type": "tool_use", "id": "t", "name": name, "input": {}}], "stop_reason": "tool_use"}),
                 ApiKind::OpenAi => serde_json::json!({"choices": [{"message": {"tool_calls": [{"id": "t", "type": "function", "function": {"name": name, "arguments": "{}"}}]}, "finish_reason": "tool_calls"}]}),
+                ApiKind::OpenAiResponses => serde_json::json!({"status": "completed", "output": [{"type": "function_call", "call_id": "t", "name": name, "arguments": "{}"}]}),
+                ApiKind::Gemini => serde_json::json!({"candidates": [{"content": {"role": "model", "parts": [{"functionCall": {"name": name, "args": {}}}]}, "finishReason": "STOP"}]}),
             };
             Reply::Json(200, body.to_string())
         })));
@@ -310,9 +331,14 @@ async fn earlier_turns_go_back_as_tool_calls_and_results_in_the_same_request() {
             Ok(ModelStep::Final { .. })
         ));
         let body = api.seen()[0].json();
-        let text = body["messages"].to_string();
+        let slot = match kind {
+            ApiKind::Anthropic | ApiKind::OpenAi => &body["messages"],
+            ApiKind::OpenAiResponses => &body["input"],
+            ApiKind::Gemini => &body["contents"],
+        };
+        let text = slot.to_string();
         assert!(text.contains("Walk"), "{kind:?}");
-        assert!(body["messages"].as_array().unwrap().len() >= 3);
+        assert!(slot.as_array().unwrap().len() >= 3);
         let alias = api.seen()[0].alias("agenda.list");
         assert!(text.contains(&alias), "{kind:?}");
     }

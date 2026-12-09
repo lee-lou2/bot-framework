@@ -141,7 +141,10 @@ async fn a_key_that_cannot_be_used_fails_with_a_fixed_code_before_anything_is_se
         ));
         let header = match kind {
             ApiKind::Anthropic => api.seen()[0].header("x-api-key").map(str::to_owned),
-            ApiKind::OpenAi => api.seen()[0].header("authorization").map(str::to_owned),
+            ApiKind::Gemini => api.seen()[0].header("x-goog-api-key").map(str::to_owned),
+            ApiKind::OpenAi | ApiKind::OpenAiResponses => {
+                api.seen()[0].header("authorization").map(str::to_owned)
+            }
         };
         assert!(header.unwrap().ends_with(KEY));
     }
@@ -186,6 +189,12 @@ async fn a_response_that_contains_the_request_key_is_closed_with_a_fixed_code_in
                         ApiKind::OpenAi => {
                             serde_json::json!({"id": KEY, "choices": [{"message": {"content": "answer"}, "finish_reason": "stop"}]})
                         }
+                        ApiKind::OpenAiResponses => {
+                            serde_json::json!({"id": KEY, "status": "completed", "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "answer"}]}]})
+                        }
+                        ApiKind::Gemini => {
+                            serde_json::json!({"responseId": KEY, "candidates": [{"content": {"role": "model", "parts": [{"text": "answer"}]}, "finishReason": "STOP"}]})
+                        }
                     };
                     Reply::Json(200, body.to_string())
                 })),
@@ -203,6 +212,12 @@ async fn a_response_that_contains_the_request_key_is_closed_with_a_fixed_code_in
                         ),
                         ApiKind::OpenAi => format!(
                             r#"{{"choices":[{{"message":{{"content":"{escaped}"}},"finish_reason":"stop"}}]}}"#
+                        ),
+                        ApiKind::OpenAiResponses => format!(
+                            r#"{{"status":"completed","output":[{{"type":"message","role":"assistant","content":[{{"type":"output_text","text":"{escaped}"}}]}}]}}"#
+                        ),
+                        ApiKind::Gemini => format!(
+                            r#"{{"candidates":[{{"content":{{"role":"model","parts":[{{"text":"{escaped}"}}]}},"finishReason":"STOP"}}]}}"#
                         ),
                     };
                     Reply::Json(200, raw)

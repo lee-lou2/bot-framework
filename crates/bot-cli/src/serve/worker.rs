@@ -6,6 +6,8 @@ use super::{
     claude::{self, Claude},
     decide::LiveInstalled,
     guard::{GuardedBroker, GuardedRuns, StoreHandback},
+    guard_port::HostGuard,
+    knowledge::HostKnowledge,
     models,
     quiesce::{Quiescer, StartedCalls},
     tools::{self, ToolDeps, Tools},
@@ -145,6 +147,24 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
         provider_hosts,
     );
     let auth: Arc<dyn AuthResolver> = Arc::new(auth_engine.clone());
+    let (host_knowledge, host_guard) = match deps.settings.profiles.as_deref() {
+        Some(profiles_root) => {
+            let cache_root = deps
+                .settings
+                .installs
+                .as_ref()
+                .map(|root| root.join("knowledge"))
+                .unwrap_or_else(|| {
+                    std::env::temp_dir().join(format!("bot-knowledge-{}", std::process::id()))
+                });
+            let kb = HostKnowledge::load(profiles_root, &cache_root, deps.registry.as_ref())?
+                .map(|k| Arc::new(k) as Arc<dyn bot_core::knowledge::KnowledgePort>);
+            let gd = HostGuard::load(profiles_root, deps.registry.as_ref())?
+                .map(|g| Arc::new(g) as Arc<dyn bot_core::guard::GuardPort>);
+            (kb, gd)
+        }
+        None => (None, None),
+    };
     let tools = tools::build(ToolDeps {
         host: &deps.host,
         settings: &deps.settings,
@@ -160,6 +180,7 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
         uid: deps.uid,
         routes: deps.routes.clone(),
         active: deps.active.clone(),
+        knowledge: host_knowledge.clone(),
     })
     .await?;
     let broker: Arc<dyn Broker> = Arc::new(GuardedBroker::new(
@@ -274,6 +295,12 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
     }
     if let Some(judge) = memory_judge {
         worker = worker.with_memory_judge(judge);
+    }
+    if let Some(kb) = host_knowledge {
+        worker = worker.with_knowledge(kb);
+    }
+    if let Some(guard) = host_guard {
+        worker = worker.with_guard(guard);
     }
     Ok(Prepared {
         worker,

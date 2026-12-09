@@ -231,7 +231,17 @@ impl Ingress {
 
     /// Admits using the caller's pre-selected route table so auth and intake observe the same profile revision.
     pub async fn admit_with(&self, routes: &Routes, inbound: Inbound) -> Admission {
-        self.admit_sourced(routes, inbound, None).await
+        self.admit_ext(routes, inbound, None, None).await
+    }
+
+    /// Like `admit_with`, attaching a host-authenticated per-request knowledge scope (e.g. signed JWT `bot_scope`).
+    pub async fn admit_scoped(
+        &self,
+        routes: &Routes,
+        inbound: Inbound,
+        knowledge_scope: Option<String>,
+    ) -> Admission {
+        self.admit_ext(routes, inbound, None, knowledge_scope).await
     }
 
     /// Like `admit_with`, attaching authenticated Slack event evidence (also enables `bot/pass` chains).
@@ -240,6 +250,16 @@ impl Ingress {
         routes: &Routes,
         inbound: Inbound,
         source: Option<SlackSource>,
+    ) -> Admission {
+        self.admit_ext(routes, inbound, source, None).await
+    }
+
+    async fn admit_ext(
+        &self,
+        routes: &Routes,
+        inbound: Inbound,
+        source: Option<SlackSource>,
+        knowledge_scope: Option<String>,
     ) -> Admission {
         let started = now_nano();
         let Some(route) = routes.find(&inbound.real) else {
@@ -260,7 +280,9 @@ impl Ingress {
             Real::Http { .. } | Real::HttpModel { .. } => "http",
         };
         let mut seen = Seen::default();
-        let admission = self.admit_inner(routes, inbound, &mut seen, source).await;
+        let admission = self
+            .admit_inner(routes, inbound, &mut seen, source, knowledge_scope)
+            .await;
         observe::record_intake(
             &*self.tracer,
             &Intake {
@@ -287,6 +309,7 @@ impl Ingress {
         inbound: Inbound,
         seen: &mut Seen,
         source: Option<SlackSource>,
+        knowledge_scope: Option<String>,
     ) -> Admission {
         let Some(route) = routes.find(&inbound.real) else {
             return Admission::Ignored;
@@ -402,7 +425,11 @@ impl Ingress {
         let chain = source
             .as_ref()
             .and_then(|_| chain::pass_chain(&route, &inbound, &envelope, &plan, &scopes));
-        let extras = AcceptExtras { source, chain };
+        let extras = AcceptExtras {
+            source,
+            chain,
+            knowledge_scope,
+        };
         self.accept(&route, key, inbound, body_text, plan, scopes, extras)
             .await
     }

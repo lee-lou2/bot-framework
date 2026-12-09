@@ -35,17 +35,22 @@ impl Seen {
 
     pub fn tool_names(&self) -> Vec<String> {
         let body = self.json();
-        body["tools"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|tool| {
-                tool["name"]
-                    .as_str()
-                    .or_else(|| tool["function"]["name"].as_str())
-                    .map(str::to_owned)
-            })
-            .collect()
+        let mut names = Vec::new();
+        for tool in body["tools"].as_array().into_iter().flatten() {
+            if let Some(name) = tool["name"]
+                .as_str()
+                .or_else(|| tool["function"]["name"].as_str())
+            {
+                names.push(name.to_owned());
+            } else if let Some(decls) = tool["functionDeclarations"].as_array() {
+                for decl in decls {
+                    if let Some(name) = decl["name"].as_str() {
+                        names.push(name.to_owned());
+                    }
+                }
+            }
+        }
+        names
     }
 
     /// Resolves the wire alias presented to the model for `tool_id`.

@@ -29,7 +29,22 @@ async fn both_dialects_send_tool_descriptions_from_the_snapshot() {
         assert_eq!(worker.run_once().await, Some(Outcome::Succeeded));
         let seen = api.seen();
         let request = seen[0].json();
-        let declared = request["tools"].as_array().unwrap();
+        let declared: Vec<&serde_json::Value> = match kind {
+            ApiKind::Anthropic | ApiKind::OpenAiResponses => {
+                request["tools"].as_array().unwrap().iter().collect()
+            }
+            ApiKind::OpenAi => request["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| &tool["function"])
+                .collect(),
+            ApiKind::Gemini => request["tools"][0]["functionDeclarations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .collect(),
+        };
         for (id, description) in [
             ("agenda.list", locked_description),
             ("agenda.move", "Moves an event."),
@@ -38,10 +53,7 @@ async fn both_dialects_send_tool_descriptions_from_the_snapshot() {
             let alias = seen[0].alias(id);
             let actual = declared
                 .iter()
-                .map(|tool| match kind {
-                    ApiKind::Anthropic => tool,
-                    ApiKind::OpenAi => &tool["function"],
-                })
+                .copied()
                 .find(|tool| tool["name"] == alias)
                 .unwrap();
             assert_eq!(actual["description"], description, "{kind:?} {id}");

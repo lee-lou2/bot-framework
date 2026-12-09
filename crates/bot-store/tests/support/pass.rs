@@ -130,6 +130,7 @@ pub async fn accept_chain_at(
             AcceptExtras {
                 source: None,
                 chain: Some(chain),
+                knowledge_scope: None,
             },
         )
         .await

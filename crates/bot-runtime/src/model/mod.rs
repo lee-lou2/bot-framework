@@ -20,7 +20,9 @@ mod sandbox;
 pub mod session;
 
 pub use agy::AgyRunner;
-pub use api::{ApiClient, ApiEndpoint, ApiKind, ApiRunner, ApiSettings, Effort, LimitField};
+pub use api::{
+    ApiClient, ApiEndpoint, ApiKind, ApiRunner, ApiSettings, Effort, LimitField, valid_gemini_model,
+};
 pub use claude_code::ClaudeCodeRunner;
 pub use cli::{CliConfig, CliKind, CliModel};
 pub use codex::CodexRunner;
