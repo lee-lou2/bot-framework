@@ -1,12 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 716" width="1120" height="716" role="img" aria-labelledby="t-rt-l d-rt-l">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 744" width="1120" height="744" role="img" aria-labelledby="t-rt-l d-rt-l">
   <title id="t-rt-l">Bot Framework Runtime Architecture &amp; Trust Boundaries</title>
-  <desc id="d-rt-l">Gateway, Scheduler, and Admin commit requests and approvals to PostgreSQL (bot-store), while the trusted host Worker and Broker (single authorization gate) run isolated Model VMs, upstream Model APIs, MCP tool sandboxes (srt), and remote MCP servers.</desc>
+  <desc id="d-rt-l">Gateway (CLI, Slack, Telegram, OpenAI/JWT HTTP), Scheduler, and Admin commit requests and approvals to PostgreSQL (bot-store), while the trusted host Worker (with KnowledgePort and L1 GuardPort) and Broker (single authorization gate with tool.search, knowledge tools, and AuthResolver) run isolated Model VMs, 4 upstream Model APIs, MCP tool sandboxes (srt), and remote MCP servers.</desc>
   <style>
     .bg { fill: #f5f5f5; }
-    .frame { fill: #f5f5f5; stroke: #cfd5dd; stroke-width: 1; }
-    .hdr-bg { fill: #f5f5f5; }
-    .ftr-bg { fill: #f5f5f5; }
     .hdr-rule { stroke: rgba(45,49,66,0.14); stroke-width: 1; }
     .dot { fill: rgba(45,49,66,0.11); }
     .zone { fill: rgba(45,49,66,0.025); stroke: rgba(45,49,66,0.18); stroke-width: 0.9; }
@@ -29,8 +26,8 @@
     .ttl-sm { font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Segoe UI', sans-serif; font-size: 12.5px; font-weight: 700; fill: #2d3142; }
     .ttl-acc { font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Segoe UI', sans-serif; font-size: 14px; font-weight: 700; fill: #bf4520; }
     .sub { font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Segoe UI', sans-serif; font-size: 10px; fill: #4f5d75; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace; font-size: 8.8px; fill: #4f5d75; }
-    .mono-ink { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace; font-size: 9.2px; font-weight: 500; fill: #2d3142; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace; font-size: 8.6px; fill: #4f5d75; }
+    .mono-ink { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace; font-size: 9px; font-weight: 500; fill: #2d3142; }
     .zlbl { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace; font-size: 8px; font-weight: 600; letter-spacing: 0.12em; fill: #5a6580; }
     .zlbl-acc { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace; font-size: 8px; font-weight: 600; letter-spacing: 0.12em; fill: #bf4520; }
     .edge { fill: none; stroke: #4f5d75; stroke-width: 1.2; }
@@ -50,7 +47,7 @@
     .fv { font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Segoe UI', sans-serif; font-size: 10px; fill: #2d3142; }
   </style>
   <defs>
-    <clipPath id="clip-rt-l"><rect x="0.5" y="0.5" width="1119" height="715" rx="10"/></clipPath>
+    <clipPath id="clip-rt-l"><rect x="0.5" y="0.5" width="1119" height="743" rx="10"/></clipPath>
     <pattern id="dots-rt-l" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1" cy="1" r="0.85" class="dot"/>
     </pattern>
@@ -74,201 +71,206 @@
     </marker>
   </defs>
   <g clip-path="url(#clip-rt-l)">
-    <rect width="1120" height="716" class="bg"/>
-    <rect x="0" y="76" width="1120" height="560" fill="url(#dots-rt-l)" opacity="0.6"/>
+    <rect width="1120" height="744" class="bg"/>
+    <rect x="0" y="76" width="1120" height="588" fill="url(#dots-rt-l)" opacity="0.6"/>
     <!-- Header -->
     <text x="24" y="28" class="h-eye">ARCHITECTURE · BOT FRAMEWORK · RUNTIME &amp; TRUST BOUNDARIES</text>
     <text x="24" y="51" class="h-title">Bot Framework Runtime Architecture</text>
-    <text x="24" y="67" class="h-sub">Single binary (bot serve --role all) loads profiles, commits to PostgreSQL first, and executes via the broker gate &amp; sandboxes</text>
+    <text x="24" y="67" class="h-sub">Single binary (bot serve --role all) commits to PostgreSQL first, runs Knowledge &amp; L1 Guard loops, and gates all tools via Broker</text>
     <line x1="0" y1="76" x2="1120" y2="76" class="hdr-rule"/>
 
-    <!-- Diagram canvas translated down by 68 -->
     <g transform="translate(0,68)">
       <!-- ZONES -->
-      <rect x="20" y="28" width="208" height="520" rx="8" class="zone"/>
-      <rect x="44" y="22" width="160" height="14" rx="2" class="lbl-bg"/>
-      <text x="124" y="32" text-anchor="middle" class="zlbl">INGRESS · OPS ROLES</text>
+      <rect x="20" y="24" width="208" height="552" rx="8" class="zone"/>
+      <rect x="44" y="18" width="160" height="14" rx="2" class="lbl-bg"/>
+      <text x="124" y="28" text-anchor="middle" class="zlbl">INGRESS · OPS ROLES</text>
 
-      <rect x="504" y="28" width="232" height="520" rx="8" class="zone"/>
-      <rect x="520" y="22" width="200" height="14" rx="2" class="lbl-bg"/>
-      <text x="620" y="32" text-anchor="middle" class="zlbl">WORKER PROCESS · TRUSTED HOST</text>
+      <rect x="504" y="24" width="232" height="552" rx="8" class="zone"/>
+      <rect x="520" y="18" width="200" height="14" rx="2" class="lbl-bg"/>
+      <text x="620" y="28" text-anchor="middle" class="zlbl">WORKER PROCESS · TRUSTED HOST</text>
 
-      <rect x="820" y="28" width="280" height="520" rx="8" class="zone-dash"/>
-      <rect x="866" y="22" width="188" height="14" rx="2" class="lbl-bg"/>
-      <text x="960" y="32" text-anchor="middle" class="zlbl">SANDBOXED &amp; EXTERNAL</text>
+      <rect x="820" y="24" width="280" height="552" rx="8" class="zone-dash"/>
+      <rect x="866" y="18" width="188" height="14" rx="2" class="lbl-bg"/>
+      <text x="960" y="28" text-anchor="middle" class="zlbl">SANDBOXED &amp; EXTERNAL</text>
 
       <!-- ARROWS -->
       <path d="M 212,92 H 244 Q 252,92 252,100 V 176 Q 252,184 260,184 H 284" class="edge-acc" marker-end="url(#ar-a-rt-l)"/>
-      <path d="M 284,212 H 244 Q 236,212 236,204 V 144 Q 236,136 228,136 H 212" class="edge-dash" marker-end="url(#ar-m-rt-l)"/>
-      <line x1="212" y1="284" x2="284" y2="284" class="edge" marker-end="url(#ar-m-rt-l)"/>
-      <path d="M 212,440 H 244 Q 252,440 252,432 V 364 Q 252,356 260,356 H 284" class="edge" marker-start="url(#ar-mr-rt-l)" marker-end="url(#ar-m-rt-l)"/>
+      <path d="M 284,212 H 244 Q 236,212 236,204 V 148 Q 236,140 228,140 H 212" class="edge-dash" marker-end="url(#ar-m-rt-l)"/>
+      <line x1="212" y1="296" x2="284" y2="296" class="edge" marker-end="url(#ar-m-rt-l)"/>
+      <path d="M 212,464 H 244 Q 252,464 252,456 V 376 Q 252,368 260,368 H 284" class="edge" marker-start="url(#ar-mr-rt-l)" marker-end="url(#ar-m-rt-l)"/>
       <path d="M 448,200 H 472 Q 480,200 480,192 V 124 Q 480,116 488,116 H 520" class="edge" marker-end="url(#ar-m-rt-l)"/>
-      <path d="M 520,164 H 496 Q 488,164 488,172 V 236 Q 488,244 480,244 H 448" class="edge-dash" marker-end="url(#ar-m-rt-l)"/>
-      <line x1="448" y1="340" x2="520" y2="340" class="edge-acc" marker-start="url(#ar-ar-rt-l)" marker-end="url(#ar-a-rt-l)"/>
-      <path d="M 448,492 H 480 Q 488,492 488,484 V 440 Q 488,432 496,432 H 520" class="edge-dash" marker-end="url(#ar-m-rt-l)"/>
-      <line x1="620" y1="212" x2="620" y2="292" class="edge-acc" marker-end="url(#ar-a-rt-l)"/>
+      <path d="M 520,174 H 496 Q 488,174 488,182 V 240 Q 488,248 480,248 H 448" class="edge-dash" marker-end="url(#ar-m-rt-l)"/>
+      <line x1="448" y1="358" x2="520" y2="358" class="edge-acc" marker-start="url(#ar-ar-rt-l)" marker-end="url(#ar-a-rt-l)"/>
+      <path d="M 448,516 H 480 Q 488,516 488,508 V 454 Q 488,446 496,446 H 520" class="edge-dash" marker-end="url(#ar-m-rt-l)"/>
+      <line x1="620" y1="238" x2="620" y2="302" class="edge-acc" marker-end="url(#ar-a-rt-l)"/>
       <line x1="720" y1="108" x2="836" y2="108" class="edge" marker-end="url(#ar-m-rt-l)"/>
-      <path d="M 836,144 H 768 Q 760,144 760,152 V 312 Q 760,320 752,320 H 720" class="edge-acc" marker-end="url(#ar-a-rt-l)"/>
-      <path d="M 720,188 H 752 a 8,8 0 0,1 16,0 H 780 Q 788,188 788,196 V 224 Q 788,232 796,232 H 836" class="edge-lnk" marker-end="url(#ar-l-rt-l)"/>
-      <path d="M 720,348 H 780 Q 788,348 788,340 V 276 Q 788,268 796,268 H 836" class="edge-lnk" marker-end="url(#ar-l-rt-l)"/>
-      <line x1="720" y1="384" x2="836" y2="384" class="edge" marker-end="url(#ar-m-rt-l)"/>
-      <path d="M 720,444 H 768 Q 776,444 776,452 V 480 Q 776,488 784,488 H 836" class="edge-lnk" marker-end="url(#ar-l-rt-l)"/>
+      <path d="M 836,144 H 768 Q 760,144 760,152 V 322 Q 760,330 752,330 H 720" class="edge-acc" marker-end="url(#ar-a-rt-l)"/>
+      <path d="M 720,198 H 752 a 8,8 0 0,1 16,0 H 780 Q 788,198 788,206 V 230 Q 788,238 796,238 H 836" class="edge-lnk" marker-end="url(#ar-l-rt-l)"/>
+      <path d="M 720,362 H 780 Q 788,362 788,354 V 284 Q 788,276 796,276 H 836" class="edge-lnk" marker-end="url(#ar-l-rt-l)"/>
+      <line x1="720" y1="400" x2="836" y2="400" class="edge" marker-end="url(#ar-m-rt-l)"/>
+      <path d="M 720,466 H 768 Q 776,466 776,474 V 508 Q 776,516 784,516 H 836" class="edge-lnk" marker-end="url(#ar-l-rt-l)"/>
 
       <!-- EDGE LABELS -->
       <rect x="220" y="76" width="56" height="13" rx="2" class="lbl-bg"/>
       <text x="248" y="86" text-anchor="middle" class="elbl-acc">Accept TX</text>
-      <rect x="224" y="140" width="44" height="13" rx="2" class="lbl-bg"/>
-      <text x="246" y="150" text-anchor="middle" class="elbl">Reply</text>
-      <rect x="222" y="268" width="52" height="13" rx="2" class="lbl-bg"/>
-      <text x="248" y="278" text-anchor="middle" class="elbl">Schedule</text>
-      <rect x="220" y="444" width="56" height="13" rx="2" class="lbl-bg"/>
-      <text x="248" y="454" text-anchor="middle" class="elbl">Decide/Ops</text>
+      <rect x="224" y="144" width="44" height="13" rx="2" class="lbl-bg"/>
+      <text x="246" y="154" text-anchor="middle" class="elbl">Reply</text>
+      <rect x="222" y="280" width="52" height="13" rx="2" class="lbl-bg"/>
+      <text x="248" y="290" text-anchor="middle" class="elbl">Schedule</text>
+      <rect x="220" y="468" width="56" height="13" rx="2" class="lbl-bg"/>
+      <text x="248" y="478" text-anchor="middle" class="elbl">Decide/Ops</text>
       <rect x="454" y="100" width="56" height="13" rx="2" class="lbl-bg"/>
       <text x="482" y="110" text-anchor="middle" class="elbl">Claim run</text>
-      <rect x="454" y="248" width="56" height="13" rx="2" class="lbl-bg"/>
-      <text x="482" y="258" text-anchor="middle" class="elbl">Done/Reply</text>
-      <rect x="454" y="324" width="60" height="13" rx="2" class="lbl-bg"/>
-      <text x="484" y="334" text-anchor="middle" class="elbl-acc">Call/Audit</text>
-      <rect x="454" y="496" width="56" height="13" rx="2" class="lbl-bg"/>
-      <text x="482" y="506" text-anchor="middle" class="elbl">Keys/Rev</text>
-      <rect x="572" y="244" width="96" height="14" rx="2" class="lbl-bg"/>
-      <text x="620" y="254" text-anchor="middle" class="elbl-acc">Broker::call</text>
+      <rect x="454" y="252" width="56" height="13" rx="2" class="lbl-bg"/>
+      <text x="482" y="262" text-anchor="middle" class="elbl">Done/Reply</text>
+      <rect x="454" y="342" width="60" height="13" rx="2" class="lbl-bg"/>
+      <text x="484" y="352" text-anchor="middle" class="elbl-acc">Call/Audit</text>
+      <rect x="454" y="520" width="56" height="13" rx="2" class="lbl-bg"/>
+      <text x="482" y="530" text-anchor="middle" class="elbl">Keys/Rev</text>
+      <rect x="572" y="262" width="96" height="14" rx="2" class="lbl-bg"/>
+      <text x="620" y="272" text-anchor="middle" class="elbl-acc">Broker::call</text>
       <rect x="742" y="92" width="70" height="13" rx="2" class="lbl-bg"/>
       <text x="777" y="102" text-anchor="middle" class="elbl">Spawn VM</text>
-      <rect x="728" y="246" width="64" height="14" rx="2" class="lbl-bg"/>
-      <text x="760" y="256" text-anchor="middle" class="elbl-acc">Relay HTTP</text>
-      <rect x="766" y="168" width="48" height="14" rx="2" class="lbl-bg"/>
-      <text x="790" y="178" text-anchor="middle" class="elbl-lnk">API call</text>
-      <rect x="764" y="294" width="68" height="14" rx="2" class="lbl-bg"/>
-      <text x="798" y="304" text-anchor="middle" class="elbl-lnk">Proxy / Embed</text>
-      <rect x="748" y="368" width="56" height="13" rx="2" class="lbl-bg"/>
-      <text x="776" y="378" text-anchor="middle" class="elbl">stdio</text>
-      <rect x="738" y="494" width="76" height="13" rx="2" class="lbl-bg"/>
-      <text x="776" y="504" text-anchor="middle" class="elbl-lnk" font-size="7.5">Streamable HTTP</text>
+      <rect x="728" y="254" width="64" height="14" rx="2" class="lbl-bg"/>
+      <text x="760" y="264" text-anchor="middle" class="elbl-acc">Relay HTTP</text>
+      <rect x="766" y="176" width="48" height="14" rx="2" class="lbl-bg"/>
+      <text x="790" y="186" text-anchor="middle" class="elbl-lnk">API call</text>
+      <rect x="764" y="308" width="68" height="14" rx="2" class="lbl-bg"/>
+      <text x="798" y="318" text-anchor="middle" class="elbl-lnk">Proxy / Embed</text>
+      <rect x="748" y="384" width="56" height="13" rx="2" class="lbl-bg"/>
+      <text x="776" y="394" text-anchor="middle" class="elbl">stdio</text>
+      <rect x="738" y="522" width="76" height="13" rx="2" class="lbl-bg"/>
+      <text x="776" y="532" text-anchor="middle" class="elbl-lnk" font-size="7.5">Streamable HTTP</text>
 
       <!-- NODES -->
       <g id="node-gateway">
-        <rect x="36" y="64" width="176" height="120" rx="6" class="node"/>
-        <text x="48" y="84" class="eye">ROLE · bot-gateway</text>
-        <text x="48" y="106" class="ttl">Gateway</text>
-        <line x1="48" y1="116" x2="200" y2="116" class="div"/>
-        <text x="48" y="134" class="sub">CLI · Slack · OpenAI HTTP</text>
-        <text x="48" y="152" class="mono">verify → normalize</text>
-        <text x="48" y="168" class="mono">→ accept → outbox reply</text>
+        <rect x="36" y="56" width="176" height="138" rx="6" class="node"/>
+        <text x="48" y="76" class="eye">ROLE · bot-gateway</text>
+        <text x="48" y="98" class="ttl">Gateway</text>
+        <line x1="48" y1="108" x2="200" y2="108" class="div"/>
+        <text x="48" y="126" class="sub">CLI · Slack · Telegram</text>
+        <text x="48" y="142" class="sub">OpenAI /v1 · JWT HTTP</text>
+        <text x="48" y="160" class="mono">bot_scope · X-Bot-Thread</text>
+        <text x="48" y="176" class="mono">verify → accept → outbox</text>
       </g>
       <g id="node-scheduler">
-        <rect x="36" y="232" width="176" height="104" rx="6" class="node"/>
-        <text x="48" y="252" class="eye">ROLE · bot-runtime</text>
-        <text x="48" y="274" class="ttl">Scheduler</text>
-        <line x1="48" y1="284" x2="200" y2="284" class="div"/>
-        <text x="48" y="302" class="sub">Static Cron · Chat Schedules</text>
-        <text x="48" y="318" class="mono">Direct tool / agent runs</text>
+        <rect x="36" y="244" width="176" height="104" rx="6" class="node"/>
+        <text x="48" y="264" class="eye">ROLE · bot-runtime</text>
+        <text x="48" y="286" class="ttl">Scheduler</text>
+        <line x1="48" y1="296" x2="200" y2="296" class="div"/>
+        <text x="48" y="314" class="sub">Static Cron · Chat Schedules</text>
+        <text x="48" y="330" class="mono">Direct tool / agent runs</text>
       </g>
       <g id="node-admin">
-        <rect x="36" y="384" width="176" height="140" rx="6" class="node"/>
-        <text x="48" y="404" class="eye">ROLE · bot-admin</text>
-        <text x="48" y="426" class="ttl">Admin · Approvals</text>
-        <line x1="48" y1="436" x2="200" y2="436" class="div"/>
-        <text x="48" y="454" class="sub">axum Admin UI / API</text>
-        <text x="48" y="472" class="sub">Approvals · Resume / Cancel</text>
-        <text x="48" y="492" class="mono">OTLP traces · logs</text>
-        <text x="48" y="508" class="mono">Sentry-compatible issues</text>
+        <rect x="36" y="400" width="176" height="152" rx="6" class="node"/>
+        <text x="48" y="420" class="eye">ROLE · bot-admin</text>
+        <text x="48" y="442" class="ttl">Admin · Approvals</text>
+        <line x1="48" y1="452" x2="200" y2="452" class="div"/>
+        <text x="48" y="470" class="sub">axum Admin UI / API</text>
+        <text x="48" y="488" class="sub">Approvals · Resume / Cancel</text>
+        <text x="48" y="508" class="mono">OTLP (worker.guard) · logs</text>
+        <text x="48" y="524" class="mono">Sentry-compatible issues</text>
+        <text x="48" y="540" class="mono">Slack/TG owner DM cards</text>
       </g>
       <g id="node-pg">
-        <rect x="284" y="148" width="164" height="248" rx="6" class="node-focal"/>
+        <rect x="284" y="148" width="164" height="266" rx="6" class="node-focal"/>
         <text x="296" y="168" class="eye-acc">FOCAL · bot-store</text>
         <text x="296" y="192" class="ttl-acc">PostgreSQL</text>
         <text x="296" y="208" class="sub">Durable store (accept=TX)</text>
         <line x1="296" y1="220" x2="436" y2="220" class="div-acc"/>
         <text x="296" y="240" class="mono-ink">· Idempotent RequestKey</text>
-        <text x="296" y="260" class="mono-ink">· Queue · Lease · Gen</text>
-        <text x="296" y="280" class="mono-ink">· Approvals · Grants</text>
-        <text x="296" y="300" class="mono-ink">· Effects · Holds (Held)</text>
-        <text x="296" y="320" class="mono-ink">· Hybrid Memory (f16)</text>
-        <text x="296" y="340" class="mono-ink">· Outbox reply ledger</text>
-        <text x="296" y="360" class="mono-ink">· Audit chain · Revision</text>
-        <text x="296" y="380" class="mono">Atomic TX (zero loss)</text>
+        <text x="296" y="259" class="mono-ink">· Queue · Lease · Gen</text>
+        <text x="296" y="278" class="mono-ink">· Approvals · Grants</text>
+        <text x="296" y="297" class="mono-ink">· Effects · Holds (Held)</text>
+        <text x="296" y="316" class="mono-ink">· Hybrid Memory (f16)</text>
+        <text x="296" y="335" class="mono-ink">· bot_credentials (AEAD)</text>
+        <text x="296" y="354" class="mono-ink">· Outbox · bot_scope</text>
+        <text x="296" y="373" class="mono-ink">· Audit chain · Revision</text>
+        <text x="296" y="396" class="mono">Atomic TX (zero loss)</text>
       </g>
       <g id="node-secrets">
-        <rect x="284" y="440" width="164" height="88" rx="6" class="node-soft"/>
-        <text x="296" y="460" class="eye">HOST ONLY · SECRETS</text>
-        <text x="296" y="480" class="ttl-sm">SecretStore · Profile</text>
-        <text x="296" y="498" class="sub">Role keys · Fingerprint</text>
-        <text x="296" y="514" class="mono">Never exposed to models</text>
+        <rect x="284" y="460" width="164" height="92" rx="6" class="node-soft"/>
+        <text x="296" y="480" class="eye">HOST ONLY · AUTH</text>
+        <text x="296" y="500" class="ttl-sm">SecretStore · OAuth</text>
+        <text x="296" y="518" class="sub">SecretStore + bot_credentials</text>
+        <text x="296" y="536" class="mono">Never exposed to models</text>
       </g>
       <g id="node-worker">
-        <rect x="520" y="64" width="200" height="148" rx="6" class="node"/>
-        <text x="532" y="84" class="eye">EXECUTION · bot-runtime</text>
-        <text x="532" y="106" class="ttl">Worker</text>
-        <line x1="532" y1="116" x2="708" y2="116" class="div"/>
-        <text x="532" y="134" class="sub">Claim lease · Hybrid recall</text>
-        <text x="532" y="152" class="sub">Memory judge · Delegation</text>
-        <text x="532" y="174" class="mono">API: inject key on send</text>
-        <text x="532" y="190" class="mono">CLI: spawn disposable VM</text>
+        <rect x="520" y="56" width="200" height="182" rx="6" class="node"/>
+        <text x="532" y="76" class="eye">EXECUTION · bot-runtime</text>
+        <text x="532" y="98" class="ttl">Worker</text>
+        <line x1="532" y1="108" x2="708" y2="108" class="div"/>
+        <text x="532" y="126" class="sub">Claim lease · Hybrid recall</text>
+        <text x="532" y="143" class="sub">KnowledgePort (bot-knowledge)</text>
+        <text x="532" y="160" class="sub">GuardPort L1 loop (bot-guard)</text>
+        <text x="532" y="177" class="sub">Memory judge · Delegation</text>
+        <text x="532" y="198" class="mono">API (4 wires): key on send</text>
+        <text x="532" y="214" class="mono">CLI (3 CLIs): disposable VM</text>
       </g>
       <g id="node-broker">
-        <rect x="520" y="292" width="200" height="188" rx="6" class="node-focal"/>
-        <text x="532" y="312" class="eye-acc">FOCAL · bot-broker</text>
-        <text x="532" y="336" class="ttl-acc">Broker</text>
-        <text x="532" y="352" class="sub">Single tool &amp; model gate</text>
-        <line x1="532" y1="364" x2="708" y2="364" class="div-acc"/>
-        <text x="532" y="384" class="mono-ink">· Caller ∩ Agent ∩ Tool</text>
-        <text x="532" y="404" class="mono-ink">· Approvals · Effect ledger</text>
-        <text x="532" y="424" class="mono-ink">· VM relay (/mcp)</text>
-        <text x="532" y="444" class="mono-ink">· Model proxy (3 protocols)</text>
-        <text x="532" y="464" class="mono">Ordering · Rate limits · Audit</text>
+        <rect x="520" y="302" width="200" height="204" rx="6" class="node-focal"/>
+        <text x="532" y="322" class="eye-acc">FOCAL · bot-broker</text>
+        <text x="532" y="346" class="ttl-acc">Broker</text>
+        <text x="532" y="362" class="sub">Single tool &amp; model gate</text>
+        <line x1="532" y1="374" x2="708" y2="374" class="div-acc"/>
+        <text x="532" y="394" class="mono-ink">· Caller ∩ Agent ∩ Tool</text>
+        <text x="532" y="413" class="mono-ink">· tool.search · knowledge.*</text>
+        <text x="532" y="432" class="mono-ink">· Approvals · Effect ledger</text>
+        <text x="532" y="451" class="mono-ink">· AuthResolver · VM relay</text>
+        <text x="532" y="470" class="mono-ink">· Model proxy (3 protocols)</text>
+        <text x="532" y="492" class="mono">Ordering · Rate limits · Audit</text>
       </g>
       <g id="node-vm">
-        <rect x="836" y="64" width="248" height="112" rx="6" class="node-dash"/>
-        <text x="848" y="84" class="eye-acc">UNTRUSTED · APPLE CONTAINER</text>
-        <text x="848" y="106" class="ttl-sm">Model Sandbox VM</text>
-        <line x1="848" y1="116" x2="1072" y2="116" class="div"/>
-        <text x="848" y="134" class="sub">Disposable claude / codex / agy VM</text>
-        <text x="848" y="150" class="mono">Session token only · bot-init firewall</text>
-        <text x="848" y="166" class="mono">claude-only read · Relay egress</text>
+        <rect x="836" y="56" width="248" height="116" rx="6" class="node-dash"/>
+        <text x="848" y="76" class="eye-acc">UNTRUSTED · APPLE CONTAINER</text>
+        <text x="848" y="98" class="ttl-sm">Model Sandbox VM</text>
+        <line x1="848" y1="108" x2="1072" y2="108" class="div"/>
+        <text x="848" y="126" class="sub">Disposable claude / codex / agy VM</text>
+        <text x="848" y="143" class="mono">Session token only · bot-init firewall</text>
+        <text x="848" y="159" class="mono">claude-only read · Relay egress</text>
       </g>
       <g id="node-providers">
-        <rect x="836" y="204" width="248" height="92" rx="6" class="node-link"/>
-        <text x="848" y="224" class="eye-lnk">UPSTREAM · HTTPS</text>
-        <text x="848" y="246" class="ttl-sm">Upstream AI APIs</text>
-        <line x1="848" y1="256" x2="1072" y2="256" class="div"/>
-        <text x="848" y="274" class="sub">LLM · Embeddings · System One</text>
-        <text x="848" y="288" class="mono">Host-only keys · Leak guard on reply</text>
+        <rect x="836" y="202" width="248" height="104" rx="6" class="node-link"/>
+        <text x="848" y="222" class="eye-lnk">UPSTREAM · HTTPS</text>
+        <text x="848" y="244" class="ttl-sm">Upstream AI APIs</text>
+        <line x1="848" y1="254" x2="1072" y2="254" class="div"/>
+        <text x="848" y="272" class="sub">4 Direct APIs · Embeddings · Judge</text>
+        <text x="848" y="289" class="mono">AuthResolver keys · Leak guard on reply</text>
       </g>
       <g id="node-mcp-srt">
-        <rect x="836" y="328" width="248" height="104" rx="6" class="node"/>
-        <text x="848" y="348" class="eye">SANDBOX · srt (stdio)</text>
-        <text x="848" y="370" class="ttl-sm">MCP Tool Sandbox</text>
-        <line x1="848" y1="380" x2="1072" y2="380" class="div"/>
-        <text x="848" y="398" class="sub">Authorized calls · Declared keys only</text>
-        <text x="848" y="416" class="mono">Allowed host egress → external APIs</text>
+        <rect x="836" y="336" width="248" height="106" rx="6" class="node"/>
+        <text x="848" y="356" class="eye">SANDBOX · srt (stdio)</text>
+        <text x="848" y="378" class="ttl-sm">MCP Tool Sandbox</text>
+        <line x1="848" y1="388" x2="1072" y2="388" class="div"/>
+        <text x="848" y="406" class="sub">Authorized calls · Declared keys only</text>
+        <text x="848" y="424" class="mono">Allowed host egress → external APIs</text>
       </g>
       <g id="node-remote-mcp">
-        <rect x="836" y="452" width="248" height="76" rx="6" class="node-link"/>
-        <text x="848" y="472" class="eye-lnk">REMOTE · STREAMABLE HTTP</text>
-        <text x="848" y="494" class="ttl-sm">Remote MCP Server</text>
-        <text x="848" y="514" class="sub">Registered exact host:port only</text>
+        <rect x="836" y="472" width="248" height="80" rx="6" class="node-link"/>
+        <text x="848" y="492" class="eye-lnk">REMOTE · STREAMABLE HTTP</text>
+        <text x="848" y="514" class="ttl-sm">Remote MCP Server</text>
+        <text x="848" y="534" class="sub">Exact host:port · Bearer / OAuth PKCE</text>
       </g>
     </g>
 
     <!-- Footer Invariants Ledger -->
-  <line x1="1" y1="636" x2="1119" y2="636" class="hdr-rule"/>
-  <line x1="24" y1="652" x2="24" y2="700" class="bar"/>
-  <text x="34" y="662" class="fk">INVARIANT 01 · MODEL ISOLATION</text>
-  <text x="34" y="681" class="fv">Models never touch the host or service keys</text>
-  <text x="34" y="697" class="fv">(VM session token / API host header inject)</text>
-  <line x1="296" y1="652" x2="296" y2="700" class="bar-acc"/>
-  <text x="306" y="662" class="fk-acc">INVARIANT 02 · SINGLE BROKER GATE</text>
-  <text x="306" y="681" class="fv">All tool auth, approvals, and auditing pass</text>
-  <text x="306" y="697" class="fv">exclusively through Broker::call</text>
-  <line x1="568" y1="652" x2="568" y2="700" class="bar-acc"/>
-  <text x="578" y="662" class="fk-acc">INVARIANT 03 · DB-FIRST DURABILITY</text>
-  <text x="578" y="681" class="fv">Request accepted only on PostgreSQL commit</text>
-  <text x="578" y="697" class="fv">Survives crashes, restarts, and waits</text>
-  <line x1="840" y1="652" x2="840" y2="700" class="bar"/>
-  <text x="850" y="662" class="fk">INVARIANT 04 · HUMAN APPROVAL</text>
-  <text x="850" y="681" class="fv">Irreversible writes (effects) bind to exact</text>
-  <text x="850" y="697" class="fv">arguments and require human confirmation</text>
+    <line x1="1" y1="664" x2="1119" y2="664" class="hdr-rule"/>
+    <line x1="24" y1="680" x2="24" y2="728" class="bar"/>
+    <text x="34" y="690" class="fk">INVARIANT 01 · MODEL ISOLATION</text>
+    <text x="34" y="709" class="fv">Models never touch host or service keys</text>
+    <text x="34" y="725" class="fv">(VM session token / AuthResolver header)</text>
+    <line x1="296" y1="680" x2="296" y2="728" class="bar-acc"/>
+    <text x="306" y="690" class="fk-acc">INVARIANT 02 · SINGLE BROKER GATE</text>
+    <text x="306" y="709" class="fv">All tool auth, tool.search, knowledge.*,</text>
+    <text x="306" y="725" class="fv">approvals, and audits pass Broker::call</text>
+    <line x1="568" y1="680" x2="568" y2="728" class="bar-acc"/>
+    <text x="578" y="690" class="fk-acc">INVARIANT 03 · DB-FIRST DURABILITY</text>
+    <text x="578" y="709" class="fv">Request accepted only on PG commit;</text>
+    <text x="578" y="725" class="fv">survives crashes, restarts, and waits</text>
+    <line x1="840" y1="680" x2="840" y2="728" class="bar"/>
+    <text x="850" y="690" class="fk">INVARIANT 04 · HUMAN APPROVAL</text>
+    <text x="850" y="709" class="fv">Irreversible effects bind to exact args</text>
+    <text x="850" y="725" class="fv">and require human confirmation</text>
   </g>
-  <rect x="0.5" y="0.5" width="1119" height="715" rx="10" fill="none" stroke="#cfd5dd" stroke-width="1"/>
+  <rect x="0.5" y="0.5" width="1119" height="743" rx="10" fill="none" stroke="#cfd5dd" stroke-width="1"/>
 </svg>

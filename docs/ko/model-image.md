@@ -15,7 +15,7 @@ images/model/verify.sh "$ref"               # 가짜 업스트림으로 실제 `
 
 `--cli codex`에는 `--build-arg CODEX_VERSION=... --build-arg CODEX_SHA256=...`가 필요하며, `--cli agy`에는 `--build-arg AGY_VERSION=... --build-arg AGY_URL=... --build-arg AGY_SHA256=...`(glibc 링크 arm64 바이너리용 선택적 `--build-arg AGY_GLIBC_COMPAT=1`)가 필요합니다. 필수 인자가 누락되면 빌드가 fail-closed로 중단됩니다. `images/model/verify.sh`는 현재 `claude` 이미지만 검증합니다.
 
-`host.json`의 `sandbox.apple.image`(`claude-cli` 전용 호스트) 또는 `sandbox.apple.images`(`{"claude": "...", "codex": "...", "agy": "..."}`)에 `build.sh`가 출력한 다이제스트 참조를 설정하세요. `container build`는 가변 `name:tag` 참조만 생성하므로 `build.sh`가 `127.0.0.1`에 바인딩된 다이제스트 고정 CNCF Distribution 레지스트리를 임시로 띄워 이미지를 푸시한 뒤 **다이제스트로 다시 풀**해 불변 로컬 참조를 저장하고 종료 시 레지스트리를 삭제합니다(런타임에는 불필요). `container image prune -a`는 사용하지 않는 다이제스트 참조를 삭제하므로 실행하지 마세요.
+`host.json`의 `sandbox.apple.images`(`{"claude": "...", "codex": "...", "agy": "..."}`)에 `build.sh`가 출력한 다이제스트 참조를 설정하세요. `container build`는 가변 `name:tag` 참조만 생성하므로 `build.sh`가 `127.0.0.1`에 바인딩된 다이제스트 고정 CNCF Distribution 레지스트리를 임시로 띄워 이미지를 푸시한 뒤 **다이제스트로 다시 풀**해 불변 로컬 참조를 저장하고 종료 시 레지스트리를 삭제합니다(런타임에는 불필요). `container image prune -a`는 사용하지 않는 다이제스트 참조를 삭제하므로 실행하지 마세요.
 
 ## 어댑터 계약
 
@@ -46,7 +46,7 @@ images/model/verify.sh "$ref"               # 가짜 업스트림으로 실제 `
 
 1. 새 릴리스의 체크섬을 검증합니다(Claude는 서명된 `manifest.json`의 `platforms.linux-arm64-musl.checksum`, Codex/Agy는 운영자가 고정한 arm64 릴리스 체크섬).
 2. `images/model/Containerfile`에서 `CLAUDE_VERSION`과 `CLAUDE_SHA256`을 수정합니다(또는 `images/model/Containerfile.codex`/`images/model/Containerfile.agy`에 새 고정 `--build-arg` 값을 전달하며, 베이스 이미지 업데이트 시 `BUILDER` 태그와 다이제스트를 모두 수정).
-3. `images/model/build.sh --cli <cli>`(`claude`는 `images/model/verify.sh` 포함)를 다시 실행한 뒤 새 다이제스트 참조를 `sandbox.apple.image` 또는 `sandbox.apple.images.<cli>`에 반영합니다.
+3. `images/model/build.sh --cli <cli>`(`claude`는 `images/model/verify.sh` 포함)를 다시 실행한 뒤 새 다이제스트 참조를 `sandbox.apple.images.<cli>`에 반영합니다.
 
 `nftables`와 `setpriv`는 고정된 Alpine 브랜치에서 설치되며 버전이 `/etc/bot-model-image`에 기록됩니다. Alpine 패키지 업데이트 이후 같은 `Containerfile`을 다시 빌드하면 다른 다이제스트가 나오므로 항상 `build.sh`가 출력한 정확한 다이제스트를 배포하세요.
 

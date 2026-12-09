@@ -22,13 +22,13 @@ scripts/release-check.sh --list             # 단계 이름 출력
 | `clippy` | `cargo clippy --workspace --all-targets --locked -- -D warnings` (`--bin bot` 포함) | 동일 |
 | `test` | `cargo test --workspace --locked --no-fail-fast`(한 번에 모든 실패 노출). `BOT_TEST_DATABASE_URL`이 설정되면 PG 테스트 실행(미설정 시 자체 건너뜀). `--strict`에서는 DB 미설정·연결 불가 시 사전 실패하고 `BOT_TEST_REQUIRE_DB=1`과 `BOT_REQUIRE_NODE=1`을 설정. | 동일 (PostgreSQL 16 서비스 + DB 필수) |
 | `integration` | 필수 엔드투엔드 통합 테스트: 실제 `claude` CLI, `srt` 샌드박스, Apple container 모델 VM, 합성 시크릿 스윕(`secret_sweep`: stderr/감사/스토어/컬렉터 누출 0건), 공식 OpenAI SDK(`openai_compat`)를 `BOT_CLAUDE_CANARY`, `BOT_SRT_CANARY`, `BOT_CONTAINER_CANARY`, `BOT_OPENAI_CANARY=required`, `BOT_TEST_REQUIRE_DB=1`, `BOT_REQUIRE_NODE=1`로 실행. **무건너뛰기 계약:** 필수 도구, `container` 서비스, `BOT_MODEL_IMAGE`, DB, SDK 환경 중 하나라도 빠지면 사전 실패하며 모든 타깃은 1개 이상 통과하고 건너뛰기 표식(`skipped:`/`skipping:`)이 0건이어야 함. `#[ignore]` 수는 `INTEGRATION_TESTS`의 `ignored=N`과 일치해야 함(기본 `0`, 현재 CI 전용 `split_roles`만 `ignored=1`이며 `selftest`가 소스와 대조 검증). `--strict` 또는 `--only integration`에서 실행(기본 실행에서는 눈에 띄는 `SKIP`). | CI에 없음 (Apple container·실제 `claude` 없음. CI `Linux tool sandbox` 작업이 필수 모드로 `srt_canary` 실행) |
-| `contracts` | `.github/scripts/check_contracts.py`(Python 3.11+ `tomllib`, `jsonschema`, `PyYAML` 필요): 파일당 ≤600줄(`Cargo.lock` 제외), 1행 `//!` 모듈 헤더, 편집기/병합 잔여물(`*.bak`, `*.orig`, `*.rej`, `*.swp`, `*~`) 금지, 스키마/예제 검증(`AGENT.md`/`SKILL.md` 프런트매터 스키마, 폴더명 일치, 닫히지 않은 `---` — 엄격한 YAML 1.2 파싱, 중복 키/앵커 금지, 크기 제한, 파일 간 참조는 `test`의 Rust `bot-profile` 테스트에서 수행), 문서 계약, CI 워크플로 강화, `rust-toolchain.toml` 고정, `crates/bot-cli/tests/openai_sdk` 고정 + CI 작업 보호(아래 상세). | 동일 |
+| `contracts` | `.github/scripts/check_contracts.py`(Python 3.11+ `tomllib`, `jsonschema`, `PyYAML` 필요): 파일당 ≤600줄(`Cargo.lock` 제외), 1행 `//!` 모듈 헤더, 10-크레이트 계층 규칙(`bot-core`/`bot-guard`/`bot-knowledge` 내부 런타임 의존성 0개; 중간 6개 크레이트 `bot-core` 전용), 편집기/병합 잔여물(`*.bak`, `*.orig`, `*.rej`, `*.swp`, `*~`) 금지, 스키마/예제 검증(`AGENT.md`/`SKILL.md` 프런트매터 스키마, 폴더명 일치, 닫히지 않은 `---` — 엄격한 YAML 1.2 파싱, 중복 키/앵커 금지, 크기 제한, 파일 간 참조는 `test`의 Rust `bot-profile` 테스트에서 수행), 문서 계약(`docs_contract.py`), 드리프트 가드(`drift_guard.py`), CI 워크플로 강화, `rust-toolchain.toml` 고정, `crates/bot-cli/tests/openai_sdk` 고정 + CI 작업 보호(아래 상세). | 동일 |
 | `deny` | `cargo deny --all-features --locked check licenses bans advisories sources` | 동일 |
 | `secrets-tree` | 배포 가능 파일(추적 파일 + `.gitignore` 제외 미추적 파일)을 임시 디렉터리로 복사해 `gitleaks dir` 실행 + `gitleaks git --staged`. 목록 오류나 파일 0개 시 실패. | 동일 |
 | `secrets-history` | **고정된 전체 미러**에서 `gitleaks git --log-opts="--all --full-history -m"` 실행(모든 ref와 병합 부모 포함). | 동일 |
 | `identity` | 고정 미러의 모든 커밋(author + committer)과 주석 태그가 `@users.noreply.github.com`을 사용하는지 확인. git 오류 시 실패. | 로컬 전용 |
 | `private-terms` | `scripts/private_terms_check.py`로 작업 트리, 인덱스, 고정 미러 이력(`Cargo.lock`과 숨김 파일 포함) 스캔. | 로컬 전용 (목록 비공개) |
-| `selftest` | 합성 목록과 임시 저장소로 `scripts/test_*.py` 자체 테스트 실행. | 동일 |
+| `selftest` | 합성 목록과 임시 저장소로 `scripts/test_*.py` 자체 테스트(`scripts/test_drift_guard.py` 포함) 실행. | 동일 |
 | *(CI 전용)* | Linux `tool-sandbox`(`srt_canary`)와 `runs_personal_demo`(`split_roles`로 실제 도구, 승인, `cron`, PostgreSQL 검증). | CI 전용 |
 
 **핵심 불변식:**
@@ -49,7 +49,7 @@ scripts/release-check.sh --list             # 단계 이름 출력
 ## 릴리스 전 체크리스트
 
 1. 깨끗한 전체 클론에서 아래 필수 환경 변수와 함께 `scripts/release-check.sh --strict`를 실행하고, 통과한 커밋을 기록한 뒤 정확히 그 커밋을 푸시하세요(브랜치 이름이나 `HEAD`를 다시 읽지 말 것).
-2. `RELEASE_CHECK_OFFLINE=1` **없이** `scripts/release-check.sh --only deny`를 실행해 RustSec 권고 DB를 갱신하세요(네트워크가 필요한 유일한 게이트 단계이며 CI는 항상 온라인 실행). 영향받는 의존성을 업그레이드하거나 `deny.toml`에 날짜와 근거가 포함된 `ignore` 항목을 기록하세요.
+2. `RELEASE_CHECK_OFFLINE=1` **없이** `scripts/release-check.sh --only deny`를 실행해 RustSec 권고 DB를 갱신하세요(네트워크가 필요한 유일한 게이트 단계이며 CI는 항상 온라인 실행). 영향받는 의존성을 업그레이드하거나 `deny.toml`에 날짜와 근거가 포함된 `ignore` 항목을 기록하세요(현재 `RUSTSEC-2026-0459`, `RUSTSEC-2026-0543`, `RUSTSEC-2026-0555` 추적 중; [로드맵](roadmap.md) 참고).
 3. `deny.toml`의 `allow`는 최소로 유지하세요. `license-not-encountered` 경고를 유발하는 라이선스는 제거합니다(`multiple-versions = "warn"`은 치명적 오류 아님).
 
 ## 환경 변수

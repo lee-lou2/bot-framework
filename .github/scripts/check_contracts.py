@@ -24,6 +24,7 @@ DIGEST_IMAGE = re.compile(r"^[^@\s]+@sha256:[0-9a-f]{64}$")
 # A tool version is a release (`1.98.1`), not a moving channel or a range.
 EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+")
 EXACT_PIN = re.compile(r"=\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?")
+LEAF_CRATES = {"bot-core", "bot-guard", "bot-knowledge"}
 MIDDLE_CRATES = {"bot-profile", "bot-store", "bot-runtime", "bot-broker", "bot-gateway", "bot-admin"}
 # Text that must not appear in the code of a workflow (YAML comments are ignored).
 FORBIDDEN = (
@@ -85,7 +86,7 @@ def check_files():
 
 
 def workspace_problems(root=Path(".")):
-    """Enforce exact `=` pins on external dependencies and the crate layering rule (`bot-core` <- 6 middle crates <- `bot-cli`)."""
+    """Enforce exact `=` pins on external dependencies and the 10-crate layering rule (`{bot-core, bot-guard, bot-knowledge}` <- 6 middle crates <- `bot-cli`)."""
     problems = []
     try:
         ws = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
@@ -112,8 +113,8 @@ def workspace_problems(root=Path(".")):
                 for dep, spec in (table.get(section) or {}).items():
                     pkg = spec.get("package", dep) if isinstance(spec, dict) else dep
                     if section == "dependencies" and pkg in member_names:
-                        if crate == "bot-core":
-                            problems.append(f"{member}/Cargo.toml: `bot-core` must not depend on internal crate `{pkg}`")
+                        if crate in LEAF_CRATES:
+                            problems.append(f"{member}/Cargo.toml: leaf crate `{crate}` must not depend on internal crate `{pkg}`")
                         elif crate in MIDDLE_CRATES and pkg != "bot-core":
                             problems.append(f"{member}/Cargo.toml: middle crate `{crate}` must not depend on `{pkg}` at runtime")
                     if isinstance(spec, dict) and (spec.get("workspace") or "path" in spec):

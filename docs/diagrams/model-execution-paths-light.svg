@@ -1,12 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 660" width="1120" height="660" role="img" aria-labelledby="t-pt-l d-pt-l">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 688" width="1120" height="688" role="img" aria-labelledby="t-pt-l d-pt-l">
   <title id="t-pt-l">Bot Framework Model Execution Paths Comparison</title>
-  <desc id="d-pt-l">Compares the recommended Direct API path (anthropic-api, openai-api) and the disposable Apple container VM path (claude-cli, codex-cli, agy-cli) for CLI harnesses and optional isolated file reads — both block secret exposure and route every tool call through Broker::call.</desc>
+  <desc id="d-pt-l">Compares the default Direct API path (anthropic-api, openai-api, openai-responses, gemini-api with prompt caching and L1 GuardPort) and the disposable Apple container VM path (claude-cli, codex-cli, agy-cli) — both block secret exposure and route every MCP, tool.search, and knowledge tool call through Broker::call.</desc>
   <style>
     .bg { fill: #f5f5f5; }
-    .frame { fill: #f5f5f5; stroke: #cfd5dd; stroke-width: 1; }
-    .hdr-bg { fill: #f5f5f5; }
-    .ftr-bg { fill: #f5f5f5; }
     .hdr-rule { stroke: rgba(45,49,66,0.14); stroke-width: 1; }
     .dot { fill: rgba(45,49,66,0.11); }
     .zone { fill: rgba(45,49,66,0.025); stroke: rgba(45,49,66,0.18); stroke-width: 0.9; }
@@ -29,8 +26,8 @@
     .ttl-sm { font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Segoe UI', sans-serif; font-size: 12.5px; font-weight: 700; fill: #2d3142; }
     .ttl-acc { font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Segoe UI', sans-serif; font-size: 14px; font-weight: 700; fill: #bf4520; }
     .sub { font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Segoe UI', sans-serif; font-size: 10px; fill: #4f5d75; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace; font-size: 8.8px; fill: #4f5d75; }
-    .mono-ink { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace; font-size: 9.2px; font-weight: 500; fill: #2d3142; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace; font-size: 8.6px; fill: #4f5d75; }
+    .mono-ink { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace; font-size: 9px; font-weight: 500; fill: #2d3142; }
     .zlbl { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace; font-size: 8px; font-weight: 600; letter-spacing: 0.12em; fill: #5a6580; }
     .zlbl-acc { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace; font-size: 8px; font-weight: 600; letter-spacing: 0.12em; fill: #bf4520; }
     .edge { fill: none; stroke: #4f5d75; stroke-width: 1.2; }
@@ -50,7 +47,7 @@
     .fv { font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Segoe UI', sans-serif; font-size: 10px; fill: #2d3142; }
   </style>
   <defs>
-    <clipPath id="clip-pt-l"><rect x="0.5" y="0.5" width="1119" height="659" rx="10"/></clipPath>
+    <clipPath id="clip-pt-l"><rect x="0.5" y="0.5" width="1119" height="687" rx="10"/></clipPath>
     <pattern id="dots-pt-l" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1" cy="1" r="0.85" class="dot"/>
     </pattern>
@@ -74,148 +71,157 @@
     </marker>
   </defs>
   <g clip-path="url(#clip-pt-l)">
-    <rect width="1120" height="660" class="bg"/>
-    <rect x="0" y="76" width="1120" height="504" fill="url(#dots-pt-l)" opacity="0.6"/>
+    <rect width="1120" height="688" class="bg"/>
+    <rect x="0" y="76" width="1120" height="532" fill="url(#dots-pt-l)" opacity="0.6"/>
     <!-- Header -->
     <text x="24" y="28" class="h-eye">EXECUTION MODEL · SECURITY ISOLATION · TWO PATHS</text>
     <text x="24" y="51" class="h-title">Model Execution Paths: Direct API vs Disposable VM</text>
-    <text x="24" y="67" class="h-sub">Neither path exposes host files, shell, or service keys to models — every tool call passes through Broker::call</text>
+    <text x="24" y="67" class="h-sub">4 direct API wires &amp; 3 VM CLI harnesses — zero secret exposure, Broker::call tool gate, and L1 GuardPort verification</text>
     <line x1="0" y1="76" x2="1120" y2="76" class="hdr-rule"/>
 
     <g transform="translate(0,68)">
       <!-- ZONES -->
-      <rect x="24" y="28" width="1072" height="196" rx="8" class="zone"/>
-      <rect x="44" y="22" width="424" height="14" rx="2" class="lbl-bg"/>
-      <text x="52" y="32" class="zlbl">PATH A · DIRECT API (anthropic-api / openai-api · RECOMMENDED)</text>
+      <rect x="24" y="24" width="1072" height="216" rx="8" class="zone"/>
+      <rect x="44" y="18" width="526" height="14" rx="2" class="lbl-bg"/>
+      <text x="52" y="28" class="zlbl">PATH A · DIRECT API (anthropic-api / openai-api / openai-responses / gemini-api · DEFAULT)</text>
 
-      <rect x="24" y="256" width="1072" height="236" rx="8" class="zone"/>
-      <rect x="44" y="250" width="516" height="14" rx="2" class="lbl-bg"/>
-      <text x="52" y="260" class="zlbl-acc">PATH B · CLI HARNESSES IN DISPOSABLE VM (claude-cli / codex-cli / agy-cli)</text>
+      <rect x="24" y="266" width="1072" height="252" rx="8" class="zone"/>
+      <rect x="44" y="260" width="524" height="14" rx="2" class="lbl-bg"/>
+      <text x="52" y="270" class="zlbl-acc">PATH B · CLI HARNESSES IN DISPOSABLE VM (claude-cli / codex-cli / agy-cli)</text>
 
       <!-- PATH A ARROWS -->
-      <line x1="340" y1="128" x2="264" y2="128" class="edge-lnk" marker-start="url(#ar-lr-pt-l)" marker-end="url(#ar-l-pt-l)"/>
-      <line x1="564" y1="128" x2="640" y2="128" class="edge-acc" marker-end="url(#ar-a-pt-l)"/>
-      <line x1="836" y1="128" x2="904" y2="128" class="edge" marker-end="url(#ar-m-pt-l)"/>
+      <line x1="340" y1="132" x2="264" y2="132" class="edge-lnk" marker-start="url(#ar-lr-pt-l)" marker-end="url(#ar-l-pt-l)"/>
+      <line x1="564" y1="132" x2="640" y2="132" class="edge-acc" marker-end="url(#ar-a-pt-l)"/>
+      <line x1="836" y1="132" x2="900" y2="132" class="edge" marker-end="url(#ar-m-pt-l)"/>
 
-      <rect x="268" y="106" width="68" height="14" rx="2" class="lbl-bg"/>
-      <text x="302" y="116" text-anchor="middle" class="elbl-lnk">HTTPS + key</text>
-      <rect x="268" y="136" width="68" height="13" rx="2" class="lbl-bg"/>
-      <text x="302" y="146" text-anchor="middle" class="elbl">Text · Plan</text>
-      <rect x="568" y="106" width="68" height="14" rx="2" class="lbl-bg"/>
-      <text x="602" y="116" text-anchor="middle" class="elbl-acc">Broker::call</text>
-      <rect x="844" y="106" width="52" height="14" rx="2" class="lbl-bg"/>
-      <text x="870" y="116" text-anchor="middle" class="elbl">stdio/HTTP</text>
+      <rect x="268" y="110" width="68" height="14" rx="2" class="lbl-bg"/>
+      <text x="302" y="120" text-anchor="middle" class="elbl-lnk">HTTPS + key</text>
+      <rect x="268" y="140" width="68" height="13" rx="2" class="lbl-bg"/>
+      <text x="302" y="150" text-anchor="middle" class="elbl">Text · Plan</text>
+      <rect x="568" y="110" width="68" height="14" rx="2" class="lbl-bg"/>
+      <text x="602" y="120" text-anchor="middle" class="elbl-acc">Broker::call</text>
+      <rect x="840" y="110" width="54" height="14" rx="2" class="lbl-bg"/>
+      <text x="867" y="120" text-anchor="middle" class="elbl">stdio/HTTP</text>
 
       <!-- PATH B ARROWS -->
-      <line x1="564" y1="352" x2="640" y2="352" class="edge-acc" marker-end="url(#ar-a-pt-l)"/>
-      <path d="M 738,416 V 452 Q 738,460 730,460 H 164 Q 156,460 156,452 V 408" class="edge-lnk" marker-end="url(#ar-l-pt-l)"/>
-      <line x1="836" y1="352" x2="904" y2="352" class="edge" marker-end="url(#ar-m-pt-l)"/>
+      <line x1="564" y1="370" x2="640" y2="370" class="edge-acc" marker-end="url(#ar-a-pt-l)"/>
+      <path d="M 738,442 V 480 Q 738,488 730,488 H 164 Q 156,488 156,480 V 432" class="edge-lnk" marker-end="url(#ar-l-pt-l)"/>
+      <line x1="836" y1="370" x2="900" y2="370" class="edge" marker-end="url(#ar-m-pt-l)"/>
 
-      <rect x="568" y="330" width="68" height="14" rx="2" class="lbl-bg"/>
-      <text x="602" y="340" text-anchor="middle" class="elbl-acc">Relay only</text>
-      <rect x="568" y="360" width="68" height="13" rx="2" class="lbl-bg"/>
-      <text x="602" y="370" text-anchor="middle" class="elbl">Token only</text>
-      <rect x="344" y="453" width="236" height="14" rx="2" class="lbl-bg"/>
-      <text x="462" y="463" text-anchor="middle" class="elbl-lnk">Only broker proxy injects provider key → HTTPS</text>
-      <rect x="844" y="330" width="52" height="14" rx="2" class="lbl-bg"/>
-      <text x="870" y="340" text-anchor="middle" class="elbl">stdio/HTTP</text>
+      <rect x="568" y="348" width="68" height="14" rx="2" class="lbl-bg"/>
+      <text x="602" y="358" text-anchor="middle" class="elbl-acc">Relay only</text>
+      <rect x="568" y="378" width="68" height="13" rx="2" class="lbl-bg"/>
+      <text x="602" y="388" text-anchor="middle" class="elbl">Token only</text>
+      <rect x="314" y="481" width="296" height="14" rx="2" class="lbl-bg"/>
+      <text x="462" y="491" text-anchor="middle" class="elbl-lnk">Only broker proxy injects AuthResolver key → HTTPS</text>
+      <rect x="840" y="348" width="54" height="14" rx="2" class="lbl-bg"/>
+      <text x="867" y="358" text-anchor="middle" class="elbl">stdio/HTTP</text>
 
       <!-- PATH A NODES -->
       <g id="pa-api">
-        <rect x="48" y="72" width="216" height="116" rx="6" class="node-link"/>
-        <text x="60" y="92" class="eye-lnk">UPSTREAM ENDPOINT</text>
-        <text x="60" y="114" class="ttl-sm">Model Provider API</text>
-        <line x1="60" y1="124" x2="252" y2="124" class="div"/>
-        <text x="60" y="142" class="mono">/v1/messages (Anthropic)</text>
-        <text x="60" y="158" class="mono">/chat/completions (OpenAI)</text>
-        <text x="60" y="174" class="sub">HTTPS required (loopback HTTP ok)</text>
+        <rect x="48" y="60" width="216" height="154" rx="6" class="node-link"/>
+        <text x="60" y="80" class="eye-lnk">UPSTREAM ENDPOINTS · 4 WIRES</text>
+        <text x="60" y="102" class="ttl-sm">Model Provider APIs</text>
+        <line x1="60" y1="112" x2="252" y2="112" class="div"/>
+        <text x="60" y="130" class="mono">/v1/messages (anthropic-api)</text>
+        <text x="60" y="147" class="mono">/chat/completions (openai-api)</text>
+        <text x="60" y="164" class="mono">/responses (openai-responses)</text>
+        <text x="60" y="181" class="mono">:generateContent (gemini-api)</text>
+        <text x="60" y="199" class="sub">HTTPS required (loopback HTTP ok)</text>
       </g>
       <g id="pa-worker">
-        <rect x="340" y="72" width="224" height="116" rx="6" class="node"/>
-        <text x="352" y="92" class="eye">TRUSTED HOST · Linux / macOS</text>
-        <text x="352" y="114" class="ttl-sm">Worker (Direct API Runner)</text>
-        <line x1="352" y1="124" x2="552" y2="124" class="div"/>
-        <text x="352" y="142" class="sub">No VM · Messages only · No shell/FS</text>
-        <text x="352" y="158" class="sub">Header key on send · 2x rev check</text>
-        <text x="352" y="174" class="mono">Key leak → secret_in_response</text>
+        <rect x="340" y="60" width="224" height="154" rx="6" class="node"/>
+        <text x="352" y="80" class="eye">TRUSTED HOST · Linux / macOS</text>
+        <text x="352" y="102" class="ttl-sm">Worker (Direct API + L1 Guard)</text>
+        <line x1="352" y1="112" x2="552" y2="112" class="div"/>
+        <text x="352" y="130" class="sub">No VM · Prompt cache · No shell/FS</text>
+        <text x="352" y="147" class="sub">AuthResolver key · 2x rev check</text>
+        <text x="352" y="164" class="sub">GuardPort: scrub → 1x rewrite</text>
+        <text x="352" y="181" class="mono">Fail-closed pre-send + fallback</text>
+        <text x="352" y="199" class="mono">Key leak → secret_in_response</text>
       </g>
       <g id="pa-broker">
-        <rect x="640" y="72" width="196" height="116" rx="6" class="node-focal"/>
-        <text x="652" y="92" class="eye-acc">SINGLE GATE</text>
-        <text x="652" y="114" class="ttl-acc">Broker</text>
-        <line x1="652" y1="124" x2="824" y2="124" class="div-acc"/>
-        <text x="652" y="142" class="sub">Auth · Approvals · Audit</text>
-        <text x="652" y="158" class="sub">Resumes exact plan on approval</text>
-        <text x="652" y="174" class="mono">Idempotent ID · Call ledger</text>
+        <rect x="640" y="60" width="196" height="154" rx="6" class="node-focal"/>
+        <text x="652" y="80" class="eye-acc">SINGLE GATE</text>
+        <text x="652" y="102" class="ttl-acc">Broker</text>
+        <line x1="652" y1="112" x2="824" y2="112" class="div-acc"/>
+        <text x="652" y="130" class="sub">Auth · Approvals · Audit</text>
+        <text x="652" y="147" class="sub">tool.search (dual-rev auth)</text>
+        <text x="652" y="164" class="sub">knowledge.search / read</text>
+        <text x="652" y="181" class="sub">Resumes exact plan on approval</text>
+        <text x="652" y="199" class="mono">Idempotent ID · Call ledger</text>
       </g>
       <g id="pa-tools">
-        <rect x="904" y="72" width="168" height="116" rx="6" class="node"/>
-        <text x="916" y="92" class="eye">TOOLS</text>
-        <text x="916" y="114" class="ttl-sm">MCP · Built-ins</text>
-        <line x1="916" y1="124" x2="1060" y2="124" class="div"/>
-        <text x="916" y="142" class="sub">srt sandbox · Remote MCP</text>
-        <text x="916" y="158" class="mono">memory/schedule/skill/mcp</text>
-        <text x="916" y="174" class="mono">delegate · pass (no read)</text>
+        <rect x="900" y="60" width="176" height="154" rx="6" class="node"/>
+        <text x="912" y="80" class="eye">TOOLS</text>
+        <text x="912" y="102" class="ttl-sm">MCP · Built-ins</text>
+        <line x1="912" y1="112" x2="1064" y2="112" class="div"/>
+        <text x="912" y="130" class="sub">srt sandbox · Remote MCP</text>
+        <text x="912" y="147" class="mono">tool.search · knowledge.*</text>
+        <text x="912" y="164" class="mono">memory / schedule</text>
+        <text x="912" y="181" class="mono">skill.* / mcp.* (admin)</text>
+        <text x="912" y="199" class="mono">delegate (no file read)</text>
       </g>
 
       <!-- PATH B NODES -->
       <g id="pb-api">
-        <rect x="48" y="296" width="216" height="112" rx="6" class="node-link"/>
-        <text x="60" y="316" class="eye-lnk">UPSTREAM ENDPOINT</text>
-        <text x="60" y="338" class="ttl-sm">Provider API</text>
-        <line x1="60" y1="348" x2="252" y2="348" class="div"/>
-        <text x="60" y="366" class="sub">Unreachable directly from VM</text>
-        <text x="60" y="382" class="mono">Broker proxy connects only</text>
-        <text x="60" y="398" class="mono">GuardedUpstream rev check</text>
+        <rect x="48" y="304" width="216" height="128" rx="6" class="node-link"/>
+        <text x="60" y="324" class="eye-lnk">UPSTREAM ENDPOINT</text>
+        <text x="60" y="346" class="ttl-sm">Provider API</text>
+        <line x1="60" y1="356" x2="252" y2="356" class="div"/>
+        <text x="60" y="374" class="sub">Unreachable directly from VM</text>
+        <text x="60" y="392" class="mono">Broker proxy + AuthResolver</text>
+        <text x="60" y="410" class="mono">GuardedUpstream rev check</text>
       </g>
       <g id="pb-vm">
-        <rect x="340" y="288" width="224" height="128" rx="6" class="node-dash"/>
-        <text x="352" y="308" class="eye-acc">UNTRUSTED · DISPOSABLE VM</text>
-        <text x="352" y="330" class="ttl-sm">CLI Harness in VM</text>
-        <line x1="352" y1="340" x2="552" y2="340" class="div"/>
-        <text x="352" y="358" class="sub">Fresh VM per run · Zero secrets</text>
-        <text x="352" y="374" class="mono">bot-init firewall + drop privs</text>
-        <text x="352" y="390" class="mono">Read-only /bot/AGENTS.md</text>
-        <text x="352" y="406" class="mono">claude / codex / agy · MCP cfg</text>
+        <rect x="340" y="296" width="224" height="146" rx="6" class="node-dash"/>
+        <text x="352" y="316" class="eye-acc">UNTRUSTED · DISPOSABLE VM</text>
+        <text x="352" y="338" class="ttl-sm">CLI Harness in VM</text>
+        <line x1="352" y1="348" x2="552" y2="348" class="div"/>
+        <text x="352" y="366" class="sub">Fresh VM per run · Zero secrets</text>
+        <text x="352" y="384" class="mono">bot-init firewall + drop privs</text>
+        <text x="352" y="402" class="mono">Read-only /bot/AGENTS.md</text>
+        <text x="352" y="420" class="mono">claude / codex / agy · MCP cfg</text>
       </g>
       <g id="pb-broker">
-        <rect x="640" y="288" width="196" height="128" rx="6" class="node-focal"/>
-        <text x="652" y="308" class="eye-acc">RELAY + PROXY + GATE</text>
-        <text x="652" y="330" class="ttl-acc">Broker</text>
-        <line x1="652" y1="340" x2="824" y2="340" class="div-acc"/>
-        <text x="652" y="358" class="sub">Verifies claim session token</text>
-        <text x="652" y="376" class="mono">Provider-pinned model proxy</text>
-        <text x="652" y="394" class="mono">POST /mcp → Broker::call</text>
+        <rect x="640" y="296" width="196" height="146" rx="6" class="node-focal"/>
+        <text x="652" y="316" class="eye-acc">RELAY + PROXY + GATE</text>
+        <text x="652" y="338" class="ttl-acc">Broker</text>
+        <line x1="652" y1="348" x2="824" y2="348" class="div-acc"/>
+        <text x="652" y="366" class="sub">Verifies claim session token</text>
+        <text x="652" y="384" class="mono">Provider-pinned model proxy</text>
+        <text x="652" y="402" class="mono">POST /mcp → Broker::call</text>
+        <text x="652" y="420" class="mono">tool.search · knowledge.*</text>
       </g>
       <g id="pb-tools">
-        <rect x="904" y="296" width="168" height="112" rx="6" class="node"/>
-        <text x="916" y="316" class="eye">TOOLS</text>
-        <text x="916" y="338" class="ttl-sm">MCP · Built-ins</text>
-        <line x1="916" y1="348" x2="1060" y2="348" class="div"/>
-        <text x="916" y="366" class="sub">srt sandbox · Remote MCP</text>
-        <text x="916" y="382" class="mono">memory/schedule/skill/mcp</text>
-        <text x="916" y="398" class="mono">delegate · read (claude)</text>
+        <rect x="900" y="304" width="176" height="128" rx="6" class="node"/>
+        <text x="912" y="324" class="eye">TOOLS</text>
+        <text x="912" y="346" class="ttl-sm">MCP · Built-ins</text>
+        <line x1="912" y1="356" x2="1064" y2="356" class="div"/>
+        <text x="912" y="374" class="sub">srt sandbox · Remote MCP</text>
+        <text x="912" y="392" class="mono">tool.search · knowledge.*</text>
+        <text x="912" y="410" class="mono">delegate · read (claude)</text>
       </g>
     </g>
 
     <!-- Footer Ledger -->
-  <line x1="1" y1="580" x2="1119" y2="580" class="hdr-rule"/>
-  <line x1="24" y1="596" x2="24" y2="644" class="bar"/>
-  <text x="34" y="606" class="fk">WHEN TO CHOOSE</text>
-  <text x="34" y="625" class="fv">Use Direct API by default for chat &amp; tools</text>
-  <text x="34" y="641" class="fv">Use Disposable VM for CLI harnesses or read</text>
-  <line x1="296" y1="596" x2="296" y2="644" class="bar-acc"/>
-  <text x="306" y="606" class="fk-acc">SHARED BROKER GATE</text>
-  <text x="306" y="625" class="fv">Both paths share Broker::call for tool auth,</text>
-  <text x="306" y="641" class="fv">human approvals, effect ledger, and audit</text>
-  <line x1="568" y1="596" x2="568" y2="644" class="bar"/>
-  <text x="578" y="606" class="fk">ANCHOR VM</text>
-  <text x="578" y="625" class="fv">Holds host-only network for CLI VMs</text>
-  <text x="578" y="641" class="fv">Passes only relay IP:Port to trusted init</text>
-  <line x1="840" y1="596" x2="840" y2="644" class="bar"/>
-  <text x="850" y="606" class="fk">STALE WORKER GUARD</text>
-  <text x="850" y="625" class="fv">On active-set change, stale workers abort</text>
-  <text x="850" y="641" class="fv">key reads and sends, releasing to queue</text>
+    <line x1="1" y1="608" x2="1119" y2="608" class="hdr-rule"/>
+    <line x1="24" y1="624" x2="24" y2="672" class="bar"/>
+    <text x="34" y="634" class="fk">WHEN TO CHOOSE</text>
+    <text x="34" y="653" class="fv">Use Direct API (4 wires) by default;</text>
+    <text x="34" y="669" class="fv">use VM for CLI harnesses or claude read</text>
+    <line x1="296" y1="624" x2="296" y2="672" class="bar-acc"/>
+    <text x="306" y="634" class="fk-acc">SHARED BROKER GATE</text>
+    <text x="306" y="653" class="fv">Both paths share Broker::call for auth,</text>
+    <text x="306" y="669" class="fv">tool.search, knowledge.*, approvals, audit</text>
+    <line x1="568" y1="624" x2="568" y2="672" class="bar-acc"/>
+    <text x="578" y="634" class="fk-acc">L1 GUARDRAIL LOOP</text>
+    <text x="578" y="653" class="fv">Optional guard.yaml runs scrub, trusted</text>
+    <text x="578" y="669" class="fv">fact checks, 0-tool rewrite &amp; fail-closed</text>
+    <line x1="840" y1="624" x2="840" y2="672" class="bar"/>
+    <text x="850" y="634" class="fk">STALE WORKER GUARD</text>
+    <text x="850" y="653" class="fv">Active-set drift aborts key reads &amp; sends</text>
+    <text x="850" y="669" class="fv">(2x check), releasing runs cleanly to queue</text>
   </g>
-  <rect x="0.5" y="0.5" width="1119" height="659" rx="10" fill="none" stroke="#cfd5dd" stroke-width="1"/>
+  <rect x="0.5" y="0.5" width="1119" height="687" rx="10" fill="none" stroke="#cfd5dd" stroke-width="1"/>
 </svg>

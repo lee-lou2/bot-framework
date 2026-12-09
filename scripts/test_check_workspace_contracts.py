@@ -91,22 +91,29 @@ class Workspace(unittest.TestCase):
 
     def test_unpinned_dependencies_and_middle_crate_cross_deps_are_refused(self):
         root_toml = (
-            '[workspace]\nmembers = ["crates/bot-core", "crates/bot-store", "crates/bot-broker", "crates/bot-cli"]\n'
+            '[workspace]\nmembers = ["crates/bot-core", "crates/bot-guard", "crates/bot-knowledge", "crates/bot-store", "crates/bot-broker", "crates/bot-cli"]\n'
             '[workspace.dependencies]\n'
             'bot-core = { path = "crates/bot-core" }\n'
+            'bot-guard = { path = "crates/bot-guard" }\n'
+            'bot-knowledge = { path = "crates/bot-knowledge" }\n'
             'bot-store = { path = "crates/bot-store" }\n'
             'serde = "=1.0.229"\n'
             'loose = "1.0"\n'
         )
         crates = {
             "crates/bot-core": '[package]\nname = "bot-core"\n[dependencies]\nbot-store.workspace = true\n',
-            "crates/bot-store": '[package]\nname = "bot-store"\n[dependencies]\nbot-core.workspace = true\n',
+            "crates/bot-guard": '[package]\nname = "bot-guard"\n[dependencies]\nbot-core.workspace = true\n',
+            "crates/bot-knowledge": '[package]\nname = "bot-knowledge"\n[dependencies]\nbot-guard.workspace = true\n',
+            "crates/bot-store": '[package]\nname = "bot-store"\n[dependencies]\nbot-core.workspace = true\nbot-knowledge.workspace = true\n',
             "crates/bot-broker": '[package]\nname = "bot-broker"\n[dependencies]\nbot-core.workspace = true\nbot-store.workspace = true\n[dev-dependencies]\nfoo = "^0.2.0"\n',
-            "crates/bot-cli": '[package]\nname = "bot-cli"\n[dependencies]\nbot-core.workspace = true\nbot-store.workspace = true\n',
+            "crates/bot-cli": '[package]\nname = "bot-cli"\n[dependencies]\nbot-core.workspace = true\nbot-guard.workspace = true\nbot-knowledge.workspace = true\nbot-store.workspace = true\n',
         }
         found = checker.workspace_problems(self.make_ws(root_toml, crates))
         self.assertTrue(any("[workspace.dependencies].loose" in p for p in found), found)
-        self.assertTrue(any("`bot-core` must not depend" in p for p in found), found)
+        self.assertTrue(any("leaf crate `bot-core` must not depend" in p for p in found), found)
+        self.assertTrue(any("leaf crate `bot-guard` must not depend" in p for p in found), found)
+        self.assertTrue(any("leaf crate `bot-knowledge` must not depend" in p for p in found), found)
+        self.assertTrue(any("middle crate `bot-store` must not depend on `bot-knowledge`" in p for p in found), found)
         self.assertTrue(any("middle crate `bot-broker` must not depend on `bot-store`" in p for p in found), found)
         self.assertTrue(any("[dev-dependencies].foo" in p for p in found), found)
 

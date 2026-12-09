@@ -12,23 +12,23 @@
 
 최상위 키: `version` (`1`), `gateway`, `servers`, `models`, `providers`, `egress`, `private_egress`, `super_admins`, `allow_subscription_auth`, `sandbox`, `limits`, `embeddings`, `memory_judge`, `admin`.
 
-- `models` / `providers`: 프로필별 허용 모델 별칭을 `demo`, `claude-cli`, `codex-cli`, `agy-cli`, `anthropic-api`, `openai-api`에 바인딩합니다. 업스트림 엔드포인트는 자격 증명, 쿼리, 프래그먼트가 없는 `https://` URL이어야 합니다(직접 API 제공자는 루프백 IP 리터럴의 `http://`도 허용하며, 이 경우에만 `secret`과 `auth`를 모두 생략할 수 있습니다). 프로바이더는 정적 `secret` 또는 호스트 관리형 `auth`(`{"kind": "oauth" | "service-account" | "subscription-token", "credential": "<name>"}`)를 받으며, `claude-cli`도 선택적 `max_tokens`를 지원합니다([인증](auth.md)).
+- `models` / `providers`: 프로필별 허용 모델 별칭을 `demo`, `claude-cli`, `codex-cli`, `agy-cli`, `anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`에 바인딩합니다. 업스트림 엔드포인트는 자격 증명, 쿼리, 프래그먼트가 없는 `https://` URL이어야 합니다(직접 API 제공자는 루프백 IP 리터럴의 `http://`도 허용하며, 이 경우에만 `secret`과 `auth`를 모두 생략할 수 있습니다). 프로바이더는 정적 `secret` 또는 호스트 관리형 `auth`(`{"kind": "oauth" | "service-account" | "subscription-token", "credential": "<name>"}`)를 받으며, `claude-cli`도 선택적 `max_tokens`를 지원합니다([인증](auth.md)).
 - `egress` / `private_egress`: 프로필별 허용 외부 `host:port` 상한과 고정된 사설/로컬 대상 매핑입니다.
 - `super_admins` / `allow_subscription_auth`: 프로필별 슈퍼 관리자 주체와 옵트인 VM CLI 구독 릴레이(`"claude"`, `"codex"` 전용)의 호스트 수준 상한입니다(둘 다 비어 있지 않으면 활성화 지문에 포함).
-- `servers`: 로컬 MCP 패키지(`root`, 명령) 또는 원격 HTTP 서버(`transport: "http"`, `url`, 선택적 `bearer` 또는 `oauth` `auth`)를 등록합니다. `bot validate`는 서버 파일과 명령에서 서버 리비전을 계산합니다. 도구 러너는 `BOT_INSTALLS` 아래 읽기 전용 설치본을 사용합니다. 기본 `state`는 `ephemeral`이며, `required` 서버는 현재 `srt` 호스트에서 시작할 수 없습니다([MCP 도구](plugins.md)).
-- `sandbox` / `limits` / `embeddings` / `memory_judge` / `admin`: 모델 VM 및 샌드박스 설정(`instance`, `image`/`images`, `network` — [아키텍처](architecture.md) 참고), 도구 제한, 선택적 하이브리드 메모리 `/embeddings` 및 System One `memory_judge` 엔드포인트, Admin UI/관측성 설정(`bind`, `hosts`, `max_failures`, `trace`, `logs`, `issues` — [Admin UI](admin.md) 참고)입니다.
+- `servers`: 로컬 MCP 패키지(`root`, 명령; 모두 `srt` 내 일회성 실행) 또는 원격 HTTP 서버(`transport: "http"`, `url`, 선택적 `bearer` 또는 `oauth` `auth`)를 등록합니다. `bot validate`는 서버 파일과 명령에서 서버 리비전을 계산합니다. 도구 러너는 `BOT_INSTALLS` 아래 읽기 전용 설치본을 사용합니다([MCP 도구](plugins.md)).
+- `sandbox` / `limits` / `embeddings` / `memory_judge` / `admin`: 모델 VM 및 샌드박스 설정(`instance`, `images`, `network` — [아키텍처](architecture.md) 참고), 도구 제한, 선택적 하이브리드 메모리 `/embeddings` 및 System One `memory_judge` 엔드포인트, Admin UI/관측성 설정(`bind`, `hosts`, `max_failures`, `trace`, `logs`, `issues` — [Admin UI](admin.md) 참고)입니다.
 
-활성 세트(active set)는 프로필 리비전과 권한에 영향을 주는 호스트 설정(CLI 사용자 매핑, Slack 팀/채널, Telegram 봇, HTTP 인증, 허용 모델/업스트림/시크릿 또는 관리형 자격 증명 이름, 서버 리비전, `egress`, `private_egress`, `super_admins`, `allow_subscription_auth`, VM `image`/`images`/네트워크, 비기본값 `limits.tool_call_max_secs`, 설정된 `embeddings`/`memory_judge`, 활성화된 `admin.trace`/`logs`/`issues`)을 함께 묶습니다. 시크릿 값은 절대 포함되지 않습니다. 호스트 매핑 변경을 적용하려면 `bot serve --activate`를 실행합니다.
+활성 세트(active set)는 프로필 리비전과 권한에 영향을 주는 호스트 설정(CLI 사용자 매핑, Slack 팀/채널, Telegram 봇, HTTP 인증, 허용 모델/업스트림/시크릿 또는 관리형 자격 증명 이름, 서버 리비전, `egress`, `private_egress`, `super_admins`, `allow_subscription_auth`, VM `images`/네트워크, 비기본값 `limits.tool_call_max_secs`, 설정된 `embeddings`/`memory_judge`, 활성화된 `admin.trace`/`logs`/`issues`)을 함께 묶습니다. 시크릿 값은 절대 포함되지 않습니다. 호스트 매핑 변경을 적용하려면 `bot serve --activate`를 실행합니다.
 
 ### `gateway` 키
 
 | 키 | 계약 |
 |---|---|
 | `cli.accounts.<alias>` | `{"os_user": "name"}` 또는 `{"uid": 501}` 중 정확히 하나만 지정합니다. `cli.socket`은 100바이트 이하의 절대 경로여야 합니다. |
-| `slack.workspaces.<alias>` | `team_id`, 선택적 `app_id`(Socket Mode hello 시 검증), `channels`(별칭 → 채널 ID; `D…` DM ID는 금지), `dm`(기본 `false`), `receive`, 시크릿 **이름** `bot_token`, `app_token`, `signing_secret`. |
+| `slack.workspaces.<alias>` | `team_id`, 선택적 `app_id`(Socket Mode hello 시 검증), `channels`(별칭 → 채널 ID; `D…` DM ID는 금지), `all_channels`(기본 `false`; 워크스페이스 전체 `channels: true` 멘션 바인딩 허용), `dm`(기본 `false`), 선택적 `receive`(`"socket"`만 허용), 시크릿 **이름** `bot_token`, `app_token`. |
 | `slack.dm_sent_notice` | 소유자 DM 승인 카드 게시 후 원 채널에 남기는 기본 `"Approval request sent via DM"` 안내를 대체하는 선택적 한 줄 문구(200자 이하, 제어 문자 금지, 활성화 지문 제외). |
 | `slack.note_prefix` | 선택적 공백 없는 각주 접두사(출력 가능 문자 1–16자, `-`, `*`, `>`, `#`, ASCII 숫자로 시작 불가; 활성화 지문 제외). 설정하면 이 접두사로 시작하는 말미 문단을 작은 Slack `context` 블록으로 렌더링하며, 생략하면 응답을 그대로 표시합니다. |
-| `telegram.bots.<alias>` | `bot_id`(`getMe`로 검증하는 양의 정수), `dm`(기본 `false`; DM 바인딩에 `true` 필수), 시크릿 **이름** `bot_token`. 중복 `bot_id` 별칭은 거부되며, 비어 있지 않을 때만 활성화 지문에 포함됩니다. |
+| `telegram.bots.<alias>` | `bot_id`(`getMe`로 검증하는 양의 정수), `dm`(기본 `false`; DM 바인딩에 `true` 필수), `groups`(기본 `false`; 그룹/슈퍼그룹 바인딩에 `true` 필수), 시크릿 **이름** `bot_token`. 중복 `bot_id` 별칭은 거부되며, 비어 있지 않을 때만 활성화 지문에 포함됩니다. |
 | `http.listen`, `http.remote` | 기본값 `127.0.0.1:8788`(Admin UI의 `127.0.0.1:8787`과 구분). 평문 HTTP이므로 비루프백 바인딩은 TLS 프록시 뒤에서 명시적 `http.remote: true`(기본 `false`)가 필요하며, 그렇지 않으면 `bot validate`와 `bot serve`가 `gateway.http.listen`을 거부하고 아무 포트도 열지 않습니다. |
 | `http.endpoints.<alias>` (웹훅) | `kind: "webhook"`(또는 생략): `issuer`, `audience`, `key`(HS256 시크릿 이름), `sync_wait_ms`(기본 10초, 1–60000 ms), `max_token_age_secs`(≥ 1). |
 | `http.endpoints.<alias>` (OpenAI) | `kind: "openai"`: `keys`(슬롯 → `{secret, subject}` 매핑 1–16개), `wait_ms`(기본 120초, 1–300000 ms), `max_active_runs`(기본 32, 1–256). 웹훅과 별도 별칭을 사용해야 합니다(OpenAI 엔드포인트가 하나라도 설정되면 `v1`은 예약됨). |
@@ -37,9 +37,8 @@
 
 Slack 워크스페이스 `receive` 규칙:
 
-- `receive`는 `socket`(기본값)만 허용합니다. `signing_secret`이 설정되어 있어도 `slack.workspaces.<alias>.receive`에 `http`를 지정하면 `bot validate`와 `bot serve`가 거부합니다.
-- `socket` 모드에는 `app_token`이 필수입니다.
-- `signing_secret`은 형식만 검사하며 런타임에는 사용하지 않지만 활성 세트에 포함됩니다(변경 시 `--activate` 필요).
+- `receive`는 선택 사항이며 `"socket"`만 허용합니다.
+- Socket Mode에는 `app_token`이 필수입니다.
 
 `host.json`에 시크릿 값을 넣지 마세요. 이름은 바인딩 소유 프로필의 `bot/<profile>/<name>`에서만 해석됩니다(전역 폴백 없음; 토큰 값이 같아도 권한이 합쳐지지 않음).
 
@@ -174,7 +173,7 @@ v2.0은 Slack 이벤트와 버튼 클릭을 오직 [Socket Mode](https://docs.sl
 - **이벤트 접수**: 채널 바인딩은 `events`로 수신 이벤트를 선택하며(기본 `app_mention`만), `thread_reply`와 `reaction`은 각각 트리거 `on.event` 값 `thread-reply`와 `reaction`에 매칭됩니다([프로필 명세](profile-spec.md)). 워크스페이스 전체 `channels: true` 바인딩은 `host.json`에 `all_channels: true`가 설정된 경우 초대된 모든 공개(`C...`)·비공개(`G...`) 채널의 멘션을 수락합니다. 같은 프로필의 명시적 `channel` 바인딩이 항상 우선하며, `channels: true`를 사용하는 워크스페이스의 채널 바인딩은 여러 프로필에 나눠 둘 수 없습니다. DM은 사람 `message` 이벤트(수정, 삭제, 봇 제외)를 수락합니다. 요청 ID `<channel>.<ts>`는 이벤트 유형과 재전달 간 중복을 제거하며, 영속 커밋 뒤에만 ack합니다. 수정, 삭제, 봇/앱 메시지, 자기 리액션, 다른 팀, (`channels: true`가 없는 경우의) 미등록 채널, 잘못된 `ts`는 무시합니다.
 - **Slack Connect 차단 (`all_channels: true`)**: `channels: true`로 라우팅되는 모든 멤버 멘션과 해당 바인딩의 아웃박스 응답·진행 스트림 발송 직전에 매번 `conversations.info`를 실시간 호출합니다(긍정 캐시 없음). 채널 `id` 일치, DM/MPIM 아님, `is_ext_shared: false`, `is_shared`·`is_pending_ext_shared` 생략 또는 `false`, `context_team_id`(존재 시) 일치를 모두 확인하지 못하면 실패 시 차단(fail-closed)합니다. `channels:read`/`groups:read` 누락, 외부·교차 워크스페이스 공유 채널, 오류, 타임아웃 시 고정 사유(`channel_ext_shared`, `channel_not_allowed`, `channel_scope_missing`, `channel_unverified`)를 기록하고 실행이나 게시 없이 거부합니다. 명시적 `channel` 바인딩은 운영자가 직접 허용한 채널이므로 `conversations.info`를 호출하지 않습니다.
 - **스레드 답글**: 봇 참여 증거는 `(team, bot ID, profile, binding, channel, root ts)`이며 봇 게시 영수증이나 소켓에서 관측된 인증된 자기 게시물에서만 기록됩니다(수신 `thread_ts`는 절대 신뢰하지 않음). 봇 자기 게시물은 증거만 기록하고 실행을 트리거하지 않습니다. 미검증 스레드는 ack 후 건너뛰고(`thread_unverified`), 증거 저장소 장애는 재시도를 위해 unack로 남깁니다. 이 버전 이전의 레거시 스레드는 봇이 다시 한 번 글을 올리면 대상이 됩니다(백필 없음).
-- **단일 접수 중복 제거**: 같은 게시물에 대해 `app_mention`과 `message.channels`가 서로 다른 `event_id`로 도착할 수 있습니다. 분류는 메시지 내용을 기준으로 하므로(`mention`이 활성화되어 있으면 봇 멘션 우선, 아니면 `thread_reply`) 도착 순서가 결과를 바꾸지 않습니다. 또한 게시물은 `(team, channel, ts)`, 리액션은 `(team, event_id)`의 Slack 이벤트 신원으로 중복을 제거해 바인딩이나 프로필 변경 후 재전달도 첫 실행으로 수렴합니다(업그레이드 마이그레이션이 기존 게시물의 임시 키를 백필).
+- **단일 접수 중복 제거**: 같은 게시물에 대해 `app_mention`과 `message.channels`가 서로 다른 `event_id`로 도착할 수 있습니다. 분류는 메시지 내용을 기준으로 하므로(`mention`이 활성화되어 있으면 봇 멘션 우선, 아니면 `thread_reply`) 도착 순서가 결과를 바꾸지 않습니다. 또한 게시물은 `(team, channel, ts)`, 리액션은 `(team, event_id)`의 Slack 이벤트 신원으로 중복을 제거해 바인딩이나 프로필 변경 후 재전달도 첫 실행으로 수렴합니다.
 - **리액션**: 행위자(`event.user`)가 요청자이며 프로필 멤버여야 합니다. 대상은 `item.channel` / `item.ts`이고, 매칭되지 않은 리액션은 접수 없이 ack합니다. 트리거 본문에는 고정 필드 `reaction`, `channel`, `item_ts`, `item_user`가 담기며 요청 ID는 Slack `event_id`로 설정됩니다(신원과 증거는 본문에서 재구성하지 않음).
   - *사람 여부 확인*: 모든 멤버 리액션마다 `users.info`를 호출합니다(비활성화 사용자를 즉시 차단하기 위해 긍정 캐시 없음). `id` 일치, `is_bot: false`, `deleted` 생략 또는 불리언 `false`(`null`/문자열 거부)를 요구하며, 자기 자신과 `USLACKBOT`을 제외합니다(`is_app_user`는 거부 사유 아님). 비멤버에는 `users.info`를 호출하지 않습니다.
   - *실패 시 차단(fail-closed) ack*: `users:read` 누락, 속도 제한, 오류, 2초 타임아웃, 형식 오류 시 고정 사유(`actor_not_human`, `actor_scope_missing`, `actor_unverified`)를 기록하고 후보나 폴백 채팅을 실행하지 않은 채 Slack 3초 제한 내에 ack합니다. 멘션과 DM에는 `users:read`가 필요하지 않습니다.
@@ -201,7 +200,7 @@ Telegram 지원은 Bot API 롱 폴링(`getUpdates`, `allowed_updates: ["message"
 - **DM·그룹 접수, 문맥, 순서 보장**:
   - *1:1 DM*: `chat.type == "private"`이고 `from.id == chat.id`인 사람 `message` 업데이트만 수락합니다(봇·비멤버 무시).
   - *그룹·슈퍼그룹*: `chat.type`이 `"group"` 또는 `"supergroup"`이고 `chat.id < 0`인 사람 메시지 중 `@<bot_username>` 명시 멘션(`entities`/`caption_entities`의 `mention`·`bot_command`) 또는 봇 메시지에 대한 직접 답장(`forum_topic_created` 서비스 메시지 제외)만 수락합니다. 포럼 토픽(`is_topic_message: true` + `message_thread_id`)은 토픽별로 대화 이력과 응답을 격리하고, 일반 그룹은 그룹 채팅 단위로 이력을 공유합니다.
-  - *인용 답장·수신 첨부*: 사용자가 이전 메시지에 답장(`reply_to_message` / `quote`)하면 길이가 제한된 비신뢰 인용 접두사를 사용자 텍스트 앞에 덧붙입니다. 수신 미디어·문서는 호스트 범위 첨부 참조(`telegram:<bot>/<file_id>`)로 기록하며 캡션 없는 파일 업로드도 접수합니다. 요청 ID `tg.<chat_id>.<message_id>`로 현재 바인딩 내 재전달을 중복 제거하고, 정산된 업데이트까지만 `offset`을 전진시킵니다.
+  - *인용 답장, 메시지 ID 및 수신 첨부*: Telegram 요청 본문에는 `text`, `message_id`, 그리고 답장 시 `reply_to_message_id`가 포함됩니다. 사용자가 이전 메시지에 답장(`reply_to_message` / `quote`)하면 길이가 제한된 비신뢰 인용 접두사를 사용자 텍스트 앞에 덧붙입니다. 수신 미디어·문서는 호스트 범위 첨부 참조(`telegram:<bot>/<file_id>`)로 기록하며 캡션 없는 파일 업로드도 접수합니다. 요청 ID `tg.<chat_id>.<message_id>`로 현재 바인딩 내 재전달을 중복 제거하고, 정산된 업데이트까지만 `offset`을 전진시킵니다.
 - **진행 표시(`👀` + 입력 중)**: 수락된 실행은 즉시 `setMessageReaction`으로 👀 리액션을 달고(최선 노력) `sendChatAction("typing")`(포럼 토픽은 `message_thread_id` 포함)을 유지하며, 승인 대기 중에는 입력 중 표시를 잠시 멈췄다가 승인 후 재개합니다. 완료가 확인되면 성공(`Succeeded`) 시 👍로 바꾸고 실패·취소(`Dead` / `Cancelled`) 시 리액션을 제거합니다.
 - **평문 응답, 첨부 파일, DM 전용 승인**: `TelegramSender`는 `PushTransportId::TELEGRAM`(`telegram`) 아웃박스 행을 점유해 Markdown을 깔끔한 평문으로 정리한 뒤 `parse_mode` 없이 링크 미리보기를 꺼서 전송합니다(UTF-16 경계 청크당 ≤ 3,800유닛; 그룹 응답은 `reply_parameters`와 `message_thread_id` 포함). 이미지 첨부(`image/jpeg`, `image/png`, `image/webp` ≤ 10 MB)는 `sendPhoto`로 전송하고(HTTP 400 시 `sendDocument`로 폴백), 그 외 파일은 `sendDocument`(멀티파트)로 업로드합니다. DM 출처 승인 카드는 인라인 **Approve** / **Deny** 버튼(`bot:a:<nonce>` / `bot:d:<nonce>`)을 표시하며, 그룹 출처 승인 카드는 그룹에 절대 게시하지 않고 `TelegramCardDeliverer`가 소유자 1:1 DM으로만 전달한 뒤 그룹에는 `DM_SENT_NOTICE`만 남기며 클릭을 확인된 DM 영수증에 묶어 검증합니다. 길이가 초과된 승인 카드는 인라인 버튼 없이 `gateway.admin_url` 링크를 안내합니다. 봇 토큰은 URL이나 오류 설명에 절대 기록되지 않습니다.
 
@@ -219,14 +218,14 @@ Telegram 지원은 Bot API 롱 폴링(`getUpdates`, `allowed_updates: ["message"
 
 | 명령 | 동작 |
 |---|---|
-| `bot validate` | 프로필, 호스트 레지스트리, 입구 유일성, 필수 시크릿(선언·도구·원격 HTTP bearer·입구·관측성 및 허용된 `claude-cli`/`codex-cli`/`agy-cli`/`anthropic-api`/`openai-api`, `embeddings`, `memory_judge` 키 — 누락 시 이름과 환경 변수 보고), HTTP 키 길이(≥ 32바이트), 메모리 시드 본문 한도(8 KiB), 에이전트 `builtin` 호환성, 도구 서버 설치본을 오프라인 검증(DB/Slack 미접속). 모든 검사를 통과할 때만 활성화 리비전과 서버 리비전을 출력합니다. |
+| `bot validate` | 프로필, 호스트 레지스트리, 입구 유일성, 필수 시크릿(선언·도구·원격 HTTP bearer·입구·관측성 및 허용된 `claude-cli`/`codex-cli`/`agy-cli`/`anthropic-api`/`openai-api`/`openai-responses`/`gemini-api`, `embeddings`, `memory_judge` 키 — 누락 시 이름과 환경 변수 보고), HTTP 키 길이(≥ 32바이트), 메모리 시드 본문 한도(8 KiB), 에이전트 `builtin` 호환성, 선언적 `knowledge/knowledge.yaml` 린트, `guard.yaml` 컴파일, 도구 서버 설치본을 오프라인 검증(DB/Slack 미접속). 모든 검사를 통과할 때만 활성화 리비전과 서버 리비전을 출력합니다. |
 | `bot chat [--profile P] [--thread T] [--request-id ID] [--no-wait] "text"` | 채팅 요청을 보냅니다(예: `bot chat --profile personal "Show today's agenda"`, `bot chat --profile personal --request-id walk-1 "Delete the walk event"`). 연결이 끊겼다면 `bot chat --profile P --attach --request-id ID`로 재연결합니다. 종료 코드 `3`은 재시도 가능함을 뜻합니다. 모델/도구 출력이 OSC 52 클립보드 쓰기, 창 제목 변경, 화면 지우기를 일으키지 않도록 터미널 제어 문자(ESC, C1, BEL, CR, DEL 등)를 `\u{1b}` 형태로 이스케이프합니다(`\r\n`은 `\n`으로 정규화). |
 | `bot map [--json] [--profile P]` | 구조 맵을 출력합니다(이름, 분류, 개수만 포함). |
 | `bot init <name> [--template personal\|team\|company] [--dir <dir>]` | `bot validate`를 통과하는 `<name>/`(데모 모델과 현재 OS 사용자 CLI 계정이 들어간 `host.json` + `profiles/<name>/`)을 생성합니다. 소문자 영숫자+하이픈 이름만 허용하며 덮어쓰기나 심볼릭 링크 추적을 하지 않고, `$TMPDIR` 사본에서 검증한 뒤 `--dir` 아래 임시 디렉터리를 원자적으로 이동합니다(최종 umask 권한으로 한 번만 열기; `BOT_*` 환경 변수 무시). |
 | `bot add agent <lineage> [--dir <dir>]` · `bot add skill <name> [--agent <lineage>] [--dir <dir>]` | `AGENT.md` 또는 `SKILL.md`를 생성합니다(`main/cs` → `agents/main/agents/cs/`; `--agent` 생략 시 프로필 전역 스킬). 스킬 이름을 `skill-creator`로 지정하면 슈퍼 관리자용 실시간 관리 `SKILL.md` 전체를 생성합니다. `tools.yaml`을 만들거나 `profile.yaml`을 수정하지 않으며, 상위 누락·중복·가시 스킬 이름 충돌을 거부하고, 단일 열린 디렉터리 fd 기준으로 동작해 실패 시 빈 디렉터리만 정리합니다. |
 | `bot add tool <skill>.<tool> [--class read\|write\|irreversible] [--server <alias>] [--agent <lineage>] [--dir <dir>]` | `tools.schema.json`과 잠금 규칙을 검증한 뒤 `<skill>/tools.yaml`을 생성하거나 추가합니다(기본 `--class read`, `--server`는 기존 서버 또는 스킬 이름). `profile.yaml`과 `host.json`은 수정하지 않고 필요한 `servers`/`roles`/`policy`/`approve` 스니펫을 출력합니다. 잘못된 이름, 예약된 내장 ID, 중복, 스킬 누락/모호함, 서버 불일치, 심볼릭 링크를 거부합니다([첫 도구 만들기](first-tool.md)). |
 | `bot doctor [--host <host.json>] [--profiles <dir>] [--check-db]` | 런타임 검증기를 사용해 호스트 설정, 모델 제공자, 도구 서버, 프로필, 입구, 필수 시크릿 **이름**, DB URL 구성을 영문으로 요약합니다(기본 오프라인: 네트워크·마이그레이션·서버 실행 없음; 원격 DNS/연결 미검사; `sops`는 `SKIP`). `--check-db`는 5초 읽기 전용 DB 핑을 수행합니다. 시크릿 값·DB URL·원시 DB 오류는 절대 출력하지 않으며 `SKIP` ≠ `PASS`, `FAIL`이 하나라도 있으면 종료 코드 `1`로 종료합니다. |
-| `bot mcp sync <skill-dir>` | 원격 `transport: "http"` 서버에서 `tools.yaml`에 선언된 도구의 `tools/list`를 가져와 어휘 및 시크릿 유출 검사 후 결정적 `tools.lock.yaml`(이름, 설명, 입력 스키마, sha256)을 기록합니다. 브로커는 호출 전에 해시를 검증합니다([MCP 도구](plugins.md)). |
+| `bot mcp sync <skill-dir>` | 로컬 `stdio` 서버(이그레스 0·시크릿 0의 `srt` 샌드박스 내부 실행) 또는 원격 `transport: "http"` 서버에서 `tools.yaml`에 선언된 도구의 `tools/list`를 가져와 어휘 및 시크릿 유출 검사 후 결정적 `tools.lock.yaml`(이름, 설명, 입력 스키마, sha256)을 기록합니다. 브로커는 호출 전에 해시를 검증합니다([MCP 도구](plugins.md)). |
 | `bot profile-bundle put <profile-dir>` | 진행 중인 작업이 여전히 참조하는 과거 리비전을 `bot serve`가 복원하지 못할 때 과거 프로필 디렉터리 번들을 저장소에 백필합니다. 자체 해시되며 호스트 레지스트리를 무시하고 불변입니다(손상된 행은 수동 삭제 후 재등록). |
 | `bot serve --role <roles> [--activate]` | 시작 순서: 검증 → 읽기 전용 활성 리비전 확인 → 현재 번들 저장 및 진행 중인 실행·재개 가능 데드 레터·대기 카드·정적 크론 윈도우·활성 사용자 예약에 필요한 과거 리비전 복원 → 역할 검사 및 리스너 바인딩 → 활성 리비전 + `bot_store::check_seed` 메모리 시드 원자적 커밋 → 접수 개시. 커밋 전 실패 시 활성 리비전·실행·카드·시도는 그대로 유지됩니다. 동일 리비전이면 조용히 합류하고, 비어 있으면 초기화하며, `--activate`가 있을 때만 CAS 교체합니다. |
 
@@ -245,10 +244,10 @@ Telegram 지원은 Bot API 롱 폴링(`getUpdates`, `allowed_updates: ["message"
 
 ## 역할 실행
 
-`--role all`은 `gateway`, `scheduler`, `worker`, `admin`을 함께 실행합니다. 분리 배포는 PostgreSQL과 동일한 활성 세트를 공유합니다.
+`--role all`은 `gateway`, `scheduler`, `worker`, `admin`을 함께 실행합니다(유효한 `--role` 값은 `all`, `gateway`, `scheduler`, `worker`, `admin`뿐입니다). 분리 배포는 PostgreSQL과 동일한 활성 세트를 공유합니다.
 
 - **게이트웨이 (Gateway)**: 접수와 전달을 담당합니다. 비공개 DM 트리거는 대상 도구의 `srt` 러너와 프로필별 `private-intake` 지문 키가 필요하며, 원문 텍스트는 지정 도구에만 전달되고 불확실한 결과는 운영자 보류(hold)가 됩니다.
-- **워커 (Worker)**: 모델과 내장 도구 브로커를 실행합니다. 허용된 모델 별칭(`claude-cli`, `codex-cli`, `agy-cli`, `anthropic-api`, `openai-api`, 키 없는 루프백 제외)이나 설정된 `embeddings` / `memory_judge` 엔드포인트 중 하나라도 제공자 키가 없으면 활성 리비전 게시를 거부합니다. 누락된 도구 시크릿은 이름만 경고하고, 호출은 승인 카드를 열기 전에 실패하며 `secret_missing`을 감사 기록합니다(`bot validate`는 둘 다 보고; [신뢰성](reliability.md) 참고).
+- **워커 (Worker)**: 모델, 내장 도구 브로커, `HostKnowledge`(`$BOT_INSTALLS/knowledge` 아래 읽기 전용 SQLite 사이드카 컴파일·조회), `HostGuard`(답변 커밋 전 결정론적 L1 가드레일 강제)를 실행합니다. 허용된 모델 별칭(`claude-cli`, `codex-cli`, `agy-cli`, `anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`, 키 없는 루프백 제외)이나 설정된 `embeddings` / `memory_judge` 엔드포인트 중 하나라도 제공자 키가 없으면 활성 리비전 게시를 거부합니다. 누락된 도구 시크릿은 이름만 경고하고, 호출은 승인 카드를 열기 전에 실패하며 `secret_missing`을 감사 기록합니다(`bot validate`는 둘 다 보고; [신뢰성](reliability.md) 참고).
 - **스케줄러 (Scheduler)**: 실행 시점이 된 작업을 큐에 넣습니다. 정적 트리거는 어느 역할이 게시하든 활성 리비전 및 메모리 시드와 함께 원자적으로 커밋됩니다. 제거된 트리거 윈도우는 전환 시점에 닫히며 이전 발생분은 해당 윈도우에 남습니다([프로필 명세](profile-spec.md)).
 - **관리자 (Admin)**: 기본 주소는 `127.0.0.1:8787`입니다(HTTP 접수 기본값은 `127.0.0.1:8788`). 인증된 데이터 응답은 전송 직전에 활성 세트를 재검증합니다(드리프트/장애 시 `503` + 고정 오류 코드; [Admin UI](admin.md#시작-절차) 참고).
 

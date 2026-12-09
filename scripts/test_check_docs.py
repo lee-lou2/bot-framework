@@ -230,10 +230,14 @@ class Paths(unittest.TestCase):
     def test_line_ranges_are_stripped_and_code_blocks_are_not_read(self):
         text = (
             "`crates/bot-core/src/lib.rs:1` `crates/bot-core/src/lib.rs:1-2` `crates/gone.rs:10-20`\n"
+            "`benchmarks/conversational/README.md` `benchmarks/missing.py`\n"
             "```text\n`crates/in-a-block.rs` [x](nowhere.md) <img src=\"nope.svg\">\n```\n"
         )
-        with Repo({"docs/guide.md": GOOD["docs/guide.md"] + text}) as repo:
-            self.assertEqual([m.split(": ", 1)[1] for _, _, m in repo.problems()], ["`crates/gone.rs` does not exist"])
+        with Repo({"docs/guide.md": GOOD["docs/guide.md"] + text, "benchmarks/conversational/README.md": "# bench\n"}) as repo:
+            self.assertEqual(
+                sorted(m.split(": ", 1)[1] for _, _, m in repo.problems()),
+                ["`benchmarks/missing.py` does not exist", "`crates/gone.rs` does not exist"],
+            )
 
 
 class KoreanParity(unittest.TestCase):

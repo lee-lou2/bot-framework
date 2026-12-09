@@ -4,7 +4,7 @@ English | [한국어](ko/team-template.md)
 
 [`examples/profiles/team`](../examples/profiles/team) is a copyable multi-agent profile with one team lead (`main`) delegating to four specialists (`developer`, `designer`, `pm`, `ops`). It demonstrates every profile primitive—rules, knowledge, skills, memory seeds, non-secret env, cron triggers, and scoped approvals—and runs out of the box on the built-in demo host. All people, channels, and company details are synthetic.
 
-This guide lives outside the profile directory because profile roots accept only known entries (`profile.yaml`, `rules.md`, `agents`, `knowledge`, `skills`).
+This guide lives outside the profile directory because profile roots accept only known entries (`profile.yaml`, `rules.md`, `guard.yaml`, `agents`, `knowledge`, `skills`).
 
 ## Try It First
 
@@ -56,10 +56,11 @@ examples/profiles/team/
 |---|---|
 | `profile.yaml` | Profile `id` (matches folder), `timezone`, `model`, `roles`, `members`, `bindings`, `secrets` (names only), and `policy` (`scopes`, `agents`, `approve`). |
 | `rules.md` | Profile-wide rules prepended to every agent prompt. |
-| `knowledge/` | Retrieved on demand with citations (up to 8 docs / 32 KiB per request); agent `knowledge/` is visible to that agent and its descendants. |
+| `guard.yaml` | Optional deterministic L1 guardrails (PII/secret redaction, fact grounding, policy rules, fail-closed `fallback_message`) at profile or agent scope ([guardrails.md](guardrails.md)). |
+| `knowledge/` | Retrieved on demand with citations (up to 8 docs / 32 KiB per request), or compiled declaratively via `knowledge/knowledge.yaml` ([knowledge.md](knowledge.md)); agent `knowledge/` is visible to that agent and its descendants. |
 | `skills/<name>/SKILL.md` | Procedural instructions; profile `skills/` is shared by all agents, agent `skills/` by that agent and descendants. |
 | `skills/<name>/tools.yaml` | Tool declarations: `server` alias, `id`, risk `class` (`read`/`write`/`irreversible`), `scopes`, `input`, `env`, `secrets`, `egress`. |
-| `agents/*/AGENT.md` | Role prompt with optional YAML front matter (`description`, `builtin`, `model`). |
+| `agents/*/AGENT.md` | Role prompt with optional YAML front matter (`description`, `builtin`, `model`, `tool_exposure`). |
 | `agents/*/env.yaml` | Non-secret key/value map; keys reach a tool only when listed in that tool's `env`. |
 | `agents/*/triggers.yaml` | Static cron, event, or HTTP triggers (this template defines a weekday 09:00 standup summary). |
 | `agents/*/memory/*.md` | One-time bootstrap memory seeds; requires member `owner`, `visibility` defaults to `private`. |
@@ -114,8 +115,8 @@ All names must match `^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$` (<= 63 chars). Unknown fi
 
 ## Good to Know
 
-- `main/developer` declares `builtin: [read]`, which requires a `claude-cli` VM with verified read isolation. Remove `builtin` if running `main/developer` on a direct API provider (`anthropic-api`, `openai-api`) or another VM CLI (`codex-cli`, `agy-cli`; see [architecture.md](architecture.md)).
-- `main` and `main/pm` share the same chat scheduling tools across `anthropic-api`, `openai-api`, `claude-cli`, `codex-cli`, and `agy-cli`: `lead` can create, list, and cancel schedules; `member` can list. Targeting another registered Slack channel requires owner approval at creation and approval of each `Delivery draft` card on firing. Use `triggers.yaml` for profile-level recurring jobs; service principals cannot create user schedules ([plugins.md](plugins.md#schedules-and-follow-up-wakes)).
+- `main/developer` declares `builtin: [read]`, which requires a `claude-cli` VM with verified read isolation. Remove `builtin` if running `main/developer` on a direct API provider (`anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`) or another VM CLI (`codex-cli`, `agy-cli`; see [architecture.md](architecture.md)).
+- `main` and `main/pm` share the same chat scheduling tools across `anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`, `claude-cli`, `codex-cli`, and `agy-cli`: `lead` can create, list, and cancel schedules; `member` can list. Targeting another registered Slack channel requires owner approval at creation and approval of each `Delivery draft` card on firing. Use `triggers.yaml` for profile-level recurring jobs; service principals cannot create user schedules ([plugins.md](plugins.md#schedules-and-follow-up-wakes)).
 - All sample names (`alice`, `bob`, etc.) are synthetic; real identities and secrets live solely in `host.json`, `members`, and the secret store.
 
-Related: [Profile Specification](profile-spec.md) · [Security](security.md) · [MCP Tools](plugins.md) · [Gateway](gateway.md)
+Related: [Profile Specification](profile-spec.md) · [Knowledge](knowledge.md) · [Guardrails](guardrails.md) · [Security](security.md) · [MCP Tools](plugins.md) · [Gateway](gateway.md)

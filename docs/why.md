@@ -10,7 +10,7 @@ Short answers to the recurring "why" questions behind this design. Exact contrac
 
 The model is the least trustworthy component because it reads user messages and untrusted external content (prompt injection). When running a local model process (`claude-cli`, `codex-cli`, `agy-cli`), only that process runs inside a disposable VM with zero secrets (the host broker holds the provider key; the VM gets only a session token) and a single egress route through the broker relay. Even if tricked, it has no keys to steal and nowhere to exfiltrate data.
 
-Agents that do not need a CLI harness or isolated workspace file reads use direct APIs (`anthropic-api`, `openai-api`): there is no model process to contain, the worker attaches the provider key only when calling upstream, the model has no host filesystem or shell, and every tool call still goes through the broker. ([Model Image](model-image.md) · [Security](security.md))
+Agents that do not need a CLI harness or isolated workspace file reads use direct APIs (`anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`): there is no model process to contain, the worker attaches the provider key only when calling upstream, the model has no host filesystem or shell, and every tool call still goes through the broker. ([Model Image](model-image.md) · [Security](security.md))
 
 ## Why not put the entire bot in one container?
 
@@ -42,8 +42,12 @@ Irreversible side effects (external messages, deletions, writes) require out-of-
 
 They are off by default to minimize attack surface. Only `claude-cli` VMs allow opting into isolation-backed `read` (`codex-cli`, `agy-cli`, and direct API runners expose no built-in file tools). Wrap any needed capability as an explicitly reviewed tool instead. ([Profile Spec](profile-spec.md))
 
+## Why enforce guardrails and knowledge scope in host code?
+
+Prompt instructions alone can be bypassed by prompt injection, obfuscation, or model hallucination. Keeping deterministic L1 guardrails (`bot-guard`: PII/secret redaction, trusted-only fact grounding, payout-commitment blocking, and fail-closed pre-send checks) and multi-tenant knowledge scoping (`bot-knowledge`: host-derived `BOT_KNOWLEDGE_SCOPE` or signed JWT `bot_scope`, never model arguments) in pure Rust host code ensures safety floors hold even when the model misbehaves. ([Knowledge](knowledge.md) · [Guardrails](guardrails.md))
+
 ## When this architecture is not a fit
 
 - **Local coding or PC file editing:** If the model must write/run arbitrary code or modify your local files directly, wrap specific actions as tools or run outside the framework and use this only for delivery and approvals.
-- **Single-user, fully trusted input:** An OS sandbox plus approval prompts may be enough. This framework targets multi-user Slack/HTTP bots operating with real credentials; per the [Anthropic Secure Deployment Guide](https://code.claude.com/docs/en/agent-sdk/secure-deployment), it defaults to strong isolation for model execution.
+- **Single-user, fully trusted input:** An OS sandbox plus approval prompts may be enough. This framework targets multi-user Slack/Telegram/HTTP bots operating with real credentials; per the [Anthropic Secure Deployment Guide](https://code.claude.com/docs/en/agent-sdk/secure-deployment), it defaults to strong isolation for model execution.
 - **Non-Apple VM hosts:** The only documented model VM backend is Apple `container`.
