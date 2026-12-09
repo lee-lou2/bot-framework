@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use envelope::{EnvelopeError, EnvelopeSpec, ParsedEnvelope, escape_untrusted, parse_envelope};
-pub use fact::{FactConfig, TrustedCorpus, verify_facts};
+pub use fact::{FactConfig, TrustedCorpus, verify_facts, verify_facts_with_user_context};
 pub use leak::{LeakConfig, scan_leaks};
 pub use link::{LinkConfig, scan_links};
 pub use normalize::{

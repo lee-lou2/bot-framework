@@ -117,6 +117,18 @@ pub fn split_chunks(body: &str, max_chars: usize) -> Vec<(String, String)> {
     chunks
 }
 
+/// Returns up to `max_chars` characters of `text`, appending a truncation marker when clipped
+/// so callers never mistake a truncated policy/safety excerpt for the complete document.
+pub fn excerpt_snippet(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}\n...[truncated; call knowledge.read for full text]")
+    } else {
+        head
+    }
+}
+
 /// Computes SHA-256 hex digest of UTF-8 bytes.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
@@ -127,4 +139,18 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         let _ = write!(&mut out, "{b:02x}");
     }
     out
+}
+
+#[cfg(test)]
+mod snippet_tests {
+    use super::excerpt_snippet;
+
+    #[test]
+    fn excerpt_snippet_keeps_short_text_intact_and_marks_clipped_text() {
+        assert_eq!(excerpt_snippet("짧은 안전 정책", 1000), "짧은 안전 정책");
+        let long = "가".repeat(1005);
+        let cut = excerpt_snippet(&long, 1000);
+        assert!(cut.starts_with(&"가".repeat(1000)));
+        assert!(cut.contains("[truncated; call knowledge.read for full text]"));
+    }
 }

@@ -196,7 +196,8 @@ fn system_has_a_fixed_shape_and_the_conversation_ends_with_the_input() {
          ## Skills\n### agenda\nUse list to view events. Use delete only on a single event ID confirmed by the user.\n\n\
          ## Delegation\nYou may delegate work only to direct child agents using the `delegate` tool.\n- main/research: Look up events delegated by the parent agent.\n\n\
          ## Request Context\n- channel: cli\n- origin: message\n- binding: desk\n- account: owner\n- requester: local:owner\n\n\
-         ## Current Time\n2026-11-24(Tue) 11:30 (Asia/Seoul)"
+         ## Current Time\n2026-11-24(Tue) 11:30 (Asia/Seoul)\n\
+         (Server reference clock for tools and schedules; if the user explicitly states a scenario time or elapsed duration, answer from the user's timeline without contradicting or exposing the raw server clock.)"
     );
     assert_eq!(out.conversation.len(), 1);
     assert_eq!(out.conversation[0].role, Role::User);

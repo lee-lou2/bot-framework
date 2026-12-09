@@ -4,6 +4,7 @@ use super::KnowledgeIndex;
 use crate::{
     loader::{doc_validity, governing_rank},
     model::*,
+    tokens::excerpt_snippet,
 };
 use rusqlite::{Connection, params};
 use std::collections::{BTreeSet, VecDeque};
@@ -79,7 +80,7 @@ impl KnowledgeIndex {
                 let excerpt = if !summary.is_empty() {
                     summary
                 } else {
-                    body.chars().take(400).collect()
+                    excerpt_snippet(&body, 600)
                 };
                 found.push((
                     next_hop,
@@ -254,7 +255,7 @@ pub(super) fn row_to_hit(
         category: doc.category,
         title: doc.title,
         summary: doc.summary,
-        snippet: doc.body.chars().take(400).collect(),
+        snippet: excerpt_snippet(&doc.body, 1000),
         score,
         authority: doc.authority,
         validity,

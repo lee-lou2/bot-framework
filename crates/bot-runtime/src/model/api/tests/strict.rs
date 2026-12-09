@@ -263,6 +263,28 @@ fn effort_goes_out_under_each_protocols_native_field_and_is_omitted_when_unset()
     assert!(o_none.get("reasoning_effort").is_none());
     let o_high = body(ApiKind::OpenAi, Some(Effort::High));
     assert_eq!(o_high["reasoning_effort"], "high");
+
+    // Anthropic unset `max_tokens` scales with adaptive-thinking effort while explicit caps win.
+    for (effort, expected) in [
+        (None, 4096),
+        (Some(Effort::Low), 4096),
+        (Some(Effort::Medium), 8192),
+        (Some(Effort::High), 16384),
+        (Some(Effort::Xhigh), 16384),
+        (Some(Effort::Max), 16384),
+    ] {
+        assert_eq!(
+            body(ApiKind::Anthropic, effort)["max_tokens"],
+            expected,
+            "effort={effort:?}"
+        );
+    }
+    let mut explicit = settings(ApiKind::Anthropic);
+    explicit.effort = Some(Effort::Xhigh);
+    explicit.max_tokens = Some(12000);
+    let built = ApiKind::Anthropic.build(&explicit, &base()).unwrap();
+    let val: serde_json::Value = serde_json::from_slice(&built.body).unwrap();
+    assert_eq!(val["max_tokens"], 12000);
 }
 
 #[test]

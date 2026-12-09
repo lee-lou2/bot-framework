@@ -6,7 +6,10 @@ use super::{
 };
 use crate::model::{
     ModelError, ModelRequest, ModelStep, PendingCall, ToolSpec,
-    api::{names::NameTable, runner::ApiSettings},
+    api::{
+        names::NameTable,
+        runner::{ApiSettings, Effort},
+    },
     call_id,
 };
 use bot_core::command::{JsonPayload, RunOutcome, TokenUsage};
@@ -16,8 +19,17 @@ use std::collections::HashSet;
 
 pub(super) const PATH: &str = "/v1/messages";
 const VERSION: &str = "2023-06-01";
-/// Required by Anthropic Messages API when `max_tokens` is unset.
+/// Required by Anthropic Messages API when `max_tokens` is unset; scales up under higher
+/// adaptive-thinking effort so thinking + response tokens do not hit `output_limit`.
 const DEFAULT_MAX_TOKENS: u32 = 4096;
+
+fn default_max_tokens(effort: Option<Effort>) -> u32 {
+    match effort {
+        Some(Effort::High | Effort::Xhigh | Effort::Max) => 16_384,
+        Some(Effort::Medium) => 8_192,
+        Some(Effort::Low) | None => DEFAULT_MAX_TOKENS,
+    }
+}
 const MAX_SCHEMA_FLATTEN_DEPTH: usize = 8;
 const STATE_KIND: &str = "anthropic";
 const MAX_ORIGINAL_ID: usize = 128;
@@ -228,7 +240,7 @@ pub(super) fn build(settings: &ApiSettings, request: &ModelRequest) -> Result<Bu
     }
     let mut body = json!({
         "model": settings.model,
-        "max_tokens": settings.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS),
+        "max_tokens": settings.max_tokens.unwrap_or_else(|| default_max_tokens(settings.effort)),
         "messages": messages,
     });
     if let Some(effort) = settings.effort {

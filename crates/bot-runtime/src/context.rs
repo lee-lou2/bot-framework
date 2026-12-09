@@ -545,7 +545,7 @@ pub fn assemble_with_knowledge(
     }
     sections.push(request::section(snapshot, run));
     sections.push(format!(
-        "## Current Time\n{}",
+        "## Current Time\n{}\n(Server reference clock for tools and schedules; if the user explicitly states a scenario time or elapsed duration, answer from the user's timeline without contradicting or exposing the raw server clock.)",
         clock(input.now, &snapshot.timezone)
     ));
     // Keep recalled memory out of system instructions; place bodies in the untrusted user block below.

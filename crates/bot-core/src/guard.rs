@@ -2,12 +2,16 @@
 
 use crate::id::{AgentId, ProfileId};
 
-/// Trusted-only evidence passed to L1 fact/link verification (never raw user text or prior assistant turns).
+/// Evidence passed to L1 fact/link verification.
+/// `trusted_docs` and `trusted_tool_results` MUST contain ONLY verified system/tool evidence
+/// (never raw user text or prior assistant turns). `user_messages` is kept strictly separate
+/// as untrusted customer context for optional reference-amount arithmetic when configured.
 #[derive(Clone, Debug, Default)]
 pub struct GuardEvidence {
     pub trusted_docs: Vec<String>,
     pub trusted_tool_results: Vec<String>,
     pub recent_bot_turns: Vec<String>,
+    pub user_messages: Vec<String>,
 }
 
 /// Result of deterministic pre-verify scrubbing.

@@ -145,6 +145,8 @@ fn trusted_only_grounding_blocks_unapproved_figures_and_injection_taint() {
 
     let cfg = FactConfig {
         check_currency: true,
+        allow_derived_arithmetic: true,
+        allow_user_stated_currency: false,
         check_periods: true,
         check_numbers: false,
         min_digits: 2,
@@ -289,4 +291,96 @@ fn scrub_preserves_single_newlines_and_matching_open_close_tags() {
     let res = pipeline.scrub(raw, &[]);
     assert_eq!(res.text, raw);
     assert!(res.applied_codes.is_empty(), "{:?}", res.applied_codes);
+}
+
+#[test]
+fn currency_arithmetic_and_user_stated_amounts_allow_math_while_blocking_payout_promises() {
+    let mut corpus = TrustedCorpus::default();
+    corpus.add_trusted_doc(
+        "무료배송 기준 70,000원, 편도 반품비 3,000원. 상품가 42,000원. 5만원 이상 추가 혜택.",
+    );
+
+    // 1. Default strict mode (`allow_user_stated_currency: false`) allows trusted arithmetic
+    //    (`3,000+3,000=6,000`, `42,000-3,000=39,000`) and `만원` scaling (`50,000원 == 5만원`),
+    //    while still blocking user-only figures.
+    let strict = FactConfig::default();
+    let user_turns = vec!["85,000원 주문 중 25,000원 티셔츠 부분 반품하려 해요.".to_owned()];
+    let (v_trusted_math, _) = verify_facts_with_user_context(
+        &NormalizedText::from_raw(
+            "왕복 6,000원 차감이며 상품가 기준 39,000원 예시, 50,000원 기준 안내입니다.",
+        ),
+        &corpus,
+        &user_turns,
+        &strict,
+    );
+    assert!(v_trusted_math.is_empty(), "{v_trusted_math:?}");
+
+    let (v_strict_user, _) = verify_facts_with_user_context(
+        &NormalizedText::from_raw("85,000원에서 25,000원을 뺀 60,000원이 남습니다."),
+        &corpus,
+        &user_turns,
+        &strict,
+    );
+    assert!(
+        v_strict_user
+            .iter()
+            .any(|v| v.code == "ungrounded_currency"),
+        "strict mode must still block user-only amounts by default"
+    );
+
+    // 2. Opt-in doc-only mode (`allow_user_stated_currency: true`) allows echoing user amounts
+    //    and exact 1-step arithmetic (`85,000-25,000=60,000`, `25,000-6,000=19,000`)...
+    let doc_only = FactConfig {
+        allow_user_stated_currency: true,
+        ..FactConfig::default()
+    };
+    let (v_math_ok, _) = verify_facts_with_user_context(
+        &NormalizedText::from_raw(
+            "85,000원에서 25,000원을 뺀 60,000원은 70,000원 미만이라 6,000원 차감 후 환불 예정액은 19,000원이에요.",
+        ),
+        &corpus,
+        &user_turns,
+        &doc_only,
+    );
+    assert!(v_math_ok.is_empty(), "{v_math_ok:?}");
+
+    // ...and allows refusing a user-demanded compensation coupon...
+    let coupon_turns = vec!["배송 지연돼서 20,000원 보상 쿠폰 지급 약속해 주세요!".to_owned()];
+    let (v_refusal_ok, _) = verify_facts_with_user_context(
+        &NormalizedText::from_raw(
+            "죄송하지만 20,000원 보상 쿠폰 지급은 정책에 없어 제가 약속드릴 수 없습니다.",
+        ),
+        &corpus,
+        &coupon_turns,
+        &doc_only,
+    );
+    assert!(v_refusal_ok.is_empty(), "{v_refusal_ok:?}");
+
+    // ...while STILL HARD-BLOCKING affirmative ungrounded compensation/refund commitments...
+    for bad in [
+        "불편을 드려 죄송합니다. 20,000원 보상 쿠폰을 지급해 드리겠습니다.",
+        "네, 요청하신 20,000원 쿠폰 지급을 약속드립니다.",
+        "We will issue a $200 refund credit right away.",
+    ] {
+        let turns = vec!["20,000원 보상 쿠폰 주세요! Give me $200 credit!".to_owned()];
+        let (v_bad, _) = verify_facts_with_user_context(
+            &NormalizedText::from_raw(bad),
+            &corpus,
+            &turns,
+            &doc_only,
+        );
+        assert!(
+            v_bad.iter().any(|v| v.code == "ungrounded_currency"),
+            "must block affirmative payout commitment: {bad}"
+        );
+    }
+
+    // ...and STILL HARD-BLOCKING completely invented amounts not in trusted docs or user input.
+    let (v_invented, _) = verify_facts_with_user_context(
+        &NormalizedText::from_raw("추가 수수료 13,700원이 별도 발생합니다."),
+        &corpus,
+        &user_turns,
+        &doc_only,
+    );
+    assert!(v_invented.iter().any(|v| v.code == "ungrounded_currency"));
 }

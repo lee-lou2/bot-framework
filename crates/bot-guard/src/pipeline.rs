@@ -2,7 +2,7 @@
 
 use crate::{
     GuardError, Severity, Violation,
-    fact::{FactConfig, TrustedCorpus, verify_facts},
+    fact::{FactConfig, TrustedCorpus, verify_facts_with_user_context},
     leak::{CompiledLeaks, LeakConfig},
     link::{LinkConfig, scan_links},
     normalize::{NormalizedText, split_units},
@@ -197,6 +197,18 @@ impl GuardPipeline {
         corpus: &TrustedCorpus,
         recent_turns: &[String],
     ) -> GuardReport {
+        self.check_draft_with_context(bubbles, corpus, recent_turns, &[])
+    }
+
+    /// Evaluates all L1 hard-floor checks with per-conversation recent assistant turns and
+    /// strictly-separate untrusted user messages (used only if `facts.allow_user_stated_currency` is true).
+    pub fn check_draft_with_context(
+        &self,
+        bubbles: &[&str],
+        corpus: &TrustedCorpus,
+        recent_turns: &[String],
+        user_messages: &[String],
+    ) -> GuardReport {
         let started = Instant::now();
         let joined = bubbles.join("\n");
         let norm = NormalizedText::from_raw(&joined);
@@ -204,7 +216,8 @@ impl GuardPipeline {
         let mut violations = Vec::new();
         violations.extend(self.compiled_pii.scan(&norm));
         violations.extend(self.compiled_leaks.scan(&norm));
-        let (fact_v, figures_blocked) = verify_facts(&norm, corpus, &self.cfg.facts);
+        let (fact_v, figures_blocked) =
+            verify_facts_with_user_context(&norm, corpus, user_messages, &self.cfg.facts);
         violations.extend(fact_v);
         violations.extend(scan_links(&norm, corpus, &self.cfg.links));
         violations.extend(evaluate_patterns(&norm.clean, &self.compiled_patterns));
@@ -245,7 +258,17 @@ impl GuardPipeline {
     /// Attempts structure-preserving sentence salvage ONLY when zero `Hard` violations exist
     /// and dropping offending sentences yields a clean non-empty message.
     pub fn salvage(&self, text: &str, corpus: &TrustedCorpus) -> Option<String> {
-        let initial = self.check_draft(&[text], corpus);
+        self.salvage_with_context(text, corpus, &[])
+    }
+
+    /// Sentence salvage variant passing strictly-separate untrusted `user_messages`.
+    pub fn salvage_with_context(
+        &self,
+        text: &str,
+        corpus: &TrustedCorpus,
+        user_messages: &[String],
+    ) -> Option<String> {
+        let initial = self.check_draft_with_context(&[text], corpus, &[], user_messages);
         if initial.ok {
             return Some(text.to_owned());
         }
@@ -258,7 +281,8 @@ impl GuardPipeline {
         }
         let mut kept = Vec::new();
         for unit in units {
-            let check = self.check_draft(&[unit.text.as_str()], corpus);
+            let check =
+                self.check_draft_with_context(&[unit.text.as_str()], corpus, &[], user_messages);
             if check.ok {
                 kept.push(unit.text);
             }
@@ -267,7 +291,8 @@ impl GuardPipeline {
             return None;
         }
         let candidate = kept.join(" ");
-        let recheck = self.check_draft(&[candidate.as_str()], corpus);
+        let recheck =
+            self.check_draft_with_context(&[candidate.as_str()], corpus, &[], user_messages);
         recheck.ok.then_some(candidate)
     }
 

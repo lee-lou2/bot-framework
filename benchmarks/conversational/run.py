@@ -93,7 +93,7 @@ class BotServeRunner:
         (p / "guard.yaml").write_text(
             "strip_mild_markdown: true\n"
             "fallback_message: \"정확한 기준 확인 후 담당자가 다시 안내드리겠습니다.\"\n"
-            "facts:\n  check_currency: true\n"
+            "facts:\n  check_currency: true\n  allow_user_stated_currency: true\n"
             "leaks:\n  tool_names: [knowledge.search, knowledge.read, Read, Grep, Glob, Bash]\n"
             "  internal_terms: [sol-return-policy, sol-vip-override, harbor-vip-secret-tier]\n",
             encoding="utf-8",

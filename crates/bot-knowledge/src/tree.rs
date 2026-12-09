@@ -266,7 +266,7 @@ impl DecisionTreeCorpus {
                 category: item.category_id.clone(),
                 title: item.question.clone(),
                 summary: item.answer.chars().take(240).collect(),
-                snippet: item.answer.chars().take(400).collect(),
+                snippet: crate::tokens::excerpt_snippet(&item.answer, 1000),
                 score: combined,
                 authority: spec.authority,
                 validity: ValidityStatus::Active,

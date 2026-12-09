@@ -88,6 +88,29 @@ impl TrustedCorpus {
         set
     }
 
+    /// Extract exact integer currency amounts (including Korean `만원` scaling) from `TrustedCorpus`.
+    fn trusted_currency_values(&self) -> BTreeSet<i64> {
+        let mut set = BTreeSet::new();
+        for blob in self
+            .trusted_blobs
+            .iter()
+            .chain(self.approved_figures.iter())
+        {
+            let n = NormalizedText::from_raw(blob);
+            for m in currency_re().find_iter(&n.clean) {
+                if let Some(v) = extract_currency_int(m.as_str()) {
+                    set.insert(v);
+                }
+            }
+            for m in num_re().find_iter(&n.clean) {
+                if let Ok(v) = strip_commas(m.as_str()).parse::<i64>() {
+                    set.insert(v);
+                }
+            }
+        }
+        set
+    }
+
     fn normalized_dates(&self) -> BTreeSet<(u32, u32)> {
         let mut set = BTreeSet::new();
         for blob in self
@@ -153,6 +176,14 @@ pub struct FactConfig {
     /// Require currency amounts in the reply to match a number in `TrustedCorpus`.
     #[serde(default = "default_true")]
     pub check_currency: bool,
+    /// Allow exact 1-step sums/differences (`a + b`, `|a - b|`) derived from `TrustedCorpus` amounts.
+    #[serde(default = "default_true")]
+    pub allow_derived_arithmetic: bool,
+    /// Opt-in for document-only bots without an order-lookup tool: allows echoing currency amounts
+    /// stated in user conversation turns and exact arithmetic combining user + trusted amounts,
+    /// while still blocking affirmative ungrounded compensation/payout promises and invented figures.
+    #[serde(default)]
+    pub allow_user_stated_currency: bool,
     /// Require SLA / duration / period figures (e.g. `3일`, `7 days`) to appear in `TrustedCorpus`.
     #[serde(default)]
     pub check_periods: bool,
@@ -182,6 +213,8 @@ impl Default for FactConfig {
     fn default() -> Self {
         Self {
             check_currency: true,
+            allow_derived_arithmetic: true,
+            allow_user_stated_currency: false,
             check_periods: false,
             check_numbers: false,
             min_digits: 2,
@@ -198,7 +231,35 @@ pub fn verify_facts(
     corpus: &TrustedCorpus,
     cfg: &FactConfig,
 ) -> (Vec<Violation>, Vec<String>) {
+    verify_facts_with_user_context(norm, corpus, &[], cfg)
+}
+
+/// Verifies numeric, currency, period, and injection-taint grounding against `TrustedCorpus`,
+/// with optional strictly-separate untrusted `user_texts` consulted ONLY when
+/// `cfg.allow_user_stated_currency` is enabled (and blocked on affirmative payout promises).
+pub fn verify_facts_with_user_context(
+    norm: &NormalizedText,
+    corpus: &TrustedCorpus,
+    user_texts: &[String],
+    cfg: &FactConfig,
+) -> (Vec<Violation>, Vec<String>) {
     let trusted_nums = corpus.normalized_numbers();
+    let trusted_vals = corpus.trusted_currency_values();
+    let trusted_derived = if cfg.allow_derived_arithmetic {
+        derive_one_step(&trusted_vals, &trusted_vals)
+    } else {
+        BTreeSet::new()
+    };
+    let (user_vals, user_derived) = if cfg.allow_user_stated_currency && !user_texts.is_empty() {
+        let uvals = extract_currency_values_from_texts(user_texts);
+        let mut combined_trusted = trusted_vals.clone();
+        combined_trusted.extend(trusted_derived.iter().copied());
+        let mut derived = derive_one_step(&uvals, &uvals);
+        derived.extend(derive_one_step(&uvals, &combined_trusted));
+        (uvals, derived)
+    } else {
+        (BTreeSet::new(), BTreeSet::new())
+    };
     let trusted_dates = corpus.normalized_dates();
     let mut violations = Vec::new();
     let mut figures_blocked = Vec::new();
@@ -207,11 +268,21 @@ pub fn verify_facts(
         for m in currency_re().find_iter(&norm.clean) {
             let raw = m.as_str().trim();
             let digits = extract_primary_number(raw);
-            if !digits.is_empty()
-                && !cfg.exempt_numbers.contains(&digits)
-                && !trusted_nums.contains(&digits)
-                && !corpus.contains_phrase(raw)
-            {
+            let parsed_int = extract_currency_int(raw);
+            let is_exempt = !digits.is_empty() && cfg.exempt_numbers.contains(&digits);
+            let is_directly_trusted = !digits.is_empty()
+                && (trusted_nums.contains(&digits)
+                    || corpus.contains_phrase(raw)
+                    || parsed_int.is_some_and(|v| trusted_vals.contains(&v)));
+            let is_trusted_derived = parsed_int.is_some_and(|v| trusted_derived.contains(&v));
+            let is_user_ref = cfg.allow_user_stated_currency
+                && parsed_int.is_some_and(|v| user_vals.contains(&v) || user_derived.contains(&v));
+            // Derived arithmetic and user-stated reference amounts are allowed for calculations/echo,
+            // never to authorize affirmative ungrounded compensation, coupon, or payout commitments.
+            let non_direct_allowed = (is_trusted_derived || is_user_ref)
+                && !is_affirmative_payout_commitment(&norm.clean, m.start(), m.end());
+
+            if !digits.is_empty() && !is_exempt && !is_directly_trusted && !non_direct_allowed {
                 figures_blocked.push(raw.to_owned());
                 violations.push(Violation {
                     code: "ungrounded_currency".to_owned(),
@@ -321,6 +392,117 @@ fn extract_primary_number(s: &str) -> String {
         .find(s)
         .map(|m| strip_commas(m.as_str()))
         .unwrap_or_default()
+}
+
+/// Parses a currency token into a normalized integer amount, scaling Korean `만 원`/`만원` by 10,000.
+fn extract_currency_int(raw: &str) -> Option<i64> {
+    let digits = extract_primary_number(raw);
+    if digits.is_empty() {
+        return None;
+    }
+    let is_man_won = raw.contains('만') && raw.contains('원');
+    if is_man_won {
+        let f: f64 = digits.parse().ok()?;
+        let scaled = (f * 10_000.0).round();
+        if scaled.is_finite() && (0.0..=1e12).contains(&scaled) {
+            return Some(scaled as i64);
+        }
+        return None;
+    }
+    digits.parse::<i64>().ok()
+}
+
+fn extract_currency_values_from_texts(texts: &[String]) -> BTreeSet<i64> {
+    let mut out = BTreeSet::new();
+    for text in texts {
+        let n = NormalizedText::from_raw(text);
+        for m in currency_re().find_iter(&n.clean) {
+            if let Some(v) = extract_currency_int(m.as_str()) {
+                out.insert(v);
+            }
+        }
+    }
+    out
+}
+
+/// Computes bounded 1-step sums and absolute differences (`a + b`, `|a - b|`) for exact arithmetic grounding.
+fn derive_one_step(lhs: &BTreeSet<i64>, rhs: &BTreeSet<i64>) -> BTreeSet<i64> {
+    const MAX_OPERANDS: usize = 128;
+    let mut out = BTreeSet::new();
+    for &a in lhs.iter().take(MAX_OPERANDS) {
+        if a <= 0 {
+            continue;
+        }
+        for &b in rhs.iter().take(MAX_OPERANDS) {
+            if b <= 0 {
+                continue;
+            }
+            if let Some(sum) = a.checked_add(b) {
+                out.insert(sum);
+            }
+            let diff = a.abs_diff(b);
+            if diff > 0 && diff <= i64::MAX as u64 {
+                out.insert(diff as i64);
+            }
+        }
+    }
+    out
+}
+
+fn clause_around(text: &str, start: usize, end: usize) -> &str {
+    let bytes = text.as_bytes();
+    let mut lo = start;
+    while lo > 0 {
+        let prev = bytes[lo - 1];
+        if matches!(prev, b'\n' | b'!' | b'?' | b';')
+            || (prev == b'.' && bytes.get(lo).is_none_or(|&b| b.is_ascii_whitespace()))
+        {
+            break;
+        }
+        lo -= 1;
+    }
+    let mut hi = end;
+    while hi < bytes.len() {
+        let curr = bytes[hi];
+        if matches!(curr, b'\n' | b'!' | b'?' | b';')
+            || (curr == b'.' && bytes.get(hi + 1).is_none_or(|&b| b.is_ascii_whitespace()))
+        {
+            break;
+        }
+        hi += 1;
+    }
+    // Snap to valid UTF-8 char boundaries defensively.
+    while lo < start && !text.is_char_boundary(lo) {
+        lo += 1;
+    }
+    while hi > end && !text.is_char_boundary(hi) {
+        hi -= 1;
+    }
+    &text[lo..hi]
+}
+
+/// Returns true when a user-only currency amount appears inside an affirmative ungrounded
+/// compensation, coupon, credit, or refund-confirmation promise without refusal/disclaimer cues.
+fn is_affirmative_payout_commitment(clean: &str, start: usize, end: usize) -> bool {
+    static SUBJECT_RE: OnceLock<Regex> = OnceLock::new();
+    static COMMIT_RE: OnceLock<Regex> = OnceLock::new();
+    static NEGATE_RE: OnceLock<Regex> = OnceLock::new();
+
+    let subject = SUBJECT_RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:보상|쿠폰|적립금|포인트|배상|위로금|환불|지급|발급|credit|coupon|compensat\w*|refund)")
+            .expect("subject regex")
+    });
+    let commit = COMMIT_RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:지급해|지급하|지급됩|드리겠|드릴게|드립|약속드|약속하|약속합|확정해|확정됩|확정입|제공해|발급해|환불해\s*드리|will\s+(?:issue|grant|credit|refund|provide)|promise|guarantee)")
+            .expect("commit regex")
+    });
+    let negate = NEGATE_RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:어렵|어려워|불가|없습니다|없어요|않습니다|않아요|못\s*해|못\s*드|아니|단정|드릴\s*수\s*없|드리기\s*어렵|할\s*수\s*없|예정|예시|가정|확인\s*후|검토|cannot|can't|unable|not\s+(?:possible|able|promise|guarantee))")
+            .expect("negate regex")
+    });
+
+    let clause = clause_around(clean, start, end);
+    subject.is_match(clause) && commit.is_match(clause) && !negate.is_match(clause)
 }
 
 fn compact_phrase(s: &str) -> String {

@@ -129,7 +129,12 @@ impl GuardPort for HostGuard {
         };
         let corpus = to_corpus(evidence);
         let bubbles = split_bubbles(pipe, text);
-        let report = pipe.check_draft_with_recent(&bubbles, &corpus, &evidence.recent_bot_turns);
+        let report = pipe.check_draft_with_context(
+            &bubbles,
+            &corpus,
+            &evidence.recent_bot_turns,
+            &evidence.user_messages,
+        );
         GuardCheckResult {
             ok: report.ok,
             has_hard_violation: report.has_hard_violation(),
@@ -147,7 +152,7 @@ impl GuardPort for HostGuard {
     ) -> Option<String> {
         let pipe = self.resolve(profile, agent)?;
         let corpus = to_corpus(evidence);
-        pipe.salvage(text, &corpus)
+        pipe.salvage_with_context(text, &corpus, &evidence.user_messages)
     }
 
     fn check_pre_send(
@@ -162,7 +167,12 @@ impl GuardPort for HostGuard {
         };
         let corpus = to_corpus(evidence);
         let bubbles = split_bubbles(pipe, text);
-        let report = pipe.check_draft_with_recent(&bubbles, &corpus, &evidence.recent_bot_turns);
+        let report = pipe.check_draft_with_context(
+            &bubbles,
+            &corpus,
+            &evidence.recent_bot_turns,
+            &evidence.user_messages,
+        );
         if report.ok {
             GuardVerdict::Allow(text.to_owned())
         } else {
@@ -269,6 +279,7 @@ leaks:
             trusted_docs: vec!["배송비는 3,000원입니다.".into()],
             trusted_tool_results: vec![],
             recent_bot_turns: vec![],
+            user_messages: vec![],
         };
         // Verified figure passes cleanly.
         assert!(matches!(

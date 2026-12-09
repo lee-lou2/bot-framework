@@ -29,10 +29,19 @@ pub(super) fn build_evidence(assembled: &Assembled, exchanges: &[Exchange]) -> G
         .take(3)
         .map(|m| m.text.clone())
         .collect();
+    // Kept strictly separate from `trusted_docs`/`trusted_tool_results`; consulted only when
+    // `facts.allow_user_stated_currency` is explicitly enabled in `guard.yaml`.
+    let user_messages: Vec<String> = assembled
+        .conversation
+        .iter()
+        .filter(|m| m.role == Role::User)
+        .map(|m| m.text.clone())
+        .collect();
     GuardEvidence {
         trusted_docs: assembled.trusted_knowledge.clone(),
         trusted_tool_results,
         recent_bot_turns,
+        user_messages,
     }
 }
 

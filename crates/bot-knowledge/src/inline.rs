@@ -250,7 +250,7 @@ pub fn search_inline(
             category: doc.category.clone(),
             title: doc.title.clone(),
             summary: doc.summary.clone(),
-            snippet: doc.body.chars().take(400).collect(),
+            snippet: crate::tokens::excerpt_snippet(&doc.body, 1000),
             score,
             authority: doc.authority,
             validity,
