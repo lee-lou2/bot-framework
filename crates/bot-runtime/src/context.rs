@@ -544,10 +544,14 @@ pub fn assemble_with_knowledge(
         sections.push(format!("## Reference Documents\n{}", body.join("\n\n")));
     }
     sections.push(request::section(snapshot, run));
-    sections.push(format!(
-        "## Current Time\n{}\n(Server reference clock for tools and schedules; if the user explicitly states a scenario time or elapsed duration, answer from the user's timeline without contradicting or exposing the raw server clock.)",
-        clock(input.now, &snapshot.timezone)
-    ));
+    let now_str = clock(input.now, &snapshot.timezone);
+    if knowledge_ctx.is_some() {
+        sections.push(format!(
+            "## Current Time\n{now_str}\n(Server reference clock for tools and schedules; if the user explicitly states a scenario time or elapsed duration, answer from the user's timeline without contradicting or exposing the raw server clock.)"
+        ));
+    } else {
+        sections.push(format!("## Current Time\n{now_str}"));
+    }
     // Keep recalled memory out of system instructions; place bodies in the untrusted user block below.
     let reference = memory::reference(input.memory);
     if reference.is_some() {
