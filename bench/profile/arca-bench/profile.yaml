@@ -1,0 +1,14 @@
+version: 1
+id: arca-bench
+timezone: Asia/Seoul
+model: sonnet
+roles:
+  connector:
+    - run
+members:
+  - {identity: "http:arca-bench/connector", roles: [connector]}
+bindings:
+  - {id: arca-bench, adapter: http, endpoint: arca-bench, agent: main}
+policy:
+  scopes: [run]
+  approve: []

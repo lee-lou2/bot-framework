@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "gateway": {
+    "limits": {
+      "body_bytes": 262144,
+      "per_entrance_per_min": 240,
+      "per_principal_per_min": 240
+    },
+    "http": {
+      "listen": "127.0.0.1:18795",
+      "endpoints": {
+        "arca-bench": {
+          "issuer": "arca-bench",
+          "audience": "bot",
+          "key": "http-jwt-key"
+        }
+      }
+    }
+  },
+  "models": {
+    "arca-bench": [
+      "sonnet"
+    ]
+  },
+  "providers": {
+    "sonnet": {
+      "kind": "anthropic-api",
+      "model": "claude-sonnet-5-5",
+      "endpoint": "http://127.0.0.1:18796",
+      "secret": "anthropic-key",
+      "max_tokens": 2048,
+      "effort": "medium",
+      "cache_session": true
+    }
+  },
+  "limits": {
+    "tool_call_max_secs": 30
+  }
+}

@@ -1,0 +1,10 @@
+version: 1
+triggers:
+  - id: turn
+    "on":
+      binding: arca-bench
+      http:
+        method: POST
+        path: /turn
+    target:
+      instruction: Follow AGENT.md strictly. Always consult knowledge before answering factual or policy questions.
