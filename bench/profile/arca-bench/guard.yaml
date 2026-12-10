@@ -1,0 +1,12 @@
+strip_mild_markdown: true
+fallback_message: "정확한 안내를 위해 확인 후 다시 말씀드리겠습니다."
+facts:
+  check_currency: false
+leaks:
+  tool_names:
+    - knowledge.search
+    - knowledge.read
+    - Read
+    - Glob
+    - Grep
+    - Bash

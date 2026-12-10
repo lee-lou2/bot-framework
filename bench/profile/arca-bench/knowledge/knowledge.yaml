@@ -1,0 +1,11 @@
+version: 1
+guide_path: GUIDE.md
+collections:
+  - id: arca_kb
+    path: docs
+    strategy: indexed_graph
+    authority: policy
+    relation_hops: 2
+    scope_policy:
+      mode: required
+      field: scope
