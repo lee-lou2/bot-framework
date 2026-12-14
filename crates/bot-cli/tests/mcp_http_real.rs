@@ -154,6 +154,7 @@ async fn run(runner: &McpRunner, tool: Tool, args: &str) -> Ran {
             thread: Some("r1".into()),
         },
         reply_to: None,
+        request_id: None,
         owner: "r1.1.c1".into(),
     };
     runner.run(job).await.unwrap()

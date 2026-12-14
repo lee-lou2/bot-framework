@@ -56,6 +56,10 @@ impl TrustedCorpus {
         self.trusted_blobs.push(s);
     }
 
+    pub fn trusted_blobs(&self) -> &[String] {
+        &self.trusted_blobs
+    }
+
     pub fn add_trusted_tool_result(&mut self, text: impl Into<String>) {
         let s = text.into();
         extract_urls_into(&s, &mut self.urls);

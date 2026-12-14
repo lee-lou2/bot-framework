@@ -159,8 +159,16 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
                 });
             let kb = HostKnowledge::load(profiles_root, &cache_root, deps.registry.as_ref())?
                 .map(|k| Arc::new(k) as Arc<dyn bot_core::knowledge::KnowledgePort>);
-            let gd = HostGuard::load(profiles_root, deps.registry.as_ref())?
-                .map(|g| Arc::new(g) as Arc<dyn bot_core::guard::GuardPort>);
+            let gd = match HostGuard::load(profiles_root, deps.registry.as_ref())? {
+                Some(g) => {
+                    let problems = g.validate_models(&deps.host.catalog.models);
+                    if !problems.is_empty() {
+                        return Err(problems.join("; "));
+                    }
+                    Some(Arc::new(g) as Arc<dyn bot_core::guard::GuardPort>)
+                }
+                None => None,
+            };
             (kb, gd)
         }
         None => (None, None),

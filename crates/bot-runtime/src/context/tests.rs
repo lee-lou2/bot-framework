@@ -2,12 +2,12 @@
 
 use super::*;
 use bot_core::{
-    command::Step,
+    command::{Step, Work},
     id::{BindingId, Generation, MemoryId, PrincipalId, ProfileId, Revision, RunId},
     profile::{Policy, Skill, Tool},
     state::{Conversation, ConversationKind, Visibility},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 fn scopes(items: &[&str]) -> BTreeSet<String> {

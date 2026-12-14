@@ -160,6 +160,31 @@ pub(crate) fn name_table(request: &ModelRequest) -> NameTable {
 pub(crate) struct Turn {
     pub role: Role,
     pub text: String,
+    pub images: Vec<bot_core::media::ImagePart>,
+}
+
+pub(crate) fn anthropic_turn_content(turn: &Turn) -> Value {
+    if turn.images.is_empty() {
+        return Value::String(turn.text.clone());
+    }
+    let mut blocks: Vec<Value> = turn
+        .images
+        .iter()
+        .map(|img| {
+            json!({
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": img.media_type,
+                    "data": img.data,
+                }
+            })
+        })
+        .collect();
+    if !turn.text.is_empty() {
+        blocks.push(json!({"type": "text", "text": turn.text}));
+    }
+    Value::Array(blocks)
 }
 
 pub(crate) fn role_name(role: Role) -> &'static str {
@@ -181,21 +206,28 @@ pub(crate) fn conversation(request: &ModelRequest) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     for message in &request.conversation {
         let text = message.text.trim();
-        if text.is_empty() {
+        if text.is_empty() && message.images.is_empty() {
             continue;
         }
         let text = match (&message.speaker, label, message.role) {
-            (Some(who), true, Role::User) => format!("[{}] {text}", who.0),
+            (Some(who), true, Role::User) if !text.is_empty() => format!("[{}] {text}", who.0),
+            (Some(who), true, Role::User) => format!("[{}]", who.0),
             _ => text.to_owned(),
         };
         match turns.last_mut() {
             Some(last) if last.role == message.role => {
-                last.text.push_str("\n\n");
-                last.text.push_str(&text);
+                if !text.is_empty() {
+                    if !last.text.is_empty() {
+                        last.text.push_str("\n\n");
+                    }
+                    last.text.push_str(&text);
+                }
+                last.images.extend(message.images.iter().cloned());
             }
             _ => turns.push(Turn {
                 role: message.role,
                 text,
+                images: message.images.clone(),
             }),
         }
     }

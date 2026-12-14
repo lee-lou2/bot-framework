@@ -3,11 +3,14 @@
 use crate::{
     GuardError, Severity, Violation,
     fact::{FactConfig, TrustedCorpus, verify_facts_with_user_context},
+    input_route::{CompiledInputRoute, InputRouteMatch, InputRouteRule, evaluate_input_routes},
     leak::{CompiledLeaks, LeakConfig},
     link::{LinkConfig, scan_links},
     normalize::{NormalizedText, split_units},
     pattern::{CompiledPatternRule, PatternRule, evaluate_patterns},
     pii::{CompiledPii, PiiConfig},
+    required::{CompiledRequiredRule, RequiredRule, evaluate_required},
+    reviewer::{CompiledReviewer, CompiledReviewerDecision, CompiledReviewerPlan, ReviewerConfig},
     structure::{StructureConfig, scan_structure, strip_mild_markdown, trigram_jaccard},
 };
 use serde::{Deserialize, Serialize};
@@ -28,6 +31,12 @@ pub struct GuardConfig {
     pub structure: StructureConfig,
     #[serde(default)]
     pub patterns: Vec<PatternRule>,
+    #[serde(default)]
+    pub input_routes: Vec<InputRouteRule>,
+    #[serde(default)]
+    pub required_rules: Vec<RequiredRule>,
+    #[serde(default)]
+    pub reviewer: ReviewerConfig,
     #[serde(default)]
     pub strip_mild_markdown: bool,
     /// Fail-closed fallback message returned by `check_pre_send` if all remediation fails.
@@ -78,6 +87,9 @@ pub struct GuardPipeline {
     compiled_pii: CompiledPii,
     compiled_leaks: CompiledLeaks,
     compiled_patterns: Vec<CompiledPatternRule>,
+    compiled_input_routes: Vec<CompiledInputRoute>,
+    compiled_required: Vec<CompiledRequiredRule>,
+    compiled_reviewer: Option<CompiledReviewer>,
 }
 
 impl GuardPipeline {
@@ -88,16 +100,56 @@ impl GuardPipeline {
         for rule in &cfg.patterns {
             compiled_patterns.push(CompiledPatternRule::compile(rule)?);
         }
+        let mut compiled_input_routes = Vec::with_capacity(cfg.input_routes.len());
+        for rule in &cfg.input_routes {
+            compiled_input_routes.push(CompiledInputRoute::compile(rule)?);
+        }
+        let mut compiled_required = Vec::with_capacity(cfg.required_rules.len());
+        for rule in &cfg.required_rules {
+            compiled_required.push(CompiledRequiredRule::compile(rule)?);
+        }
+        let compiled_reviewer = CompiledReviewer::compile(&cfg.reviewer)?;
         Ok(Self {
             cfg,
             compiled_pii,
             compiled_leaks,
             compiled_patterns,
+            compiled_input_routes,
+            compiled_required,
+            compiled_reviewer,
         })
     }
 
     pub fn config(&self) -> &GuardConfig {
         &self.cfg
+    }
+
+    /// Evaluates pre-LLM deterministic input fast-path routes before invoking a model.
+    pub fn check_input(&self, input: &str) -> Option<InputRouteMatch> {
+        evaluate_input_routes(input, &self.compiled_input_routes)
+    }
+
+    /// Returns the configured L2 reviewer model alias if enabled.
+    pub fn reviewer_model(&self) -> Option<&str> {
+        self.compiled_reviewer.as_ref().map(CompiledReviewer::model)
+    }
+
+    /// Builds an L2 reviewer prompt bundle when configured and triggered.
+    pub fn build_reviewer_plan(
+        &self,
+        user_messages: &[String],
+        corpus: &TrustedCorpus,
+        draft: &str,
+        used_tools: bool,
+    ) -> Option<CompiledReviewerPlan> {
+        self.compiled_reviewer
+            .as_ref()?
+            .build_plan(user_messages, corpus, draft, used_tools)
+    }
+
+    /// Parses a structured L2 reviewer response.
+    pub fn parse_reviewer_reply(&self, raw: &str) -> Option<CompiledReviewerDecision> {
+        self.compiled_reviewer.as_ref()?.parse_reply(raw)
     }
 
     /// Runs structure-preserving deterministic scrubbing (mild markdown cleanup, near-duplicate
@@ -207,6 +259,11 @@ impl GuardPipeline {
         violations.extend(fact_v);
         violations.extend(scan_links(&norm, corpus, &self.cfg.links));
         violations.extend(evaluate_patterns(&norm.clean, &self.compiled_patterns));
+        violations.extend(evaluate_required(
+            &norm,
+            user_messages,
+            &self.compiled_required,
+        ));
         if recent_turns.is_empty() {
             violations.extend(scan_structure(bubbles, &self.cfg.structure));
         } else {

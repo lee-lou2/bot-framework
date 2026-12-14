@@ -29,6 +29,9 @@
 | `links` | `allow_grounded_urls: true` | `allowed_host_suffixes`(정확한 호스트 또는 서브도메인 접미사), `allow_grounded_urls`(`TrustedCorpus`에 원문으로 존재하는 URL 허용), `forbid_all_links`(`false`, 허용 목록과 무관하게 모든 URL 차단). 기형·제어문자 URL 거부. |
 | `structure` | `min_target_script_ratio: 0.55`, `near_dup_jaccard: 0.78` | `max_bubbles`(`\n\n` 기준 분할), `max_chars`, `max_sentences`, `forbid_markdown_tables_fences`(`false`), `max_list_items`, `target_script`(`hangul` 또는 `latin`), `min_target_script_ratio`, `near_dup_jaccard`, `recent_bot_turns`, `answered_slot_patterns`(`repeat_question`). |
 | `patterns[]` | `[]` | 절 단위 선언적 정규식 규칙: `code`, `severity`(`hard` / `salvageable` / `warn`), `pattern`, `after_neg`(일치 뒤 거절 창), `before_cond`(일치 앞 조건부 창), `safe_context`(문장 전체 예외), `window_chars`(`40`, `8..=200` 범위 제한), `rewrite_hint`. |
+| `input_routes[]` | `[]` | 모델 호출 전에 정규화된 사용자 입력으로 평가하는 결정론적 사전 라우트: `code`, `pattern`, 선택 `exclude_pattern`, `response`. 첫 일치가 `response`를 즉시 커밋합니다(`bot.guard.outcome = "input_routed"`). |
+| `required_rules[]` | `[]` | 조건부 필수 고지 규칙: `code`, `severity`, `when_input` / `when_draft`(하나 이상 필수), `require_pattern`, 선택 `safe_context`, `rewrite_hint`. 트리거가 일치하면 필수 안내 문구 포함을 강제합니다. |
+| `reviewer` | `mode: off` | L1 통과 후 실행하는 선택적 교차 계열 L2 근거 리뷰어: `mode`(`off` / `risk` / `always`), `model`(`host.json` `models.<profile>` 대조 검증), `risk_input_pattern`, `risk_draft_pattern`, `trigger_on_tool_calls`, `instructions`. 수정안은 반드시 L1 정제·구제·`check_pre_send`를 다시 통과하며, 일시 오류는 L1 기준으로 페일오픈됩니다. |
 
 ## 금액 근거 검증과 보상 약속 차단
 

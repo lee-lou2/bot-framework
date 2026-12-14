@@ -196,6 +196,9 @@ impl BrokerService {
         if req.tool.0 == bot_core::builtin::TOOL_SEARCH_TOOL {
             return self.tool_search_flow(req, note).await;
         }
+        if req.tool.0 == bot_core::builtin::MATH_EVAL_TOOL {
+            return self.math_eval_flow(req, note).await;
+        }
         if super::knowledge::is_builtin(&req.tool.0) {
             return self.knowledge_flow(req, note).await;
         }

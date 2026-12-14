@@ -381,7 +381,7 @@ impl HostConfig {
         }
     }
 
-    /// Uses explicit `limits.body_bytes` if configured (up to 1 MiB); otherwise defaults to 256 KiB.
+    /// Uses explicit `limits.body_bytes` if configured (up to 8 MiB); otherwise defaults to 256 KiB.
     pub fn openai_body_bytes(&self) -> usize {
         self.limits.body_bytes.unwrap_or(openai::DEFAULT_BODY_BYTES)
     }

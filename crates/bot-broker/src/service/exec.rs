@@ -116,6 +116,7 @@ impl BrokerService {
             env: flow.env.clone(),
             conversation: flow.ctx.conversation.clone(),
             reply_to,
+            request_id: flow.ctx.intake.request_id.clone(),
             owner,
         };
         let ran = self

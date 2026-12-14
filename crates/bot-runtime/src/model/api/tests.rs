@@ -26,6 +26,7 @@ pub(super) fn user(text: &str) -> Message {
         role: Role::User,
         speaker: Some(PrincipalId("local:owner".into())),
         text: text.into(),
+        images: Vec::new(),
     }
 }
 
@@ -34,6 +35,7 @@ pub(super) fn assistant(text: &str) -> Message {
         role: Role::Assistant,
         speaker: None,
         text: text.into(),
+        images: Vec::new(),
     }
 }
 
@@ -108,4 +110,66 @@ pub(super) fn body_of(kind: ApiKind, request: &ModelRequest) -> Value {
         .build(&settings(kind), request)
         .unwrap_or_else(|e| panic!("failed to build request: {e:?}"));
     serde_json::from_slice(&built.body).unwrap()
+}
+
+#[test]
+fn multimodal_images_serialize_for_all_four_api_dialects() {
+    let png = bot_core::media::ImagePart::validated(
+        "image/png",
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    )
+    .unwrap();
+    let mut msg = user("Check this receipt");
+    msg.images = vec![png.clone()];
+    let req = request(vec![msg], vec![], vec![]);
+    for kind in [
+        ApiKind::Anthropic,
+        ApiKind::OpenAi,
+        ApiKind::OpenAiResponses,
+        ApiKind::Gemini,
+    ] {
+        let mut s = settings(kind);
+        if kind == ApiKind::Gemini {
+            s.model = "gemini-3-flash".into();
+        }
+        let body: Value = serde_json::from_slice(&kind.build(&s, &req).unwrap().body).unwrap();
+        match kind {
+            ApiKind::Anthropic => {
+                assert_eq!(body["messages"][0]["content"][0]["type"], "image");
+                assert_eq!(
+                    body["messages"][0]["content"][0]["source"]["media_type"],
+                    "image/png"
+                );
+                assert_eq!(body["messages"][0]["content"][1]["type"], "text");
+            }
+            ApiKind::OpenAi => {
+                let p = &body["messages"][1]["content"];
+                assert_eq!(p[0]["type"], "text");
+                assert_eq!(p[1]["type"], "image_url");
+                assert!(
+                    p[1]["image_url"]["url"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("data:image/png;base64,")
+                );
+            }
+            ApiKind::OpenAiResponses => {
+                let p = &body["input"][0]["content"];
+                assert_eq!(p[0]["type"], "input_text");
+                assert_eq!(p[1]["type"], "input_image");
+                assert!(
+                    p[1]["image_url"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("data:image/png;base64,")
+                );
+            }
+            ApiKind::Gemini => {
+                let p = &body["contents"][0]["parts"];
+                assert_eq!(p[0]["inlineData"]["mimeType"], "image/png");
+                assert_eq!(p[0]["inlineData"]["data"], png.data);
+                assert!(p[1]["text"].is_string());
+            }
+        }
+    }
 }

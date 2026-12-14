@@ -1,8 +1,8 @@
 //! Anthropic Messages API (`POST {endpoint}/v1/messages`) wire serialization and response parsing.
 
 use super::{
-    Built, MAX_CALLS, args_object, checked_args, conversation, fail, invalid, name_table,
-    result_text, role_name, schema_of, token_usage,
+    Built, MAX_CALLS, anthropic_turn_content, args_object, checked_args, conversation, fail,
+    invalid, name_table, result_text, role_name, schema_of, token_usage,
 };
 use crate::model::{
     ModelError, ModelRequest, ModelStep, PendingCall, ToolSpec,
@@ -180,7 +180,7 @@ pub(super) fn build(settings: &ApiSettings, request: &ModelRequest) -> Result<Bu
     let names = name_table(request);
     let mut messages: Vec<Value> = conversation(request)
         .into_iter()
-        .map(|turn| json!({"role": role_name(turn.role), "content": turn.text}))
+        .map(|turn| json!({"role": role_name(turn.role), "content": anthropic_turn_content(&turn)}))
         .collect();
     if messages.is_empty() {
         return Err(fail("invalid_request", false));

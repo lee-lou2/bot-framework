@@ -8,7 +8,7 @@ use crate::model::{
     Exchange, Limits, Message, ModelRequest, RelayChannel, Role, Session, ToolKind, ToolSpec,
 };
 use bot_core::{
-    command::{JsonPayload, MemoryHit, Target, Turn, Work},
+    command::{JsonPayload, MemoryHit, Target, Turn},
     id::{AgentId, Attempt, ToolId},
     knowledge::KnowledgeContext,
     profile::{Agent, Builtin, Document, Snapshot},
@@ -16,7 +16,6 @@ use bot_core::{
 };
 use chrono::{DateTime, Datelike, Utc};
 use chrono_tz::Tz;
-use serde_json::Value;
 use std::{
     collections::BTreeSet,
     time::{SystemTime, UNIX_EPOCH},
@@ -26,6 +25,9 @@ use tokio::sync::watch;
 mod chat;
 pub use chat::is_chat;
 mod deferred;
+mod input;
+pub(crate) use input::current_input;
+pub use input::{explicit_user_text, query_text, raw_user_text};
 mod memory;
 pub use memory::REFERENCE_HEADER;
 mod request;
@@ -177,44 +179,6 @@ pub fn select_knowledge<'a>(query: &str, docs: &'a [Document]) -> Vec<&'a Docume
     picked
 }
 
-fn body_text(body: &JsonPayload) -> String {
-    match serde_json::from_str::<Value>(&body.0) {
-        Ok(Value::Null) => String::new(),
-        Ok(Value::Object(map)) if map.is_empty() => String::new(),
-        Ok(Value::Object(map)) => match map.get("text") {
-            Some(Value::String(text)) => text.clone(),
-            _ => Value::Object(map).to_string(),
-        },
-        Ok(Value::String(text)) => text,
-        Ok(other) => other.to_string(),
-        Err(_) => body.0.trim().to_owned(),
-    }
-}
-
-/// Query string for memory and knowledge lookup; API root runs use only the last user turn.
-pub fn query_text(run: &RunContext) -> String {
-    if chat::is_chat(run) {
-        return chat::read(run)
-            .and_then(|body| chat::question(&body).map(|turn| turn.content.clone()))
-            .unwrap_or_default();
-    }
-    current_input(&run.work).unwrap_or_default()
-}
-
-pub(crate) fn current_input(work: &Work) -> Result<String, ContextError> {
-    let Target::Agent { instruction, .. } = &work.target else {
-        return Err(ContextError::NotAnAgentRun);
-    };
-    let (instruction, body) = (instruction.trim(), body_text(&work.input));
-    let body = body.trim();
-    Ok(match (instruction.is_empty(), body.is_empty()) {
-        (true, _) => body.to_owned(),
-        (false, true) => instruction.to_owned(),
-        (false, false) if instruction == body => body.to_owned(),
-        (false, false) => format!("{instruction}\n\nInput:\n{body}"),
-    })
-}
-
 pub(crate) fn local_date(now: SystemTime, zone: &str) -> String {
     let tz: Tz = zone.parse().unwrap_or(chrono_tz::UTC);
     let secs = now
@@ -362,6 +326,7 @@ fn history_messages(history: &[Turn]) -> Vec<Message> {
             },
             speaker: turn.from.clone(),
             text,
+            images: Vec::new(),
         });
     }
     kept.reverse();
@@ -556,17 +521,22 @@ pub fn assemble_with_knowledge(
 
     let mut conversation = match &chat {
         // API root runs ignore server history; each request is closed over the caller's turns.
-        Some(body) => vec![Message {
-            role: Role::User,
-            speaker: Some(run.principal.clone()),
-            text: chat::render(body)?,
-        }],
+        Some(body) => {
+            let images = chat::question(body)?.images.clone();
+            vec![Message {
+                role: Role::User,
+                speaker: Some(run.principal.clone()),
+                text: chat::render(body)?,
+                images,
+            }]
+        }
         None => {
             let mut conversation = history_messages(input.history);
             conversation.push(Message {
                 role: Role::User,
                 speaker: Some(run.principal.clone()),
                 text: question,
+                images: input::webhook_images(&run.work.input),
             });
             conversation
         }

@@ -252,6 +252,7 @@ fn slack_dm_cli_http_webhook_openai_api_and_scheduled_render_distinct_metadata()
             role: TurnRole::User,
             content: "hello".into(),
             name: Some("attacker".into()),
+            images: Vec::new(),
         }],
     }
     .to_payload();

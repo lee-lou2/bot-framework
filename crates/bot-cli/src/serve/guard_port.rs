@@ -1,13 +1,16 @@
 //! Host adapter loading profile/agent `guard.yaml` rules into compiled `bot_guard::GuardPipeline`s.
 
 use bot_core::{
-    guard::{GuardCheckResult, GuardEvidence, GuardPort, GuardScrub, GuardVerdict},
+    guard::{
+        GuardCheckResult, GuardEvidence, GuardPort, GuardScrub, GuardVerdict, InputRouteHit,
+        ReviewerDecision, ReviewerPlan,
+    },
     id::{AgentId, ProfileId},
     profile::ProfileCatalog,
 };
-use bot_guard::{GuardConfig, GuardPipeline, Severity, TrustedCorpus};
+use bot_guard::{CompiledReviewerDecision, GuardConfig, GuardPipeline, Severity, TrustedCorpus};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -46,6 +49,24 @@ impl HostGuard {
         self.pipelines
             .get(&(profile.0.clone(), Some(agent.0.clone())))
             .or_else(|| self.pipelines.get(&(profile.0.clone(), None)))
+    }
+
+    /// Validates that every configured `reviewer.model` alias is permitted by the host for its profile.
+    pub fn validate_models(&self, allowed: &BTreeMap<String, BTreeSet<String>>) -> Vec<String> {
+        let mut problems = Vec::new();
+        for ((profile, agent), pipe) in &self.pipelines {
+            let Some(model) = pipe.reviewer_model() else {
+                continue;
+            };
+            let ok = allowed.get(profile).is_some_and(|set| set.contains(model));
+            if !ok {
+                let scope = agent.as_deref().unwrap_or("<profile>");
+                problems.push(format!(
+                    "guard.yaml ({profile}/{scope}): reviewer.model `{model}` is not allowed by host models.{profile}"
+                ));
+            }
+        }
+        problems
     }
 }
 
@@ -94,6 +115,20 @@ fn split_bubbles<'a>(pipe: &GuardPipeline, text: &'a str) -> Vec<&'a str> {
 impl GuardPort for HostGuard {
     fn enabled(&self, profile: &ProfileId, agent: &AgentId) -> bool {
         self.resolve(profile, agent).is_some()
+    }
+
+    fn check_input(
+        &self,
+        profile: &ProfileId,
+        agent: &AgentId,
+        input: &str,
+    ) -> Option<InputRouteHit> {
+        let pipe = self.resolve(profile, agent)?;
+        let hit = pipe.check_input(input)?;
+        Some(InputRouteHit {
+            code: hit.code,
+            response: hit.response,
+        })
     }
 
     fn scrub(&self, profile: &ProfileId, agent: &AgentId, raw: &str) -> GuardScrub {
@@ -153,6 +188,39 @@ impl GuardPort for HostGuard {
         let pipe = self.resolve(profile, agent)?;
         let corpus = to_corpus(evidence);
         pipe.salvage_with_context(text, &corpus, &evidence.user_messages)
+    }
+
+    fn reviewer_plan(
+        &self,
+        profile: &ProfileId,
+        agent: &AgentId,
+        draft: &str,
+        evidence: &GuardEvidence,
+        used_tools: bool,
+    ) -> Option<ReviewerPlan> {
+        let pipe = self.resolve(profile, agent)?;
+        let corpus = to_corpus(evidence);
+        let plan = pipe.build_reviewer_plan(&evidence.user_messages, &corpus, draft, used_tools)?;
+        Some(ReviewerPlan {
+            model: plan.model,
+            system: plan.system,
+            prompt: plan.prompt,
+        })
+    }
+
+    fn parse_reviewer_reply(
+        &self,
+        profile: &ProfileId,
+        agent: &AgentId,
+        raw: &str,
+    ) -> Option<ReviewerDecision> {
+        let pipe = self.resolve(profile, agent)?;
+        match pipe.parse_reviewer_reply(raw)? {
+            CompiledReviewerDecision::Pass => Some(ReviewerDecision::Pass),
+            CompiledReviewerDecision::Revise { issues, fix_hint } => {
+                Some(ReviewerDecision::Revise { issues, fix_hint })
+            }
+        }
     }
 
     fn check_pre_send(

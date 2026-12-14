@@ -169,7 +169,14 @@ impl McpRunner {
             self.cfg.allow_private_egress,
         );
         let first = self
-            .drive_remote(job, &mut http, &credentials, sent, call_limit)
+            .drive_remote(
+                job,
+                remote.forward_request_id,
+                &mut http,
+                &credentials,
+                sent,
+                call_limit,
+            )
             .await;
         match first {
             RemoteStep::Done(ran) => {
@@ -193,7 +200,14 @@ impl McpRunner {
                 let mut refreshed =
                     Http::new(wire, remote.clone(), bearer, self.cfg.allow_private_egress);
                 let out = match self
-                    .drive_remote(job, &mut refreshed, &credentials, sent, call_limit)
+                    .drive_remote(
+                        job,
+                        remote.forward_request_id,
+                        &mut refreshed,
+                        &credentials,
+                        sent,
+                        call_limit,
+                    )
                     .await
                 {
                     RemoteStep::Done(ran) => ran,
@@ -208,6 +222,7 @@ impl McpRunner {
     async fn drive_remote(
         &self,
         job: &ToolJob,
+        forward_request_id: bool,
         http: &mut Http,
         credentials: &[Vec<u8>],
         sent: &AtomicBool,
@@ -235,7 +250,7 @@ impl McpRunner {
             return RemoteStep::Done(ran);
         }
         // Derive `Mcp-Param-*` headers from the pinned declaration schema, never from server metadata.
-        let params = if http.version() == Some(MODERN) {
+        let mut params = if http.version() == Some(MODERN) {
             let Some(args) = parse(&job.args) else {
                 return RemoteStep::Done(Ran::NotSent);
             };
@@ -246,6 +261,16 @@ impl McpRunner {
         } else {
             Vec::new()
         };
+        if forward_request_id
+            && let Some(rid) = job.request_id.as_deref()
+            && !rid.is_empty()
+            && rid.len() <= 128
+            && rid
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+        {
+            params.push(("X-Bot-Request-Id".to_owned(), rid.to_owned()));
+        }
         sent.store(true, Ordering::SeqCst);
         let result = http
             .call(

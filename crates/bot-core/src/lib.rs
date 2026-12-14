@@ -4,10 +4,10 @@
 //!
 //! | Category | Modules |
 //! |---|---|
-//! | Data vocabulary | `id`, `command`, `state`, `profile`, `identity`, `grant`, `pass`, `mcp`, `install`, `attachments`, `builtin`, `memory` |
+//! | Data vocabulary | `id`, `command`, `state`, `profile`, `identity`, `grant`, `pass`, `mcp`, `install`, `attachments`, `media`, `builtin`, `memory` |
 //! | Port traits | `port` (core), `auth` (`AuthResolver`, `CredentialStore`), `active`, `ledger`, `intake`, `schedule`, `manage`, `admin`, `trace`, `issue`, `sandbox` (model VM), `memory` (`Embedder`, `MemoryJudge`), `knowledge` (`KnowledgePort`), `guard` (`GuardPort`) |
 //! | Adapter contracts | `slack`, `cards` (owner-DM approval cards), `api` (OpenAI-compatible ingress), `cli` (VM model CLI invocation, not CLI ingress) |
-//! | Bit-exact algorithms | `cron`, `canon` (RFC 8785), `json` (strict parser), `scope`, `random`, `redact` |
+//! | Bit-exact algorithms | `cron`, `canon` (RFC 8785), `json` (strict parser), `math` (scaled-decimal arithmetic), `scope`, `random`, `redact` |
 //!
 //! `tool_env` is private; `forbidden_env_name` is re-exported from `profile`.
 //! See `docs/glossary.md` for overloaded terms (e.g., `port::Reply<'a, T>` is an async return alias, not a chat reply).
@@ -33,7 +33,9 @@ pub mod json;
 pub mod knowledge;
 pub mod ledger;
 pub mod manage;
+pub mod math;
 pub mod mcp;
+pub mod media;
 pub mod memory;
 pub mod pass;
 pub mod port;

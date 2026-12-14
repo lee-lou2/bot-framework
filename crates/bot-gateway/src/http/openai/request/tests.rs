@@ -232,13 +232,20 @@ fn message_roles_content_and_names_are_checked_with_paths() {
 }
 
 #[test]
-fn only_text_parts_are_supported_and_their_unknown_fields_are_checked() {
+fn text_and_data_url_image_parts_are_supported_and_unknown_fields_are_checked() {
     let part =
         |p: &str| format!(r#"{{"model":"a","messages":[{{"role":"user","content":[{p}]}}]}}"#);
+    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     ok(&part(r#"{"type":"text","text":"x"}"#));
+    let with_img = ok(&part(&format!(
+        r#"{{"type":"text","text":"x"}},{{"type":"image_url","image_url":{{"url":"{png}"}}}}"#
+    )));
+    assert_eq!(with_img.body.turns[0].images.len(), 1);
+    assert_eq!(with_img.body.turns[0].images[0].media_type, "image/png");
+    // Remote / non-data URLs remain rejected to prevent SSRF.
     assert_eq!(
         err(&part(r#"{"type":"image_url","image_url":{"url":"u"}}"#)),
-        unsupported("messages[0].content[0].type")
+        invalid("messages[0].content[0].image_url")
     );
     assert_eq!(
         err(&part(r#"{"type":"input_audio","input_audio":{}}"#)),
@@ -271,7 +278,7 @@ fn only_text_parts_are_supported_and_their_unknown_fields_are_checked() {
     assert_eq!(err(&part(r#""x""#)), invalid("messages[0].content[0]"));
     assert_eq!(
         err(&part(r#"{"type":"text","text":"x"},{"type":"image_url"}"#)),
-        unsupported("messages[0].content[1].type")
+        invalid("messages[0].content[1].image_url")
     );
 }
 

@@ -103,15 +103,16 @@ bot mcp sync <skill-dir-under-BOT_PROFILES>
 
 ## 모델에 노출되는 내장 도구
 
-프레임워크 예약 도구 ID 18개(`delegate`, `tool.search`, `knowledge.search`, `knowledge.read`, `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`, `schedule.deliver`, `skill.inspect`, `skill.create`, `skill.update`, `skill.delete`, `mcp.add`, `mcp.remove`)는 `tools.yaml`에 선언할 수 없습니다.
+프레임워크 예약 도구 ID 19개(`delegate`, `tool.search`, `knowledge.search`, `knowledge.read`, `math.eval`, `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`, `schedule.deliver`, `skill.inspect`, `skill.create`, `skill.update`, `skill.delete`, `mcp.add`, `mcp.remove`)는 `tools.yaml`에 선언할 수 없습니다.
 
-- `anthropic-api`, `openai-api`, `openai-responses`, `gemini-api` 및 VM CLI 러너는 에이전트 스코프 상한 내에 있을 때 `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`을 노출하며, 직계 자식이 있는 에이전트에는 `delegate`(`{"agent":"main/research","instruction":"Summarize today's agenda"}`)를, 지연 도구 탐색(`tool_exposure: deferred` 또는 16개 초과 `auto`)이 활성화된 경우 `tool.search`를, 프로필 또는 에이전트의 `knowledge/knowledge.yaml`이 검색 가능한 컬렉션(`indexed_graph`, `decision_tree`, `synced_source`)을 선언한 경우 `knowledge.search`/`knowledge.read`를 추가로 노출합니다. `schedule.deliver`는 호스트가 전달 초안 승인용으로 내부 사용합니다.
+- `anthropic-api`, `openai-api`, `openai-responses`, `gemini-api` 및 VM CLI 러너는 에이전트 스코프 상한 내에 있을 때 `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`, `math.eval`을 노출하며, 직계 자식이 있는 에이전트에는 `delegate`(`{"agent":"main/research","instruction":"Summarize today's agenda"}`)를, 지연 도구 탐색(`tool_exposure: deferred` 또는 16개 초과 `auto`)이 활성화된 경우 `tool.search`를, 프로필 또는 에이전트의 `knowledge/knowledge.yaml`이 검색 가능한 컬렉션(`indexed_graph`, `decision_tree`, `synced_source`)을 선언한 경우 `knowledge.search`/`knowledge.read`를 추가로 노출합니다. `schedule.deliver`는 호스트가 전달 초안 승인용으로 내부 사용합니다.
 
 | 탐색 / 지식 도구 | 등급 | 파라미터 | 동작 |
 |---|---|---|---|
 | `tool.search` | `read` | `query`(1–512자), 선택 `limit`(`1..=20`, 기본 `8`) | 고정 리비전과 현재 리비전 **모두**에서 인가된 지연 스킬 도구만 검색하며(미인가 도구나 시크릿 미노출), 일치한 도구 스키마를 다음 턴에 결정론적으로 활성화합니다. |
 | `knowledge.search` | `read` | `query`(1–1024자), 선택 `kind`, `category`, `as_of_date`(`YYYY-MM-DD`), `limit`(`1..=20`, 기본 `8`) | 이중 시점 유효성, 권한 우선순위, 1~2홉 지배 관계, 1,000자 스니펫 절단 마커를 적용해 호스트 스코프 컬렉션을 검색합니다([선언적 지식](knowledge.md)). 스코프는 모델 인자가 아니라 호스트(`BOT_KNOWLEDGE_SCOPE` 또는 서명 JWT `bot_scope`)에서 도출합니다. |
 | `knowledge.read` | `read` | `doc_id`(ID·SKU·별칭, 1–256자), 선택 `collection`, `as_of_date`(`YYYY-MM-DD`) | 동일한 호스트 도출 스코프와 이중 시점 규칙 아래 문서 전문과 지배 재정의·관련 참조를 읽습니다. |
+| `math.eval` | `read` | `expression`(1–256자), 선택 `round`(`none`, `floor`, `ceil`, `round`) | 프로세스 내에서 결정론적 고정소수점 산술(`+`, `-`, `*`, `/`, 괄호, 접미 `%`)을 계산하며 검증된 결과가 L1 `TrustedCorpus` 근거로 자동 반영됩니다. |
 - 프로필 `super_admins`가 해당 스코프를 보유하면 아래 6개 실시간 관리 도구도 함께 노출됩니다(비슈퍼관리자에게는 숨겨지며 직접 호출 시 `not_super_admin`으로 실패). VM CLI 러너(`claude-cli`, `codex-cli`, `agy-cli`)는 점 표기 이름을 밑줄(`memory_share`, `skill_create`)로 노출하며 API 러너는 요청별로 별칭을 매핑합니다.
 
 | 슈퍼관리자 도구 | 등급 | 동작 |

@@ -313,6 +313,7 @@ impl PrivateGate {
             env: run.env,
             conversation: run.conversation,
             reply_to: run.reply_to,
+            request_id: None,
             owner: format!(
                 "private.{}.{}.{tag}",
                 run.attempt.run.0, run.attempt.generation.0

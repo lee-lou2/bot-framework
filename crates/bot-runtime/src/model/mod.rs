@@ -79,6 +79,7 @@ pub struct Message {
     pub role: Role,
     pub speaker: Option<PrincipalId>,
     pub text: String,
+    pub images: Vec<bot_core::media::ImagePart>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -58,6 +58,7 @@ pub(super) fn job_for(profile: &str, tool: Tool, args: &str) -> ToolJob {
             thread: Some("r1".into()),
         },
         reply_to: None,
+        request_id: None,
         owner: "r1.1.c1".into(),
     }
 }

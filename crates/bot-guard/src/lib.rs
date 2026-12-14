@@ -3,12 +3,15 @@
 pub(crate) mod currency;
 pub mod envelope;
 pub mod fact;
+pub mod input_route;
 pub mod leak;
 pub mod link;
 pub mod normalize;
 pub mod pattern;
 pub mod pii;
 pub mod pipeline;
+pub mod required;
+pub mod reviewer;
 pub mod structure;
 
 use serde::{Deserialize, Serialize};
@@ -16,6 +19,7 @@ use thiserror::Error;
 
 pub use envelope::{EnvelopeError, EnvelopeSpec, ParsedEnvelope, escape_untrusted, parse_envelope};
 pub use fact::{FactConfig, TrustedCorpus, verify_facts, verify_facts_with_user_context};
+pub use input_route::{CompiledInputRoute, InputRouteMatch, InputRouteRule, evaluate_input_routes};
 pub use leak::{LeakConfig, scan_leaks};
 pub use link::{LinkConfig, scan_links};
 pub use normalize::{
@@ -24,6 +28,10 @@ pub use normalize::{
 pub use pattern::{CompiledPatternRule, PatternRule, evaluate_patterns};
 pub use pii::{NamedPattern, PiiConfig, luhn_valid, mask_secrets_and_pii, scan_pii};
 pub use pipeline::{GuardConfig, GuardPipeline, GuardReport, PreSendVerdict, ScrubResult};
+pub use required::{CompiledRequiredRule, RequiredRule, evaluate_required};
+pub use reviewer::{
+    CompiledReviewer, CompiledReviewerDecision, CompiledReviewerPlan, ReviewerConfig, ReviewerMode,
+};
 pub use structure::{
     StructureConfig, TargetScript, scan_structure, strip_mild_markdown, trigram_jaccard,
 };

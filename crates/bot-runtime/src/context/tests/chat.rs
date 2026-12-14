@@ -11,6 +11,7 @@ fn turn(role: TurnRole, content: &str, name: Option<&str>) -> ChatTurn {
         role,
         content: content.into(),
         name: name.map(str::to_owned),
+        images: Vec::new(),
     }
 }
 

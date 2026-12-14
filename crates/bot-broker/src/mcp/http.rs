@@ -148,7 +148,7 @@ impl Http {
         headers
     }
 
-    fn legacy_headers(&self) -> Vec<(String, String, bool)> {
+    fn legacy_headers(&self, extra: Vec<(String, String)>) -> Vec<(String, String, bool)> {
         let mut headers = self.plain_headers();
         if let Era::Legacy { session, version } = &self.era {
             if *version != NO_VERSION_HEADER {
@@ -158,6 +158,7 @@ impl Http {
                 headers.push(("Mcp-Session-Id".into(), session.clone(), false));
             }
         }
+        headers.extend(extra.into_iter().map(|(n, v)| (n, v, false)));
         headers
     }
 
@@ -323,7 +324,7 @@ impl Http {
         };
         let _ = timeout(
             AUX_LIMIT,
-            self.send(WireMethod::Post, self.legacy_headers(), body),
+            self.send(WireMethod::Post, self.legacy_headers(Vec::new()), body),
         )
         .await;
     }
@@ -409,7 +410,7 @@ impl Http {
         let response = self
             .send(
                 WireMethod::Post,
-                self.legacy_headers(),
+                self.legacy_headers(Vec::new()),
                 "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}".into(),
             )
             .await?;
@@ -434,7 +435,7 @@ impl Http {
         let id = self.take_id();
         let body = self.body(id, method, fields, meta);
         let headers = match self.era {
-            Era::Legacy { .. } => self.legacy_headers(),
+            Era::Legacy { .. } => self.legacy_headers(params),
             _ => self.modern_headers(method, name, params),
         };
         finish(self.exchange(id, headers, body).await?)
@@ -527,7 +528,11 @@ impl Http {
         {
             let _ = timeout(
                 AUX_LIMIT,
-                self.send(WireMethod::Delete, self.legacy_headers(), String::new()),
+                self.send(
+                    WireMethod::Delete,
+                    self.legacy_headers(Vec::new()),
+                    String::new(),
+                ),
             )
             .await;
         }

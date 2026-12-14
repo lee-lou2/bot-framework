@@ -93,6 +93,9 @@ impl Preflight for BrokerService {
             if tool.0 == bot_core::builtin::TOOL_SEARCH_TOOL {
                 return Ok(super::tool_search::judged(&args));
             }
+            if tool.0 == bot_core::builtin::MATH_EVAL_TOOL {
+                return Ok(super::math::judged(&args));
+            }
             if super::knowledge::is_builtin(&tool.0) {
                 return Ok(super::knowledge::judged(&tool.0, &args));
             }

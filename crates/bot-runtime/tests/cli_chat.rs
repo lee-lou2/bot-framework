@@ -29,6 +29,7 @@ fn turn(role: TurnRole, content: &str) -> ChatTurn {
         role,
         content: content.into(),
         name: None,
+        images: Vec::new(),
     }
 }
 

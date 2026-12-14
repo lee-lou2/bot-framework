@@ -15,7 +15,7 @@ Top-level keys: `version` (`1`), `gateway`, `servers`, `models`, `providers`, `e
 - `models` / `providers`: per-profile allowed model aliases bound to `demo`, `claude-cli`, `codex-cli`, `agy-cli`, `anthropic-api`, `openai-api`, `openai-responses`, or `gemini-api`. Upstream endpoints require `https://` URLs with no credentials, query, or fragment (direct API providers also accept `http://` on loopback IP literals, the only case where both `secret` and `auth` may be omitted). Providers accept either static `secret` or host-managed `auth` (`{"kind": "oauth" | "service-account" | "subscription-token", "credential": "<name>"}`), and `claude-cli` also accepts optional `max_tokens` ([Authentication](auth.md)).
 - `egress` / `private_egress`: per-profile allowed external `host:port` caps and pinned private/local destination mappings.
 - `super_admins` / `allow_subscription_auth`: host-level upper bounds on per-profile super-admin principals and opt-in VM CLI subscription relays (`"claude"`, `"codex"` only; both fold into the activation fingerprint when non-empty).
-- `servers`: registers local MCP packages (`root` and command, all ephemeral in `srt`) or remote HTTP servers (`transport: "http"`, `url`, optional `auth` as `bearer` or `oauth`). `bot validate` computes server revisions from server files and commands. Tool runners use read-only installs under `BOT_INSTALLS` ([Plugins](plugins.md)).
+- `servers`: registers local MCP packages (`root` and command, all ephemeral in `srt`) or remote HTTP servers (`transport: "http"`, `url`, optional `auth` as `bearer` or `oauth`, optional `forward_request_id: true` to attach host-authenticated `X-Bot-Request-Id`). `bot validate` computes server revisions from server files and commands. Tool runners use read-only installs under `BOT_INSTALLS` ([Plugins](plugins.md)).
 - `sandbox` / `limits` / `embeddings` / `memory_judge` / `admin`: model VM and sandbox settings (`instance`, `images`, `network` — see [Architecture](architecture.md)), tool limits, optional hybrid memory `/embeddings` and System One `memory_judge` endpoints, and Admin UI/observability settings (`bind`, `hosts`, `max_failures`, `trace`, `logs`, `issues` — see [Admin UI](admin.md)).
 
 The active set binds profile revisions together with authority-affecting host settings (CLI user mappings, Slack teams/channels, Telegram bots, HTTP auth, allowed models/upstreams/secret or managed credential names, server revisions, `egress`, `private_egress`, `super_admins`, `allow_subscription_auth`, VM `images`/network, non-default `limits.tool_call_max_secs`, configured `embeddings`/`memory_judge`, and enabled `admin.trace`/`logs`/`issues`). Secret values are never included. Apply host mapping changes with `bot serve --activate`.
@@ -32,7 +32,7 @@ The active set binds profile revisions together with authority-affecting host se
 | `http.listen`, `http.remote` | Default `127.0.0.1:8788` (distinct from Admin UI's `127.0.0.1:8787`). Plaintext HTTP: non-loopback binds require explicit `http.remote: true` (default `false`) behind a TLS proxy, else `bot validate` and `bot serve` reject `gateway.http.listen` and bind nothing. |
 | `http.endpoints.<alias>` (webhook) | `kind: "webhook"` (or omitted): `issuer`, `audience`, `key` (HS256 secret name), `sync_wait_ms` (default 10s, 1–60000 ms), `max_token_age_secs` (≥ 1). |
 | `http.endpoints.<alias>` (OpenAI) | `kind: "openai"`: `keys` (1–16 slots mapping slot → `{secret, subject}`), `wait_ms` (default 120s, 1–300000 ms), `max_active_runs` (default 32, 1–256). Must use a separate alias from webhooks (`v1` is reserved when any OpenAI endpoint is configured). |
-| `limits` | `body_bytes` (default 256 KiB OpenAI, 64 KiB other entrances; max 1 MiB), `attachments` (default `8`), `per_entrance_per_min` (default `120`), `per_principal_per_min` (default `30`). |
+| `limits` | `body_bytes` (default 256 KiB OpenAI, 64 KiB other entrances; max 8 MiB), `attachments` (default `8`), `per_entrance_per_min` (default `120`), `per_principal_per_min` (default `30`). |
 | `admin_url` | Optional Admin UI URL linked on standard approval cards (unused for Slack owner scheduled-approval DMs). |
 
 Slack workspace receive rules:
@@ -65,7 +65,7 @@ Because this entrance serves plaintext HTTP, it binds loopback by default; exter
 
 - **Route**: `POST|PUT|PATCH|DELETE|GET /{endpoint-alias}{trigger-path}`.
 - **Required headers**: `Authorization: Bearer <HS256 JWT>` (verifies `iss`, `aud`, `exp`, `nbf`; `alg: HS256` only; key ≥ 32 bytes) and `Idempotency-Key` (reused on retries).
-- **Optional connector headers & claims**: `X-Bot-Thread` (1–128 ASCII `[A-Za-z0-9._:-]`, `400 invalid_thread` if malformed) binds distinct webhook deliveries from an external channel connector to a shared persistent multi-turn conversation thread (omitted defaults to `Idempotency-Key`). An optional HS256-signed `bot_scope` JWT claim carries a host-authenticated per-request knowledge scope (persisted on the root request, inherited by delegated children, included in idempotency conflict detection, and never overriding a static agent `BOT_KNOWLEDGE_SCOPE` env pin).
+- **Optional connector headers & claims**: `X-Bot-Thread` (1–128 ASCII `[A-Za-z0-9._:-]`, `400 invalid_thread` if malformed) binds distinct webhook deliveries from an external channel connector to a shared persistent multi-turn conversation thread (omitted defaults to `Idempotency-Key`). An optional HS256-signed `bot_scope` JWT claim carries a host-authenticated per-request knowledge scope (persisted on the root request, inherited by delegated children, included in idempotency conflict detection, and never overriding a static agent `BOT_KNOWLEDGE_SCOPE` env pin). Webhook JSON bodies may also include optional `images` (`[{media_type, data}]`, validated at intake and passed natively to API providers) and optional `user_text` (latest raw user utterance separated from surrounding prompt context for input-scoped guard rules).
 - **Routing and auth order**: unregistered aliases return `404` before auth; registered endpoints authenticate before path lookup (`401` with no reason leaked). Auth and intake share one routing table; key cache is scoped by `(profile, binding, revision, secret name)`.
 
 | Response | Condition |
@@ -96,7 +96,7 @@ print(reply.choices[0].message.content)
 ```
 
 - **Idempotency**: reuse the original `messages`, `model`, and `Idempotency-Key` to poll an existing request; use a new key for a new task. If omitted, the server generates a random key and returns it in the `Idempotency-Key` response header (unrecoverable if the first response is lost—always supply a key for requests that may perform external writes). SDK retries sent without a key fail with `400 idempotency_key_required`. Distinct requests with identical bodies are never coalesced.
-- **Auth and limits**: every route requires `Authorization: Bearer <API key>` (32–256 ASCII graphic bytes). Key slots map `secret` names to HTTP `subject`s; rotate keys by adding a new slot for the same `subject`, then revoking the old key. Because the gateway reads `SecretStore` per request, rotation takes effect immediately. Current membership applies to model lists, completions, and SSE. Loopback-only by default (`gateway.http.remote: true` + TLS proxy for remote access; no default CORS). Request body cap defaults to 256 KiB (overridable via `gateway.limits.body_bytes` up to 1 MiB; webhooks default to 64 KiB) with a max 10s read timeout (bounded by remaining request deadline).
+- **Auth and limits**: every route requires `Authorization: Bearer <API key>` (32–256 ASCII graphic bytes). Key slots map `secret` names to HTTP `subject`s; rotate keys by adding a new slot for the same `subject`, then revoking the old key. Because the gateway reads `SecretStore` per request, rotation takes effect immediately. Current membership applies to model lists, completions, and SSE. Loopback-only by default (`gateway.http.remote: true` + TLS proxy for remote access; no default CORS). Request body cap defaults to 256 KiB (overridable via `gateway.limits.body_bytes` up to 8 MiB; webhooks default to 64 KiB) with a max 10s read timeout (bounded by remaining request deadline).
 
 | Method and Route | Response |
 |---|---|
@@ -121,12 +121,12 @@ print(reply.choices[0].message.content)
 
 | Parameter | Behavior |
 |---|---|
-| `model`, `messages` | Required. Roles `system`, `developer`, `user`, `assistant`; string or text-part array (joined with `\n`). Requires at least one `user` turn with non-whitespace content in the last `user` turn. |
+| `model`, `messages` | Required. Roles `system`, `developer`, `user`, `assistant`; string or part array (`text` joined with `\n`, plus up to 4 validated base64 `data:image/*;base64,...` `image_url` parts on `user` turns; remote URLs are rejected). Requires at least one `user` turn with non-whitespace text or an inline image in the last `user` turn. |
 | `stream`, `stream_options.include_usage`, `n` | Non-streaming by default; `include_usage` valid only with `stream: true`; single choice (`n: 1`). |
 | `temperature`, `top_p`, `seed`, `user`, `metadata` | Validated for type/range only; ignored for execution, identity, and audit. |
 | `store`, `response_format` | Omitted, `store: false`, and plain text format only (intake/recovery state is stored separately). |
 | `max_tokens`, `max_completion_tokens`, `stop` | Per-request limits/stops are unsupported (`400`). |
-| `tools`, `functions`, `tool_choice`, images/audio/files, `logprobs`, etc. | `400 unsupported_parameter` (only profile-authorized tools exist on the server). |
+| `tools`, `functions`, `tool_choice`, audio/files, `logprobs`, etc. | `400 unsupported_parameter` (only profile-authorized tools exist on the server). |
 
 ### Errors, Rate Limits, and Retries
 

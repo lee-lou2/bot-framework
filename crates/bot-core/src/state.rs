@@ -130,6 +130,9 @@ pub struct IntakeMeta {
     /// Host-authenticated per-request knowledge scope (e.g. signed HTTP JWT `bot_scope` claim), inherited by children.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knowledge_scope: Option<String>,
+    /// Host-authenticated HTTP `Idempotency-Key` request identifier, inherited by children.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
 }
 
 /// Share scope is bound to the original request's profile, principal, and conversation.

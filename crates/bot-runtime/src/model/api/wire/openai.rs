@@ -116,11 +116,24 @@ pub(super) fn build(settings: &ApiSettings, request: &ModelRequest) -> Result<Bu
     if !request.system.trim().is_empty() {
         messages.push(json!({"role": "system", "content": request.system}));
     }
-    messages.extend(
-        turns
-            .into_iter()
-            .map(|turn| json!({"role": role_name(turn.role), "content": turn.text})),
-    );
+    messages.extend(turns.into_iter().map(|turn| {
+        let content = if turn.images.is_empty() {
+            Value::String(turn.text)
+        } else {
+            let mut parts = Vec::with_capacity(turn.images.len() + 1);
+            if !turn.text.is_empty() {
+                parts.push(json!({"type": "text", "text": turn.text}));
+            }
+            for img in &turn.images {
+                parts.push(json!({
+                    "type": "image_url",
+                    "image_url": {"url": img.to_data_url()},
+                }));
+            }
+            Value::Array(parts)
+        };
+        json!({"role": role_name(turn.role), "content": content})
+    }));
     let mut used: HashSet<String> = HashSet::new();
     let provider = settings.fingerprint();
     for (turn, exchange) in request.exchanges.iter().enumerate() {

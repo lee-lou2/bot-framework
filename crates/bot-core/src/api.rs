@@ -166,9 +166,10 @@ pub struct ChatTurn {
     pub role: TurnRole,
     pub content: String,
     pub name: Option<String>,
+    pub images: Vec<crate::media::ImagePart>,
 }
 
-/// Untrusted conversation payload (`{"messages":[{"role","content","name"?}…]}`).
+/// Untrusted conversation payload (`{"messages":[{"role","content","name"?,"images"?}…]}`).
 /// Only the authenticated ledger (`RunContext::api`) authorizes reading a run body as `ChatBody`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChatBody {
@@ -184,6 +185,9 @@ impl ChatBody {
                 let mut m = serde_json::json!({"role": t.role.label(), "content": t.content});
                 if let Some(name) = &t.name {
                     m["name"] = serde_json::Value::String(name.clone());
+                }
+                if !t.images.is_empty() {
+                    m["images"] = serde_json::to_value(&t.images).unwrap_or_default();
                 }
                 m
             })
@@ -205,17 +209,41 @@ impl ChatBody {
             let fields = message.as_object()?;
             if fields
                 .keys()
-                .any(|k| !matches!(k.as_str(), "role" | "content" | "name"))
+                .any(|k| !matches!(k.as_str(), "role" | "content" | "name" | "images"))
             {
                 return None;
             }
+            let role = TurnRole::parse(fields.get("role")?.as_str()?)?;
+            let images = match fields.get("images") {
+                None => Vec::new(),
+                Some(raw) => {
+                    if role != TurnRole::User {
+                        return None;
+                    }
+                    let arr = raw.as_array()?;
+                    if arr.len() > crate::media::MAX_IMAGES_PER_TURN {
+                        return None;
+                    }
+                    let mut parsed = Vec::with_capacity(arr.len());
+                    for item in arr {
+                        let part: crate::media::ImagePart =
+                            serde_json::from_value(item.clone()).ok()?;
+                        parsed.push(
+                            crate::media::ImagePart::validated(&part.media_type, &part.data)
+                                .ok()?,
+                        );
+                    }
+                    parsed
+                }
+            };
             turns.push(ChatTurn {
-                role: TurnRole::parse(fields.get("role")?.as_str()?)?,
+                role,
                 content: fields.get("content")?.as_str()?.to_owned(),
                 name: match fields.get("name") {
                     None => None,
                     Some(name) => Some(name.as_str()?.to_owned()),
                 },
+                images,
             });
         }
         let body = Self { turns };

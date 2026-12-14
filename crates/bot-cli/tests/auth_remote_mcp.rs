@@ -307,6 +307,7 @@ async fn remote_mcp_401_triggers_single_forced_refresh_and_succeeds() {
             thread: None,
         },
         reply_to: None,
+        request_id: None,
         owner: "r1.1.c1".into(),
     };
     let out = runner.run(job).await;

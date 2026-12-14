@@ -131,6 +131,7 @@ fn base_request(tools: Vec<ToolSpec>, exchanges: Vec<Exchange>) -> ModelRequest 
             role: Role::User,
             speaker: None,
             text: "Read all 8 files in parallel".into(),
+            images: Vec::new(),
         }],
         tools,
         exchanges,

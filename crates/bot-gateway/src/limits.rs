@@ -26,10 +26,13 @@ impl Default for Limits {
     }
 }
 
+/// Upper bound for `gateway.limits.body_bytes` (8 MiB, sized for inline base64 images).
+pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+
 impl Limits {
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.body_bytes == 0 || self.body_bytes > 1024 * 1024 {
-            return Err("body_bytes must be between 1 byte and 1 MiB");
+        if self.body_bytes == 0 || self.body_bytes > MAX_BODY_BYTES {
+            return Err("body_bytes must be between 1 byte and 8 MiB");
         }
         if self.attachments == 0 || self.attachments > 64 {
             return Err("attachments must be between 1 and 64");
@@ -170,7 +173,7 @@ mod tests {
                 ..Limits::default()
             },
             Limits {
-                body_bytes: 2 * 1024 * 1024,
+                body_bytes: MAX_BODY_BYTES + 1,
                 ..Limits::default()
             },
             Limits {

@@ -246,6 +246,7 @@ fn request(
             role: Role::User,
             speaker: Some(PrincipalId("local:owner".into())),
             text: "What is 1+1?".into(),
+            images: Vec::new(),
         }],
         tools: vec![],
         exchanges: vec![],

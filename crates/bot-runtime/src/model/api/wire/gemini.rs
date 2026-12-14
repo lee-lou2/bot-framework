@@ -210,7 +210,19 @@ pub(super) fn build(settings: &ApiSettings, request: &ModelRequest) -> Result<Bu
                 Role::User => "user",
                 Role::Assistant => "model",
             };
-            json!({"role": role, "parts": [{"text": turn.text}]})
+            let mut parts = Vec::with_capacity(turn.images.len() + 1);
+            for img in &turn.images {
+                parts.push(json!({
+                    "inlineData": {
+                        "mimeType": img.media_type,
+                        "data": img.data,
+                    }
+                }));
+            }
+            if !turn.text.is_empty() || parts.is_empty() {
+                parts.push(json!({"text": turn.text}));
+            }
+            json!({"role": role, "parts": parts})
         })
         .collect();
     let provider = settings.fingerprint();

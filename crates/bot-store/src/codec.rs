@@ -158,9 +158,12 @@ pub(crate) fn sha256_text(text: &str) -> [u8; 32] {
 /// Extracts `"text"` from a JSON object payload (or unwraps a JSON string), falling back to raw text.
 pub(crate) fn text_of(doc: &str) -> String {
     match serde_json::from_str::<Value>(doc) {
-        Ok(Value::Object(map)) => match map.get("text") {
+        Ok(Value::Object(mut map)) => match map.get("text") {
             Some(Value::String(text)) => text.clone(),
-            _ => doc.to_owned(),
+            _ => {
+                map.remove("images");
+                Value::Object(map).to_string()
+            }
         },
         Ok(Value::String(text)) => text,
         _ => doc.to_owned(),
