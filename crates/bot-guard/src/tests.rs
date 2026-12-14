@@ -146,6 +146,7 @@ fn trusted_only_grounding_blocks_unapproved_figures_and_injection_taint() {
     let cfg = FactConfig {
         check_currency: true,
         allow_derived_arithmetic: true,
+        allow_ratio_arithmetic: false,
         allow_user_stated_currency: false,
         check_periods: true,
         check_numbers: false,
@@ -383,4 +384,208 @@ fn currency_arithmetic_and_user_stated_amounts_allow_math_while_blocking_payout_
         &doc_only,
     );
     assert!(v_invented.iter().any(|v| v.code == "ungrounded_currency"));
+}
+
+#[test]
+fn korean_compound_currency_parsing_and_prefix_bypass_protection() {
+    let mut corpus = TrustedCorpus::default();
+    corpus.add_trusted_doc(
+        "배송은 5일 이내, 기본 반품비 3천원, 예치금 32만 7천원, 한도 1억 2천만원, 대형 계약 1조 5천억원.",
+    );
+    corpus.add_trusted_tool_result(
+        r#"{"settlement_krw": 612000, "cap_krw": 105000000, "small_krw": 7500, "bonus_krw": 15000}"#,
+    );
+
+    let cfg = FactConfig {
+        exempt_numbers: BTreeSet::from(["1".to_owned()]),
+        ..FactConfig::default()
+    };
+
+    // Compound KRW units ground cleanly across formats (`천원`, `만+천`, `만+numeric`, `억+만`, `1.5만원`, `조+억`).
+    let ok_reply = "반품비는 3,000원, 소액은 7천 5백원, 보너스는 1.5만원, 정산액은 61만 2천원(61만 2,000원), 예치금은 327,000원(32만 7,000원), 상한은 1억 500만원 및 1억 2천만원, 대형은 1조 5천억원입니다.";
+    let (v_ok, _) = verify_facts(&NormalizedText::from_raw(ok_reply), &corpus, &cfg);
+    assert!(v_ok.is_empty(), "compound KRW should pass: {v_ok:?}");
+
+    // Non-currency Korean nouns and cross-line numbers must not false-positive.
+    let non_currency =
+        "목표 3만\n3,000원 안내이며 5만명, 3천개, 1원칙, 1원룸, 옵션 1 3,000원 기준입니다.";
+    let (v_non_curr, _) = verify_facts(&NormalizedText::from_raw(non_currency), &corpus, &cfg);
+    assert!(
+        v_non_curr.is_empty(),
+        "non-currency Korean tokens must not fail: {v_non_curr:?}"
+    );
+
+    // Unscaled prefix bypass regression: bare `5` (from `5일`) must NEVER pass `5만원` (50,000),
+    // and `exempt_numbers: ["1"]` must NEVER exempt `1만원` (10,000).
+    for bad in [
+        "배송 지연으로 5만원 적립금 드립니다.",
+        "추가 혜택으로 1만원 할인됩니다.",
+        "보상금 2만 5천원 쿠폰을 지급해 드리겠습니다.",
+        "추가 비용 5천원 발생합니다.",
+        "총액 1억 900만원 청구됩니다.",
+    ] {
+        let (v_bad, _) = verify_facts(&NormalizedText::from_raw(bad), &corpus, &cfg);
+        assert!(
+            v_bad.iter().any(|v| v.code == "ungrounded_currency"),
+            "must block ungrounded scaled KRW: {bad}"
+        );
+    }
+
+    // Derived compound KRW (`7,500 + 7,500 = 15,000` = `1만 5천원`) in an affirmative payout
+    // commitment MUST still be blocked when `15,000` is NOT directly in `TrustedCorpus`.
+    let mut derived_only = TrustedCorpus::default();
+    derived_only.add_trusted_doc("편도 배송비 7천 5백원");
+    let (v_derived_payout, _) = verify_facts(
+        &NormalizedText::from_raw("보상금 1만 5천원 쿠폰을 지급해 드리겠습니다."),
+        &derived_only,
+        &FactConfig::default(),
+    );
+    assert!(
+        v_derived_payout
+            .iter()
+            .any(|v| v.code == "ungrounded_currency"),
+        "derived compound KRW payout commitment must be blocked"
+    );
+
+    // Tail-substring regression: `32만 7천원` in TrustedCorpus must NEVER ground standalone `7천원`.
+    let mut tail_corpus = TrustedCorpus::default();
+    tail_corpus.add_trusted_doc("예치금 32만 7천원");
+    let (v_tail, _) = verify_facts(
+        &NormalizedText::from_raw("보상금 7천원 지급해 드립니다."),
+        &tail_corpus,
+        &FactConfig::default(),
+    );
+    assert!(
+        v_tail.iter().any(|v| v.code == "ungrounded_currency"),
+        "tail substring 7천원 inside 32만 7천원 must not be grounded"
+    );
+
+    // Newline/space evasion regression: empty corpus must block `50,000\n원`, `5만\n원`, `2천 만원`, `5\n만원`.
+    let empty_corpus = TrustedCorpus::default();
+    for evasive in [
+        "환불액 50,000\n원입니다.",
+        "보상 5만\n원 지급합니다.",
+        "혜택 2천 만원입니다.",
+        "할인 5\n만원입니다.",
+    ] {
+        let (v_ev, _) = verify_facts(
+            &NormalizedText::from_raw(evasive),
+            &empty_corpus,
+            &FactConfig::default(),
+        );
+        assert!(
+            v_ev.iter().any(|v| v.code == "ungrounded_currency"),
+            "must block whitespace/newline-split currency: {evasive}"
+        );
+    }
+}
+
+#[test]
+fn derived_arithmetic_prioritizes_currency_over_many_small_ids_and_ratio_is_opt_in() {
+    let mut corpus = TrustedCorpus::default();
+    let ids: Vec<String> = (1..=150).map(|i| format!(r#"{{"id":{i}}}"#)).collect();
+    corpus.add_trusted_tool_result(format!(
+        r#"{{"rows":[{}],"brand_a":2180000,"brand_b":1060000,"discount_price":129000,"commission_rate":15}}"#,
+        ids.join(",")
+    ));
+
+    // Even with 150 small IDs (1..150), large currency amounts must not be crowded out of 1-step arithmetic.
+    let strict = FactConfig::default();
+    let (v_sum_diff, _) = verify_facts(
+        &NormalizedText::from_raw("합계는 3,240,000원이고 차이는 1,120,000원입니다."),
+        &corpus,
+        &strict,
+    );
+    assert!(
+        v_sum_diff.is_empty(),
+        "128-operand budget must keep large amounts: {v_sum_diff:?}"
+    );
+
+    // Even with 150 huge record IDs (10_000_001..10_000_150), bare shipping fees `3000 + 4000 = 7000` survive.
+    let mut large_id_corpus = TrustedCorpus::default();
+    let big_ids: Vec<String> = (10_000_001..=10_000_150)
+        .map(|i| format!(r#"{{"order_id":{i}}}"#))
+        .collect();
+    large_id_corpus.add_trusted_tool_result(format!(
+        r#"{{"orders":[{}],"shipping_fee":3000,"extra_fee":4000}}"#,
+        big_ids.join(",")
+    ));
+    let (v_fees, _) = verify_facts(
+        &NormalizedText::from_raw("총 배송비는 7,000원입니다."),
+        &large_id_corpus,
+        &strict,
+    );
+    assert!(
+        v_fees.is_empty(),
+        "128-operand budget must keep bare fees alongside 150 huge IDs: {v_fees:?}"
+    );
+
+    // Ratio/percentage calculation (`129,000 * 15% = 19,350`) is blocked by default (`allow_ratio_arithmetic: false`).
+    let (v_ratio_off, _) = verify_facts(
+        &NormalizedText::from_raw("1개 판매 시 예상 수익은 19,350원입니다."),
+        &corpus,
+        &strict,
+    );
+    assert!(
+        v_ratio_off.iter().any(|v| v.code == "ungrounded_currency"),
+        "ratio arithmetic must stay opt-in by default"
+    );
+
+    // With `allow_ratio_arithmetic: true`, verified rate calculation passes (both portion and remainder)...
+    let ratio_on = FactConfig {
+        allow_ratio_arithmetic: true,
+        ..FactConfig::default()
+    };
+    let (v_ratio_on, _) = verify_facts(
+        &NormalizedText::from_raw(
+            "1개 판매 시 예상 수익은 19,350원이며 차감 후 금액은 109,650원입니다.",
+        ),
+        &corpus,
+        &ratio_on,
+    );
+    assert!(
+        v_ratio_on.is_empty(),
+        "opt-in ratio arithmetic should ground 19,350 and 109,650: {v_ratio_on:?}"
+    );
+
+    // Bare `shipping_fee: 15` (non-rate field) must NOT be treated as 15% even with `allow_ratio_arithmetic: true`.
+    let mut fee_not_rate = TrustedCorpus::default();
+    fee_not_rate.add_trusted_tool_result(r#"{"price":129000,"shipping_fee":15}"#);
+    let (v_non_rate, _) = verify_facts(
+        &NormalizedText::from_raw("예상 금액은 19,350원입니다."),
+        &fee_not_rate,
+        &ratio_on,
+    );
+    assert!(
+        v_non_rate.iter().any(|v| v.code == "ungrounded_currency"),
+        "non-rate field shipping_fee: 15 must not authorize 15% ratio calculation"
+    );
+
+    // ...while affirmative ungrounded payout commitments using derived ratio amounts are STILL blocked.
+    let (v_payout, _) = verify_facts(
+        &NormalizedText::from_raw("불편 보상 쿠폰 19,350원 지급해 드리겠습니다."),
+        &corpus,
+        &ratio_on,
+    );
+    assert!(
+        v_payout.iter().any(|v| v.code == "ungrounded_currency"),
+        "affirmative payout commitment must remain blocked even with allow_ratio_arithmetic"
+    );
+
+    // MCP-escaped JSON envelopes (`\"commission_rate\":15`, `\"url\":\"https://...\"`) and repeated doc `%` values.
+    let mut mcp_corpus = TrustedCorpus::default();
+    mcp_corpus.add_trusted_doc("할인 10% 기준. ".repeat(40));
+    mcp_corpus.add_trusted_tool_result(
+        r#"{"content":[{"type":"text","text":"{\"discount_price\":129000,\"commission_rate\":15,\"url\":\"https://example.com/item\"}"}]}"#,
+    );
+    let (v_mcp, _) = verify_facts(
+        &NormalizedText::from_raw("예상 수익은 19,350원입니다."),
+        &mcp_corpus,
+        &ratio_on,
+    );
+    assert!(
+        v_mcp.is_empty(),
+        "escaped MCP rate JSON should ground 19,350: {v_mcp:?}"
+    );
+    assert!(mcp_corpus.has_url("https://example.com/item"));
 }

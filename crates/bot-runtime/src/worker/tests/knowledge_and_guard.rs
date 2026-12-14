@@ -1,7 +1,10 @@
 //! Worker tests verifying `KnowledgePort` prefix injection, trusted-only `GuardPort` evidence, rewrite, salvage, and fail-closed fallback.
 
 use super::fakes::*;
-use crate::worker::Outcome;
+use crate::{
+    model::{ApiEndpoint, ApiKind, ApiSettings, LimitField, ModelError, Role},
+    worker::Outcome,
+};
 use bot_core::{
     command::Failure,
     guard::{GuardCheckResult, GuardEvidence, GuardPort, GuardScrub, GuardVerdict},
@@ -154,8 +157,9 @@ async fn knowledge_injects_static_prefix_and_guard_rewrites_with_trusted_only_ev
         hard_token: "FORBIDDEN_TOKEN",
     });
     r.worker = r.worker.with_knowledge(kb).with_guard(guard.clone());
-    r.broker
-        .script(done(r#"{"hits":[{"body":"verified_tool_fact=3000"}]}"#));
+    r.broker.script(done(
+        r#"{"content":[{"type":"text","text":"{\"hits\":[{\"body\":\"verified_tool_fact=3000\",\"commission_rate\":15}]}"}]}"#,
+    ));
 
     let mut run = agent_run("r1");
     run.work.input = bot_core::command::JsonPayload(
@@ -176,16 +180,111 @@ async fn knowledge_injects_static_prefix_and_guard_rewrites_with_trusted_only_ev
     let req_ctx_pos = requests[0].system.find("## Request Context").unwrap();
     assert!(guide_pos < inline_pos && inline_pos < req_ctx_pos);
 
-    // Turn 2 is the guided rewrite: zero tools exposed, repair prompt appended.
-    assert!(requests[2].tools.is_empty());
+    // Turn 2 is the guided rewrite: zero tools, zero raw exchanges (prevents upstream 400 and
+    // chronological inversion), read-only tool evidence inlined before the draft, and repair prompt last.
+    let rewrite_req = &requests[2];
+    assert!(rewrite_req.tools.is_empty());
+    assert!(rewrite_req.exchanges.is_empty());
+    assert!(rewrite_req.builtin.is_empty());
+    let conv_texts: Vec<(Role, &str)> = rewrite_req
+        .conversation
+        .iter()
+        .map(|m| (m.role, m.text.as_str()))
+        .collect();
+    let evidence_pos = conv_texts
+        .iter()
+        .position(|(r, t)| *r == Role::User && t.contains("verified_tool_fact=3000"))
+        .expect("rewrite must retain verified tool output as read-only user evidence");
     assert!(
-        requests[2]
-            .conversation
-            .last()
-            .unwrap()
-            .text
-            .contains("Remove ungrounded/prohibited token")
+        !conv_texts[evidence_pos].1.contains("knowledge.search"),
+        "rewrite tool evidence should omit internal tool names"
     );
+    let draft_pos = conv_texts
+        .iter()
+        .position(|(r, t)| *r == Role::Assistant && t.contains("FORBIDDEN_TOKEN"))
+        .expect("rewrite must include violating draft as assistant turn");
+    let repair_pos = conv_texts
+        .iter()
+        .position(|(r, t)| *r == Role::User && t.contains("Remove ungrounded/prohibited token"))
+        .expect("rewrite must end with repair prompt");
+    assert!(
+        evidence_pos < draft_pos && draft_pos < repair_pos && repair_pos + 1 == conv_texts.len(),
+        "rewrite chronology must be [user+evidence -> assistant(draft) -> user(repair)]: {conv_texts:?}"
+    );
+
+    // Verify all 4 direct API wires serialize the rewrite request cleanly without `tools` or tool blocks.
+    for (kind, endpoint, model_name) in [
+        (
+            ApiKind::Anthropic,
+            "https://api.anthropic.com",
+            "claude-sonnet-4-6",
+        ),
+        (ApiKind::OpenAi, "https://api.openai.com/v1", "gpt-5"),
+        (
+            ApiKind::OpenAiResponses,
+            "https://api.openai.com/v1",
+            "gpt-5",
+        ),
+        (
+            ApiKind::Gemini,
+            "https://generativelanguage.googleapis.com",
+            "gemini-2.5-flash",
+        ),
+    ] {
+        let settings = ApiSettings {
+            kind,
+            endpoint: ApiEndpoint::parse(endpoint).unwrap(),
+            model: model_name.into(),
+            secret: None,
+            auth: None,
+            max_tokens: Some(1024),
+            limit_field: LimitField::MaxTokens,
+            effort: None,
+            cache_session: false,
+        };
+        let built = kind
+            .build(&settings, rewrite_req)
+            .unwrap_or_else(|e| panic!("{kind:?} failed to build rewrite request: {e:?}"));
+        let body: Value = serde_json::from_slice(&built.body).unwrap();
+        let raw_json = serde_json::to_string(&body).unwrap();
+        assert!(body.get("tools").is_none(), "{kind:?} must omit tools");
+        for forbidden in [
+            "\"tool_use\"",
+            "\"tool_calls\"",
+            "\"function_call\"",
+            "\"function_call_output\"",
+            "\"functionCall\"",
+            "\"functionResponse\"",
+        ] {
+            assert!(
+                !raw_json.contains(forbidden),
+                "{kind:?} must not emit {forbidden} in zero-tool rewrite: {raw_json}"
+            );
+        }
+        let last_text = match kind {
+            ApiKind::Anthropic | ApiKind::OpenAi => body["messages"]
+                .as_array()
+                .and_then(|a| a.last())
+                .and_then(|m| m["content"].as_str())
+                .unwrap_or(""),
+            ApiKind::OpenAiResponses => body["input"]
+                .as_array()
+                .and_then(|a| a.last())
+                .and_then(|m| m["content"].as_str())
+                .unwrap_or(""),
+            ApiKind::Gemini => body["contents"]
+                .as_array()
+                .and_then(|a| a.last())
+                .and_then(|m| m["parts"].as_array())
+                .and_then(|p| p.last())
+                .and_then(|p| p["text"].as_str())
+                .unwrap_or(""),
+        };
+        assert!(
+            last_text.contains("Remove ungrounded/prohibited token"),
+            "{kind:?} final turn must be the repair prompt, got: {last_text}"
+        );
+    }
 
     // Evidence MUST include trusted knowledge + tool results and NEVER untrusted user input.
     let evs = guard.evidences.lock().unwrap();
@@ -195,7 +294,9 @@ async fn knowledge_injects_static_prefix_and_guard_rewrites_with_trusted_only_ev
         evs[0]
             .trusted_tool_results
             .iter()
-            .any(|t| t.contains("verified_tool_fact=3000"))
+            .any(|t| t.contains("verified_tool_fact=3000") && t.contains("\"commission_rate\":15")),
+        "MCP content[].text should be decoded into trusted_tool_results: {:?}",
+        evs[0].trusted_tool_results
     );
     assert!(
         !evs[0]
@@ -278,6 +379,38 @@ async fn guard_blocks_fail_closed_with_fallback_and_codes_only() {
             .iter()
             .any(|(_, v)| matches!(v, Val::Str(s) if s.contains("FORBIDDEN_TOKEN"))),
         "raw violating draft leaked into span attributes"
+    );
+}
+
+#[tokio::test]
+async fn guard_rewrite_error_does_not_mark_salvage_as_rewritten_ok() {
+    let model = ScriptedModel::new(vec![
+        say("Keep this. SALVAGE_ME."),
+        Err(ModelError::Failed {
+            code: "upstream_rejected",
+            transient: false,
+        }),
+    ]);
+    let mut r = rig(model);
+    let guard = Arc::new(RecordingGuard {
+        evidences: Mutex::new(Vec::new()),
+        salvage_output: Some("Keep this.".into()),
+        fallback: "Safe fallback.".into(),
+        hard_token: "FORBIDDEN_TOKEN",
+    });
+    r.worker = r.worker.with_guard(guard);
+
+    assert_eq!(r.worker.execute(agent_run("r1")).await, Outcome::Succeeded);
+    assert_eq!(finished_text(&r), "Keep this.");
+    let spans = lock(&r.spans.0);
+    let guard_span = spans.iter().find(|s| s.name == "worker.guard").unwrap();
+    assert!(
+        guard_span
+            .attrs
+            .iter()
+            .any(|(k, v)| *k == key::BOT_GUARD_OUTCOME && *v == Val::Str("ok".into())),
+        "failed rewrite followed by salvage must not report rewritten_ok: {:?}",
+        guard_span.attrs
     );
 }
 

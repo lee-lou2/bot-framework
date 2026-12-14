@@ -10,7 +10,7 @@ mod names;
 mod runner;
 pub(crate) mod scan;
 pub(crate) mod transport;
-mod wire;
+pub(crate) mod wire;
 
 pub use endpoint::ApiEndpoint;
 pub use runner::{ApiRunner, ApiSettings, Effort, LimitField};

@@ -1,5 +1,6 @@
 //! Deterministic L1 hard-floor guardrails for conversational bots: anti-evasion, nonce envelopes, PII/secret redaction, trusted-only fact grounding, declarative policy rules, and fail-closed remediation.
 
+pub(crate) mod currency;
 pub mod envelope;
 pub mod fact;
 pub mod leak;

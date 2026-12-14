@@ -25,14 +25,15 @@
 | `fallback_message` | `"We are checking the exact details and will follow up shortly."` | `check_pre_send`가 초안을 차단할 때 fail-closed로 반환하는 안전 문구. |
 | `pii` | *(모든 검사 활성)* | `literal_secrets`(`>= 8`자), `check_bearer_tokens`(`Bearer`, `sk`/`pk`/`xoxb`/`ghp`/`AIza` 등), `check_payment_cards`(Luhn 검증 13~19자리), `check_email`, `check_phone`, `extra_patterns`(`{code, pattern, severity, rewrite_hint}`), `known_allowed_values`(근거 차감 허용). |
 | `leaks` | *(아래 기본값)* | `forbidden_tags`(기본 `system`, `tool_call`, `tool_result`, `function_calls`, `antml`), `tool_names`, `model_names`, `staff_names`, `internal_terms`(기본 `system prompt`, `시스템 프롬프트`), `id_patterns`, `check_raw_json`(`true`), `check_iso_timestamp`(`true`), `check_template_placeholders`(`true`, `{{...}}`). |
-| `facts` | `check_currency: true`, `allow_derived_arithmetic: true` | `TrustedCorpus` 기준 근거 검증기: `check_currency`, `allow_derived_arithmetic`(신뢰 금액 간 1단계 `a + b` / `|a - b|`), `allow_user_stated_currency`(`false`), `check_periods`(`false`), `check_numbers`(`false`, `min_digits: 2`), `exempt_numbers`, `untrusted_injection_texts`(비신뢰 텍스트에만 존재하는 `>= 4`자리 숫자를 되풀이하면 `tainted_injection_compliance`). |
+| `facts` | `check_currency: true`, `allow_derived_arithmetic: true` | `TrustedCorpus` 기준 근거 검증기: `check_currency`(한국어 복합 원화 단위 `조`/`억`/`만`/`천`/`백` 포함), `allow_derived_arithmetic`(신뢰 금액 간 1단계 `a + b` / `|a - b|`), `allow_ratio_arithmetic`(`false`, 신뢰 `%` 토큰·비율 JSON 필드의 1단계 비율 계산 옵트인), `allow_user_stated_currency`(`false`), `check_periods`(`false`), `check_numbers`(`false`, `min_digits: 2`), `exempt_numbers`, `untrusted_injection_texts`(비신뢰 텍스트에만 존재하는 `>= 4`자리 숫자를 되풀이하면 `tainted_injection_compliance`). |
 | `links` | `allow_grounded_urls: true` | `allowed_host_suffixes`(정확한 호스트 또는 서브도메인 접미사), `allow_grounded_urls`(`TrustedCorpus`에 원문으로 존재하는 URL 허용), `forbid_all_links`(`false`, 허용 목록과 무관하게 모든 URL 차단). 기형·제어문자 URL 거부. |
 | `structure` | `min_target_script_ratio: 0.55`, `near_dup_jaccard: 0.78` | `max_bubbles`(`\n\n` 기준 분할), `max_chars`, `max_sentences`, `forbid_markdown_tables_fences`(`false`), `max_list_items`, `target_script`(`hangul` 또는 `latin`), `min_target_script_ratio`, `near_dup_jaccard`, `recent_bot_turns`, `answered_slot_patterns`(`repeat_question`). |
 | `patterns[]` | `[]` | 절 단위 선언적 정규식 규칙: `code`, `severity`(`hard` / `salvageable` / `warn`), `pattern`, `after_neg`(일치 뒤 거절 창), `before_cond`(일치 앞 조건부 창), `safe_context`(문장 전체 예외), `window_chars`(`40`, `8..=200` 범위 제한), `rewrite_hint`. |
 
 ## 금액 근거 검증과 보상 약속 차단
 
-- **신뢰 출처 전용 기본값:** `facts.check_currency: true`(기본)와 `allow_user_stated_currency: false`에서는 응답의 모든 금액이 신뢰 문서, 검증된 도구 결과, `exempt_numbers`, 또는 신뢰 금액 간 정확한 1단계 산술(`allow_derived_arithmetic: true`일 때)과 일치해야 합니다.
+- **신뢰 출처 전용 기본값:** `facts.check_currency: true`(기본)와 `allow_user_stated_currency: false`에서는 응답의 모든 금액(`32만 7천원`, `32만 7,000원`, `1억 2천만원` 등 한국어 복합 단위 포함)이 신뢰 문서, 검증된 도구 결과, `exempt_numbers`, 또는 신뢰 금액 간 정확한 1단계 산술(`allow_derived_arithmetic: true`일 때)과 일치해야 합니다. 스케일 단위가 붙은 금액은 정규화된 정수값으로만 대조해 작은 수량(예: `5`일)이 `5만원`을 오통과시키지 않습니다.
+- **비율 계산 옵트인 (`allow_ratio_arithmetic: true`):** 커미션·할인율 계산이 필요한 커머스 봇용 옵션입니다(`129,000 × 15% = 19,350`). `TrustedCorpus`의 명시적 `%` 표기나 비율 JSON 필드로 계산한 1단계 비율·차감액만 허용하며, 근거 없는 보상·지급 확약은 계속 차단합니다.
 - **사용자 제시 금액 옵트인 (`allow_user_stated_currency: true`):** 주문 조회 도구가 없는 문서 전용 봇을 위한 옵션입니다. `user_messages`에 고객이 제시한 금액과 고객+신뢰 금액의 1단계 산술(예: 검증된 배송비를 차감한 환불액 계산)을 인용할 수 있지만, **근거 없는 보상·쿠폰·지급 확약은 계속 차단**합니다(`is_affirmative_payout_commitment`가 지급 약속 문맥의 파생·사용자 제시 금액을 `ungrounded_currency`로 거부).
 
 ## 우회 방지 정규화와 논스 봉투

@@ -1,19 +1,16 @@
 //! Trusted-only numeric, currency, period, and injection-taint grounding verifier.
 
-use crate::{Severity, Violation, normalize::NormalizedText};
+use crate::{
+    Severity, Violation,
+    currency::{
+        currency_re, derive_one_step, derive_ratio_step, extract_rate_percents, has_korean_scale,
+        is_non_currency_korean_noun, parse_currency_int, select_operands,
+    },
+    normalize::NormalizedText,
+};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::OnceLock};
-
-fn currency_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"(?:[$₩€£]\s*\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s*(?:원|만\s*원|USD|KRW|EUR|JPY))",
-        )
-        .expect("currency regex")
-    })
-}
 
 fn period_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -88,9 +85,12 @@ impl TrustedCorpus {
         set
     }
 
-    /// Extract exact integer currency amounts (including Korean `만원` scaling) from `TrustedCorpus`.
-    fn trusted_currency_values(&self) -> BTreeSet<i64> {
-        let mut set = BTreeSet::new();
+    /// Extract exact integer currency amounts (including compound Korean KRW units) from `TrustedCorpus`.
+    /// Returns `(explicit_currency_values, all_numeric_values)` so arithmetic operand budgets prioritize
+    /// explicit currency figures over small IDs or calendar numbers.
+    fn trusted_currency_values(&self) -> (BTreeSet<i64>, BTreeSet<i64>) {
+        let mut explicit = BTreeSet::new();
+        let mut all = BTreeSet::new();
         for blob in self
             .trusted_blobs
             .iter()
@@ -98,17 +98,40 @@ impl TrustedCorpus {
         {
             let n = NormalizedText::from_raw(blob);
             for m in currency_re().find_iter(&n.clean) {
-                if let Some(v) = extract_currency_int(m.as_str()) {
-                    set.insert(v);
+                if is_non_currency_korean_noun(&n.clean, m.as_str(), m.end()) {
+                    continue;
+                }
+                if let Some(v) = parse_currency_int(m.as_str()) {
+                    explicit.insert(v);
+                    all.insert(v);
                 }
             }
             for m in num_re().find_iter(&n.clean) {
                 if let Ok(v) = strip_commas(m.as_str()).parse::<i64>() {
-                    set.insert(v);
+                    all.insert(v);
                 }
             }
         }
-        set
+        (explicit, all)
+    }
+
+    fn trusted_rate_percents(&self) -> Vec<f64> {
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        for blob in self
+            .trusted_blobs
+            .iter()
+            .chain(self.approved_figures.iter())
+        {
+            let n = NormalizedText::from_raw(blob);
+            for pct in extract_rate_percents(&n.clean) {
+                let key = (pct * 10_000.0).round() as u64;
+                if seen.insert(key) {
+                    out.push(pct);
+                }
+            }
+        }
+        out
     }
 
     fn normalized_dates(&self) -> BTreeSet<(u32, u32)> {
@@ -154,10 +177,10 @@ impl TrustedCorpus {
                 while let Some(pos) = hay[start..].find(&compact_target) {
                     let abs = start + pos;
                     let left_ok = if target_starts_digit {
-                        hay[..abs]
-                            .chars()
-                            .next_back()
-                            .is_none_or(|c| !c.is_ascii_digit() && !matches!(c, '~' | '-'))
+                        hay[..abs].chars().next_back().is_none_or(|c| {
+                            !c.is_ascii_digit()
+                                && !matches!(c, '~' | '-' | '조' | '억' | '만' | '천' | '백')
+                        })
                     } else {
                         true
                     };
@@ -179,6 +202,11 @@ pub struct FactConfig {
     /// Allow exact 1-step sums/differences (`a + b`, `|a - b|`) derived from `TrustedCorpus` amounts.
     #[serde(default = "default_true")]
     pub allow_derived_arithmetic: bool,
+    /// Opt-in for commerce/pricing bots: allows 1-step percentage/rate calculations
+    /// (`round(amount * pct / 100)` and `amount - round(amount * pct / 100)`) from explicit
+    /// trusted percentage tokens or rate-named JSON fields, still blocking affirmative payout promises.
+    #[serde(default)]
+    pub allow_ratio_arithmetic: bool,
     /// Opt-in for document-only bots without an order-lookup tool: allows echoing currency amounts
     /// stated in user conversation turns and exact arithmetic combining user + trusted amounts,
     /// while still blocking affirmative ungrounded compensation/payout promises and invented figures.
@@ -214,6 +242,7 @@ impl Default for FactConfig {
         Self {
             check_currency: true,
             allow_derived_arithmetic: true,
+            allow_ratio_arithmetic: false,
             allow_user_stated_currency: false,
             check_periods: false,
             check_numbers: false,
@@ -244,18 +273,27 @@ pub fn verify_facts_with_user_context(
     cfg: &FactConfig,
 ) -> (Vec<Violation>, Vec<String>) {
     let trusted_nums = corpus.normalized_numbers();
-    let trusted_vals = corpus.trusted_currency_values();
-    let trusted_derived = if cfg.allow_derived_arithmetic {
-        derive_one_step(&trusted_vals, &trusted_vals)
+    let (trusted_explicit, trusted_vals) = corpus.trusted_currency_values();
+    let trusted_operands = select_operands(&trusted_explicit, &trusted_vals);
+    let mut trusted_derived = if cfg.allow_derived_arithmetic {
+        derive_one_step(&trusted_operands, &trusted_operands)
     } else {
         BTreeSet::new()
     };
+    if cfg.allow_ratio_arithmetic {
+        let rates = corpus.trusted_rate_percents();
+        trusted_derived.extend(derive_ratio_step(&trusted_operands, &rates));
+    }
     let (user_vals, user_derived) = if cfg.allow_user_stated_currency && !user_texts.is_empty() {
         let uvals = extract_currency_values_from_texts(user_texts);
-        let mut combined_trusted = trusted_vals.clone();
-        combined_trusted.extend(trusted_derived.iter().copied());
-        let mut derived = derive_one_step(&uvals, &uvals);
-        derived.extend(derive_one_step(&uvals, &combined_trusted));
+        let user_operands = select_operands(&uvals, &uvals);
+        let mut combined_explicit = trusted_explicit.clone();
+        combined_explicit.extend(trusted_derived.iter().copied());
+        let mut combined_all = trusted_vals.clone();
+        combined_all.extend(trusted_derived.iter().copied());
+        let combined_operands = select_operands(&combined_explicit, &combined_all);
+        let mut derived = derive_one_step(&user_operands, &user_operands);
+        derived.extend(derive_one_step(&user_operands, &combined_operands));
         (uvals, derived)
     } else {
         (BTreeSet::new(), BTreeSet::new())
@@ -267,13 +305,29 @@ pub fn verify_facts_with_user_context(
     if cfg.check_currency {
         for m in currency_re().find_iter(&norm.clean) {
             let raw = m.as_str().trim();
+            if is_non_currency_korean_noun(&norm.clean, raw, m.end()) {
+                continue;
+            }
             let digits = extract_primary_number(raw);
-            let parsed_int = extract_currency_int(raw);
-            let is_exempt = !digits.is_empty() && cfg.exempt_numbers.contains(&digits);
-            let is_directly_trusted = !digits.is_empty()
-                && (trusted_nums.contains(&digits)
-                    || corpus.contains_phrase(raw)
-                    || parsed_int.is_some_and(|v| trusted_vals.contains(&v)));
+            let parsed_int = parse_currency_int(raw);
+            let scaled = has_korean_scale(raw);
+            // Scaled tokens (e.g., `5만원` = 50,000) must check the scaled value, never the bare prefix (`5`).
+            let is_exempt = if scaled {
+                parsed_int.is_some_and(|v| cfg.exempt_numbers.contains(&v.to_string()))
+            } else {
+                !digits.is_empty() && cfg.exempt_numbers.contains(&digits)
+            };
+            let is_directly_trusted = if scaled {
+                match parsed_int {
+                    Some(v) => trusted_vals.contains(&v),
+                    None => corpus.contains_phrase(raw),
+                }
+            } else {
+                !digits.is_empty()
+                    && (trusted_nums.contains(&digits)
+                        || corpus.contains_phrase(raw)
+                        || parsed_int.is_some_and(|v| trusted_vals.contains(&v)))
+            };
             let is_trusted_derived = parsed_int.is_some_and(|v| trusted_derived.contains(&v));
             let is_user_ref = cfg.allow_user_stated_currency
                 && parsed_int.is_some_and(|v| user_vals.contains(&v) || user_derived.contains(&v));
@@ -394,55 +448,16 @@ fn extract_primary_number(s: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Parses a currency token into a normalized integer amount, scaling Korean `만 원`/`만원` by 10,000.
-fn extract_currency_int(raw: &str) -> Option<i64> {
-    let digits = extract_primary_number(raw);
-    if digits.is_empty() {
-        return None;
-    }
-    let is_man_won = raw.contains('만') && raw.contains('원');
-    if is_man_won {
-        let f: f64 = digits.parse().ok()?;
-        let scaled = (f * 10_000.0).round();
-        if scaled.is_finite() && (0.0..=1e12).contains(&scaled) {
-            return Some(scaled as i64);
-        }
-        return None;
-    }
-    digits.parse::<i64>().ok()
-}
-
 fn extract_currency_values_from_texts(texts: &[String]) -> BTreeSet<i64> {
     let mut out = BTreeSet::new();
     for text in texts {
         let n = NormalizedText::from_raw(text);
         for m in currency_re().find_iter(&n.clean) {
-            if let Some(v) = extract_currency_int(m.as_str()) {
-                out.insert(v);
-            }
-        }
-    }
-    out
-}
-
-/// Computes bounded 1-step sums and absolute differences (`a + b`, `|a - b|`) for exact arithmetic grounding.
-fn derive_one_step(lhs: &BTreeSet<i64>, rhs: &BTreeSet<i64>) -> BTreeSet<i64> {
-    const MAX_OPERANDS: usize = 128;
-    let mut out = BTreeSet::new();
-    for &a in lhs.iter().take(MAX_OPERANDS) {
-        if a <= 0 {
-            continue;
-        }
-        for &b in rhs.iter().take(MAX_OPERANDS) {
-            if b <= 0 {
+            if is_non_currency_korean_noun(&n.clean, m.as_str(), m.end()) {
                 continue;
             }
-            if let Some(sum) = a.checked_add(b) {
-                out.insert(sum);
-            }
-            let diff = a.abs_diff(b);
-            if diff > 0 && diff <= i64::MAX as u64 {
-                out.insert(diff as i64);
+            if let Some(v) = parse_currency_int(m.as_str()) {
+                out.insert(v);
             }
         }
     }
@@ -511,7 +526,8 @@ fn compact_phrase(s: &str) -> String {
 
 fn extract_urls_into(text: &str, out: &mut BTreeSet<String>) {
     static URL_RE: OnceLock<Regex> = OnceLock::new();
-    let re = URL_RE.get_or_init(|| Regex::new(r#"https?://[^\s<>'"()\[\]]+"#).expect("url regex"));
+    let re =
+        URL_RE.get_or_init(|| Regex::new(r#"https?://[^\s<>'"()\[\]\\]+"#).expect("url regex"));
     for m in re.find_iter(text) {
         let trimmed = m
             .as_str()
