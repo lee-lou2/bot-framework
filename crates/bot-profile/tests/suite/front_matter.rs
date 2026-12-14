@@ -373,13 +373,25 @@ fn v2_bundle_restore_strips_skill_front_matter_and_rejects_v1_header_and_strict_
         "Visible stable paragraph."
     );
 
-    // Legacy BOTPROFILE1 header is rejected on restore.
+    // Legacy BOTPROFILE1 bundles restore read-only under strict validation while keeping their original SHA-256 revision.
     let mut v1_bytes = fm_bundle.to_vec();
     v1_bytes.splice(0..12, *b"BOTPROFILE1\n");
-    let v1_err = from_bundle(&v1_bytes, &id, &revision_of(&v1_bytes), &limits).unwrap_err();
+    let v1_rev = revision_of(&v1_bytes);
+    assert_ne!(v1_rev, fm_snap.revision);
+    let restored_v1 = from_bundle(&v1_bytes, &id, &v1_rev, &limits).unwrap();
+    assert_eq!(restored_v1.revision, v1_rev);
+    assert_eq!(
+        restored_v1.agents[&agent("main")].skills["agenda"]
+            .instructions
+            .text,
+        "Visible stable paragraph."
+    );
+    let mut bad_magic = fm_bundle.to_vec();
+    bad_magic.splice(0..12, *b"BOTPROFILE0\n");
+    let bad_err = from_bundle(&bad_magic, &id, &revision_of(&bad_magic), &limits).unwrap_err();
     assert!(
-        v1_err.iter().any(|i| i.code == "bundle-invalid"),
-        "{v1_err:?}"
+        bad_err.iter().any(|i| i.code == "bundle-invalid"),
+        "{bad_err:?}"
     );
 
     // Restoring a crafted BOTPROFILE2 bundle enforces the same strict SKILL.md / AGENT.md rules.

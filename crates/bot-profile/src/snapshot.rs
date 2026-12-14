@@ -15,6 +15,8 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAGIC: &[u8] = b"BOTPROFILE2\n";
+/// Legacy bundle header accepted read-only when restoring historical DB revisions.
+const LEGACY_MAGIC: &[u8] = b"BOTPROFILE1\n";
 
 /// Encodes files sorted by path as `u32 path_len | path | u64 len | bytes`.
 pub fn encode(tree: &Tree) -> Vec<u8> {
@@ -70,9 +72,13 @@ fn path_ok(path: &str) -> bool {
             .all(|s| s != "." && s != ".." && crate::text::name_is_clean(s))
 }
 
-/// Decodes strictly canonical `BOTPROFILE2` bundles (ascending unique paths, no trailing bytes) under scan limits.
+/// Decodes strictly canonical `BOTPROFILE2` (and read-only legacy `BOTPROFILE1`) bundles
+/// (ascending unique paths, no trailing bytes) under scan limits.
 pub fn decode(bundle: &[u8], limits: &Limits) -> Result<Tree, Issue> {
-    let Some(rest) = bundle.strip_prefix(MAGIC) else {
+    let Some(rest) = bundle
+        .strip_prefix(MAGIC)
+        .or_else(|| bundle.strip_prefix(LEGACY_MAGIC))
+    else {
         return Err(bad("not a valid profile bundle"));
     };
     let mut cur = Cursor {
@@ -229,7 +235,12 @@ pub fn from_bundle(
     let tree = decode(bundle, limits).map_err(|i| vec![i])?;
     let mut issues = Issues::new(limits.max_issues);
     match build::build(&tree, Some(&profile.0), limits, &mut issues) {
-        Some(out) => Ok(out.snapshot),
+        Some(mut out) => {
+            // Preserve the verified stored revision (including legacy BOTPROFILE1 bundles whose
+            // SHA-256 differs from re-encoded BOTPROFILE2 bytes).
+            out.snapshot.revision = revision.clone();
+            Ok(out.snapshot)
+        }
         None => {
             let mut found = issues.into_vec();
             if found.is_empty() {
@@ -265,7 +276,10 @@ mod tests {
         assert!(decode(b"nope", &limits).is_err());
         let mut legacy = good.clone();
         legacy.splice(0..MAGIC.len(), *b"BOTPROFILE1\n");
-        assert!(decode(&legacy, &limits).is_err());
+        assert_eq!(decode(&legacy, &limits).unwrap().files, tree().files);
+        let mut unknown = good.clone();
+        unknown.splice(0..MAGIC.len(), *b"BOTPROFILE3\n");
+        assert!(decode(&unknown, &limits).is_err());
         assert!(decode(&good[..good.len() - 1], &limits).is_err());
         let mut tail = good.clone();
         tail.push(0);

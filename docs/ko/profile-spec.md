@@ -338,7 +338,7 @@ Slack 이벤트에 여러 직접 도구 트리거가 일치하면 접수 시점�
 | 사용자 예약 / wake | 발화 시 현재 멤버십, 바인딩, 전달 경로, 생성 시점 스코프 상한을 검사하고 발화 시점 리비전을 고정. |
 | 대기 중인 승인 | 현재 권한, 승인자, 위험 등급, 정책, 도구, 설치 리비전을 재검사; 폐기된 도구는 `stale`로 종결. |
 
-- **카탈로그 및 번들 포맷:** `bot_core::profile::ProfileCatalog`는 `active`, `current`, `lookup`을 제공하며 `Accept.revision`은 프로필 리비전을 기록합니다. `BOTPROFILE2`가 단일 정본 번들 포맷입니다(프런트매터 없는 일반 `SKILL.md`와 일반 `knowledge/*.md` 정적 문서도 `BOTPROFILE2`로 인코딩·복원되며, 레거시 `BOTPROFILE1` 번들은 `bundle-invalid`로 거부됩니다).
+- **카탈로그 및 번들 포맷:** `bot_core::profile::ProfileCatalog`는 `active`, `current`, `lookup`을 제공하며 `Accept.revision`은 프로필 리비전을 기록합니다. `BOTPROFILE2`가 단일 정본 저장 포맷입니다(프런트매터 없는 일반 `SKILL.md`와 일반 `knowledge/*.md` 정적 문서도 `BOTPROFILE2`로 인코딩·복원되며, 기존 DB에 이미 고정된 과거 `BOTPROFILE1` 번들은 엄격 검증 아래 읽기 전용으로만 복원됩니다).
 - **주체 식별자와 개발용 비밀:** 허용 형식은 `local:<account>`, `slack:<workspace-alias>/<U|W...>`(Slack 사용자 ID <= 32자), `telegram:<user-id>`(양의 Telegram 숫자 사용자 ID), `http:<endpoint-alias>/<sub>`, 그리고 cron 전용 `service:<name>`입니다. 사람 승인자는 `local:*`, `slack:*`, `telegram:*`만 가능합니다. `env` 비밀 저장소는 `(personal, calendar-reader)`를 `BOT_SECRET__personal__calendar_reader`로 매핑합니다(소문자, 하이픈은 단일 밑줄, 경계는 이중 밑줄; 값은 진단에 절대 출력되지 않음).
 
 ### `bot-profile` 검증 규칙

@@ -84,7 +84,7 @@ VM CLI 프런트(`claude-cli`, `codex-cli`, `agy-cli`)와 직접 API 워커(`ant
 
 **번들 백필과 형식 버전:**
 - PostgreSQL에 같은 디렉터리를 두 번 백필해도 번들은 하나만 남습니다. 다른 유효한 디렉터리로는 누락 키를 대체할 수 없으며, 같은 키의 손상된 저장 바이트는 덮어쓰지 않습니다. 백필 자체는 활성 세트, 실행 시도, 대기 카드를 변경하지 않습니다.
-- `BOTPROFILE2`가 단일 정본 번들 형식입니다. 프런트매터 없는 일반 `SKILL.md`와 일반 `knowledge/*.md` 정적 문서도 `BOTPROFILE2`로 인코딩·복원되며, 레거시 `BOTPROFILE1` 번들은 `bundle-invalid`로 거부됩니다.
+- `BOTPROFILE2`가 단일 정본 저장 형식입니다. 프런트매터 없는 일반 `SKILL.md`와 일반 `knowledge/*.md` 정적 문서도 `BOTPROFILE2`로 인코딩·복원되며, 기존 DB에 이미 고정된 과거 `BOTPROFILE1` 번들은 동일한 엄격 검증 규칙 아래 읽기 전용으로만 복원됩니다.
 
 ### 리스, 대기, 취소 및 운영자 실행 제어
 

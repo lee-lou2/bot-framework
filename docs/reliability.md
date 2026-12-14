@@ -84,7 +84,7 @@ Before opening roles on `--activate` or restart, a new process restores prior re
 
 **Bundle backfill and format versions:**
 - Backfilling the same directory twice in PostgreSQL leaves one bundle. Another valid directory cannot satisfy a missing key, and corrupted stored bytes for the same key are never overwritten. Backfilling alone never mutates the active set, run attempts, or pending cards.
-- `BOTPROFILE2` is the single canonical bundle format: plain `SKILL.md` without front matter and plain `knowledge/*.md` static docs encode and restore as `BOTPROFILE2`, while legacy `BOTPROFILE1` bundles are rejected with `bundle-invalid`.
+- `BOTPROFILE2` is the single canonical write format: plain `SKILL.md` without front matter and plain `knowledge/*.md` static docs encode and restore as `BOTPROFILE2`, while already-pinned historical `BOTPROFILE1` DB bundles are accepted read-only under the same strict validation rules.
 
 ### Leases, Waits, Cancellation, and Operator Run Control
 
