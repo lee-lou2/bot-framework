@@ -383,7 +383,12 @@ impl HttpGateway {
             return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type");
         } else {
             match serde_json::from_slice(&bytes) {
-                Ok(value) => value,
+                Ok(value) => {
+                    if bot_core::media::extract_webhook_images(&value).is_err() {
+                        return error(StatusCode::BAD_REQUEST, "invalid_request");
+                    }
+                    value
+                }
                 Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_json"),
             }
         };

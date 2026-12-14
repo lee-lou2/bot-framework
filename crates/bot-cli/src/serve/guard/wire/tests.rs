@@ -81,6 +81,7 @@ fn job(class: Risk) -> ToolJob {
             thread: Some("r1".into()),
         },
         reply_to: None,
+        request_id: None,
         owner: "r1.1.c1".into(),
     }
 }

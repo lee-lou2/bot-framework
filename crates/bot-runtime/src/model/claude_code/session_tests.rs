@@ -71,6 +71,7 @@ fn request(port: Arc<FakePort>) -> ModelRequest {
             role: Role::User,
             speaker: Some(PrincipalId("local:owner".into())),
             text: "Delete it".into(),
+            images: Vec::new(),
         }],
         tools: vec![],
         exchanges: vec![],

@@ -37,6 +37,7 @@ pub fn request_with(cancel: watch::Receiver<bool>, limits: Limits) -> ModelReque
             role: Role::User,
             speaker: Some(PrincipalId("local:owner".into())),
             text: "Show today's agenda".into(),
+            images: Vec::new(),
         }],
         tools: tools(),
         exchanges: Vec::new(),

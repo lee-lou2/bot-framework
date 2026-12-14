@@ -90,6 +90,7 @@ pub(super) fn place(conversation: &mut Vec<Message>, reference: Option<String>) 
             role: Role::User,
             speaker: None,
             text,
+            images: Vec::new(),
         },
     );
 }

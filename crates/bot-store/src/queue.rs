@@ -163,6 +163,7 @@ pub(crate) async fn load(tx: &mut Tx<'_>, profile: &str, id: &str) -> R<RunConte
         message_id,
         reply_to_message_id,
         knowledge_scope: r.get("root_knowledge_scope"),
+        request_id: r.get("root_request"),
     };
     let own_attachments: Vec<String> = r.get("attachments");
     let attachments = if own_attachments.is_empty() {

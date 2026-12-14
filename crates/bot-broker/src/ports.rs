@@ -38,6 +38,8 @@ pub struct ToolJob {
     pub conversation: Conversation,
     /// Fixed origin conversation for `Destination::Reply` (injected into local `_meta["bot/destination"]`).
     pub reply_to: Option<Conversation>,
+    /// Host-authenticated HTTP `Idempotency-Key` request ID (forwarded only when server opts into `forward_request_id`).
+    pub request_id: Option<String>,
     pub owner: String,
 }
 

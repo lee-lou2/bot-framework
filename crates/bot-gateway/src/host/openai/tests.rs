@@ -186,12 +186,14 @@ fn the_openai_body_limit_defaults_to_256_kib_and_follows_an_explicit_host_value(
     );
     let host = HostConfig::from_value(json!({"limits": {"body_bytes": 1000}})).unwrap();
     assert_eq!(host.openai_body_bytes(), 1000);
-    assert!(HostConfig::from_value(json!({"limits": {"body_bytes": 1024 * 1024 + 1}})).is_err());
+    assert!(
+        HostConfig::from_value(json!({"limits": {"body_bytes": 8 * 1024 * 1024 + 1}})).is_err()
+    );
     assert_eq!(
-        HostConfig::from_value(json!({"limits": {"body_bytes": 1024 * 1024}}))
+        HostConfig::from_value(json!({"limits": {"body_bytes": 8 * 1024 * 1024}}))
             .unwrap()
             .openai_body_bytes(),
-        1024 * 1024
+        8 * 1024 * 1024
     );
 }
 

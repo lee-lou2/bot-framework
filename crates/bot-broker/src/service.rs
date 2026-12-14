@@ -14,6 +14,7 @@ mod exec;
 mod gate;
 mod knowledge;
 mod manage;
+mod math;
 pub(crate) mod memory;
 pub(crate) mod pass;
 pub mod preflight;

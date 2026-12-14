@@ -382,10 +382,10 @@ pub async fn run(settings: &Settings) -> Result<(), String> {
             profiles_root,
             loaded.registry.as_ref(),
         ));
-        if let Err(err) =
-            crate::serve::guard_port::HostGuard::load(profiles_root, loaded.registry.as_ref())
-        {
-            problems.push(err);
+        match crate::serve::guard_port::HostGuard::load(profiles_root, loaded.registry.as_ref()) {
+            Ok(Some(guard)) => problems.extend(guard.validate_models(&loaded.host.catalog.models)),
+            Ok(None) => {}
+            Err(err) => problems.push(err),
         }
     }
     for (profile, names) in all_needed_secrets(active.values().map(AsRef::as_ref), &loaded.host) {

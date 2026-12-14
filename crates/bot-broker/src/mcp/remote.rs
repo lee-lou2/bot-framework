@@ -29,6 +29,8 @@ pub struct Remote {
     pub oauth: Option<SecretName>,
     /// Optional pinned OAuth issuer URL (`https://...`) bound into approvals for OAuth remotes.
     pub oauth_issuer: Option<String>,
+    /// Opt-in host flag forwarding the authenticated HTTP `Idempotency-Key` in `X-Bot-Request-Id`.
+    pub forward_request_id: bool,
 }
 
 fn field(hash: &mut Sha256, bytes: &[u8]) {
@@ -154,7 +156,13 @@ impl Remote {
             bearer,
             oauth,
             oauth_issuer,
+            forward_request_id: false,
         })
+    }
+
+    pub fn with_forward_request_id(mut self, enabled: bool) -> Self {
+        self.forward_request_id = enabled;
+        self
     }
 
     pub fn auth_source(&self) -> Option<AuthSource> {
@@ -213,6 +221,9 @@ impl Remote {
                 hash.update(b"issuer\0");
                 field(&mut hash, issuer.as_bytes());
             }
+        }
+        if self.forward_request_id {
+            hash.update(b"forward_request_id\0");
         }
         format!("{:x}", hash.finalize())
     }

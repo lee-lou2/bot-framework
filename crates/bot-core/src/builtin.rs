@@ -177,6 +177,16 @@ pub const MCP_REMOVE: ModelTool = ModelTool {
 };
 pub const MCP_REMOVE_TOOL: &str = MCP_REMOVE.id;
 
+pub const MATH_EVAL: ModelTool = ModelTool {
+    id: "math.eval",
+    class: Risk::Read,
+    external: false,
+    super_admin: false,
+    description: "Evaluate a deterministic arithmetic expression (+, -, *, /, parentheses, and % percentages) with exact scaled-decimal precision. Use this for multi-step prices, refunds, discounts, fees, or totals instead of mental arithmetic.",
+    schema: r#"{"additionalProperties":false,"properties":{"expression":{"description":"Arithmetic expression using digits, decimal points, commas, +, -, *, /, %, and parentheses (e.g. '189000 - 90000 - 3000' or '129000 * (1 - 15%)').","maxLength":256,"minLength":1,"type":"string"},"round":{"description":"Optional integer rounding mode: none (default), floor, ceil, or round.","enum":["none","floor","ceil","round"],"type":"string"}},"required":["expression"],"type":"object"}"#,
+};
+pub const MATH_EVAL_TOOL: &str = MATH_EVAL.id;
+
 const MODEL_TOOLS: &[ModelTool] = &[
     SHARE,
     MEMORY_SEARCH,
@@ -191,6 +201,7 @@ const MODEL_TOOLS: &[ModelTool] = &[
     SKILL_DELETE,
     MCP_ADD,
     MCP_REMOVE,
+    MATH_EVAL,
 ];
 
 /// Filters built-in tools by agent scope ceiling and super-admin status; the broker re-checks requester and revision permissions on each call.

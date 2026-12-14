@@ -3,7 +3,10 @@ use super::{
     error::Failure,
     strict::{self, Reject},
 };
-use bot_core::api::{ChatBody, ChatTurn, TurnRole};
+use bot_core::{
+    api::{ChatBody, ChatTurn, TurnRole},
+    media::{ImagePart, MAX_IMAGES_PER_TURN},
+};
 use serde_json::{Map, Value};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -179,7 +182,7 @@ fn messages_of(object: &Map<String, Value>) -> Result<Vec<ChatTurn>, Failure> {
     let Some(last_user) = messages.iter().rposition(|m| m.role == TurnRole::User) else {
         return Err(invalid("messages", "at least one user message is required"));
     };
-    if messages[last_user].content.trim().is_empty() {
+    if messages[last_user].content.trim().is_empty() && messages[last_user].images.is_empty() {
         return Err(invalid(
             &format!("messages[{last_user}].content"),
             "last user message must not be empty",
@@ -210,13 +213,25 @@ fn message_of(at: usize, item: &Value) -> Result<ChatTurn, Failure> {
         _ => return Err(invalid(&format!("{base}.role"), "role must be a string")),
     };
     let content_param = format!("{base}.content");
-    let content = match map.get("content") {
+    let (content, images) = match map.get("content") {
         Some(Value::Array(parts)) if !parts.is_empty() => {
             let mut texts = Vec::with_capacity(parts.len());
+            let mut images = Vec::new();
             for (part_at, part) in parts.iter().enumerate() {
-                texts.push(part_of(&format!("{content_param}[{part_at}]"), part)?);
+                match part_of(&format!("{content_param}[{part_at}]"), part, role)? {
+                    Part::Text(text) => texts.push(text),
+                    Part::Image(img) => {
+                        if images.len() >= MAX_IMAGES_PER_TURN {
+                            return Err(invalid(
+                                &content_param,
+                                "too many image parts in one message",
+                            ));
+                        }
+                        images.push(img);
+                    }
+                }
             }
-            texts.join("\n")
+            (texts.join("\n"), images)
         }
         Some(Value::Array(_)) => {
             return Err(invalid(
@@ -224,7 +239,7 @@ fn message_of(at: usize, item: &Value) -> Result<ChatTurn, Failure> {
                 "content parts array must not be empty",
             ));
         }
-        Some(other) => text_of(&content_param, other)?,
+        Some(other) => (text_of(&content_param, other)?, Vec::new()),
         None => return Err(invalid(&content_param, "content is required")),
     };
     let name = match map.get("name") {
@@ -235,27 +250,78 @@ fn message_of(at: usize, item: &Value) -> Result<ChatTurn, Failure> {
         role,
         content,
         name,
+        images,
     })
 }
 
-fn part_of(base: &str, part: &Value) -> Result<String, Failure> {
+enum Part {
+    Text(String),
+    Image(ImagePart),
+}
+
+fn part_of(base: &str, part: &Value, role: TurnRole) -> Result<Part, Failure> {
     let Value::Object(map) = part else {
         return Err(invalid(base, "content part must be an object"));
     };
-    // Check part type before unknown fields so non-text parts report unsupported type directly.
     match map.get("type") {
-        Some(Value::String(kind)) if kind == "text" => {}
-        Some(Value::String(_)) => return Err(Failure::unsupported(format!("{base}.type"))),
-        _ => return Err(invalid(&format!("{base}.type"), "type must be a string")),
-    }
-    for key in map.keys() {
-        if !matches!(key.as_str(), "type" | "text") {
-            return Err(unsupported_key(base, key, &PART_FIELDS));
+        Some(Value::String(kind)) if kind == "text" => {
+            for key in map.keys() {
+                if !matches!(key.as_str(), "type" | "text") {
+                    return Err(unsupported_key(base, key, &PART_FIELDS));
+                }
+            }
+            match map.get("text") {
+                Some(text) => Ok(Part::Text(text_of(&format!("{base}.text"), text)?)),
+                None => Err(invalid(&format!("{base}.text"), "text is required")),
+            }
         }
-    }
-    match map.get("text") {
-        Some(text) => text_of(&format!("{base}.text"), text),
-        None => Err(invalid(&format!("{base}.text"), "text is required")),
+        Some(Value::String(kind)) if kind == "image_url" => {
+            if role != TurnRole::User {
+                return Err(Failure::unsupported(format!("{base}.type")));
+            }
+            for key in map.keys() {
+                if !matches!(key.as_str(), "type" | "image_url") {
+                    return Err(unsupported_key(base, key, &PART_FIELDS));
+                }
+            }
+            let Some(Value::Object(obj)) = map.get("image_url") else {
+                return Err(invalid(
+                    &format!("{base}.image_url"),
+                    "image_url must be an object",
+                ));
+            };
+            for key in obj.keys() {
+                if !matches!(key.as_str(), "url" | "detail") {
+                    return Err(Failure::unsupported(format!("{base}.image_url")));
+                }
+            }
+            if let Some(detail) = obj.get("detail") {
+                match detail.as_str() {
+                    Some("auto" | "low" | "high") => {}
+                    _ => {
+                        return Err(invalid(
+                            &format!("{base}.image_url"),
+                            "detail must be auto, low, or high",
+                        ));
+                    }
+                }
+            }
+            let Some(Value::String(url)) = obj.get("url") else {
+                return Err(invalid(
+                    &format!("{base}.image_url"),
+                    "image_url.url must be a data URL string",
+                ));
+            };
+            let img = ImagePart::from_data_url(url).map_err(|_| {
+                invalid(
+                    &format!("{base}.image_url"),
+                    "image_url.url must be a valid base64 data:image/* URL",
+                )
+            })?;
+            Ok(Part::Image(img))
+        }
+        Some(Value::String(_)) => Err(Failure::unsupported(format!("{base}.type"))),
+        _ => Err(invalid(&format!("{base}.type"), "type must be a string")),
     }
 }
 

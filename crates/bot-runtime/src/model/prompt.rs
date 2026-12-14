@@ -170,11 +170,13 @@ mod tests {
             role: Role::User,
             speaker: who.map(|w| PrincipalId(w.into())),
             text: text.into(),
+            images: Vec::new(),
         };
         let reply = Message {
             role: Role::Assistant,
             speaker: None,
             text: "Sure".into(),
+            images: Vec::new(),
         };
         let doc = render_stdin(&request(
             vec![

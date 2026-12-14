@@ -77,18 +77,29 @@ fn parse_remote(alias: &str, entry: &Value) -> Result<Remote, String> {
     let fields = entry
         .as_object()
         .ok_or_else(|| format!("servers.{alias}: must be an object"))?;
-    if let Some(unknown) = fields
-        .keys()
-        .find(|k| !matches!(k.as_str(), "transport" | "url" | "auth"))
-    {
+    if let Some(unknown) = fields.keys().find(|k| {
+        !matches!(
+            k.as_str(),
+            "transport" | "url" | "auth" | "forward_request_id"
+        )
+    }) {
         return Err(format!("servers.{alias}: unknown key: {unknown}"));
     }
+    let forward_request_id = match fields.get("forward_request_id") {
+        None => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(_) => {
+            return Err(format!(
+                "servers.{alias}.forward_request_id: boolean expected"
+            ));
+        }
+    };
     let url = fields
         .get("url")
         .and_then(Value::as_str)
         .ok_or_else(|| format!("servers.{alias}.url: URL string is required"))?;
-    match fields.get("auth") {
-        None => Remote::parse(url, None).map_err(|why| format!("servers.{alias}.url: {why}")),
+    let remote = match fields.get("auth") {
+        None => Remote::parse(url, None).map_err(|why| format!("servers.{alias}.url: {why}"))?,
         Some(Value::Object(auth))
             if auth.get("kind").and_then(Value::as_str) == Some("bearer")
                 && auth.keys().all(|k| matches!(k.as_str(), "kind" | "secret")) =>
@@ -103,7 +114,7 @@ fn parse_remote(alias: &str, entry: &Value) -> Result<Remote, String> {
                         "servers.{alias}.auth.secret: valid secret name (lowercase, digits, hyphens) required"
                     )
                 })?;
-            Remote::parse(url, Some(name)).map_err(|why| format!("servers.{alias}.url: {why}"))
+            Remote::parse(url, Some(name)).map_err(|why| format!("servers.{alias}.url: {why}"))?
         }
         Some(Value::Object(auth))
             if auth.get("kind").and_then(Value::as_str) == Some("oauth")
@@ -131,12 +142,15 @@ fn parse_remote(alias: &str, entry: &Value) -> Result<Remote, String> {
                 }
             };
             Remote::parse_oauth_pinned(url, name, issuer)
-                .map_err(|why| format!("servers.{alias}: {why}"))
+                .map_err(|why| format!("servers.{alias}: {why}"))?
         }
-        Some(_) => Err(format!(
-            "servers.{alias}.auth: expected {{\"kind\": \"bearer\", \"secret\": \"<name>\"}} or {{\"kind\": \"oauth\", \"credential\": \"<name>\", \"issuer\"?: \"https://...\"}}"
-        )),
-    }
+        Some(_) => {
+            return Err(format!(
+                "servers.{alias}.auth: expected {{\"kind\": \"bearer\", \"secret\": \"<name>\"}} or {{\"kind\": \"oauth\", \"credential\": \"<name>\", \"issuer\"?: \"https://...\"}}"
+            ));
+        }
+    };
+    Ok(remote.with_forward_request_id(forward_request_id))
 }
 
 pub fn parse_servers(value: &Value) -> Result<BTreeMap<String, ServerSpec>, String> {

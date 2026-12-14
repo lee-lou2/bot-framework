@@ -112,6 +112,31 @@ impl Worker {
         if let Some(flow) = interrupted(control) {
             return flow;
         }
+        if let Some(guard) = &self.guard {
+            let user_text = context::raw_user_text(ctx);
+            if let Some(hit) = guard.check_input(&attempt.profile, &ctx.agent, &user_text) {
+                let started = now_nano();
+                let scrubbed = guard
+                    .scrub(&attempt.profile, &ctx.agent, &hit.response)
+                    .text;
+                let ev = bot_core::guard::GuardEvidence {
+                    user_messages: vec![user_text],
+                    ..Default::default()
+                };
+                if let bot_core::guard::GuardVerdict::Allow(clean) =
+                    guard.check_pre_send(&attempt.profile, &ctx.agent, &scrubbed, &ev)
+                {
+                    let rec = span
+                        .child("guard", "l1", "worker.guard")
+                        .kind(SpanKind::Internal)
+                        .started_at(started)
+                        .attr(key::BOT_GUARD_OUTCOME, "input_routed".to_owned())
+                        .attr(key::BOT_GUARD_CODES, hit.code);
+                    span.emit(rec);
+                    return answer(ctx, &clean, RunOutcome::default(), true);
+                }
+            }
+        }
         let query = context::query_text(ctx);
         // Untrusted API chat roots carry the full caller-supplied conversation; never mix server history.
         let history_fut = async {

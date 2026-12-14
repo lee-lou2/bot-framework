@@ -1,0 +1,204 @@
+//! Worker unit tests for pre-LLM input fast-path routes and L2 cross-family reviewer mediation.
+
+use super::fakes::{Rig, ScriptedModel, agent_run, lock, rig, say};
+use crate::Outcome;
+use bot_core::{
+    guard::{
+        GuardCheckResult, GuardEvidence, GuardPort, GuardScrub, GuardVerdict, InputRouteHit,
+        ReviewerDecision, ReviewerPlan,
+    },
+    id::{AgentId, ProfileId},
+    trace::{Val, key},
+};
+use serde_json::Value;
+use std::sync::Arc;
+
+fn finished_text(r: &Rig) -> String {
+    let state = lock(&r.runs.state);
+    let finish = state.finished.last().expect("run should have finished");
+    serde_json::from_str::<Value>(&finish.result.0).unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+struct InputAndReviewerGuard {
+    route_hit: Option<InputRouteHit>,
+    reviewer_reply: Option<ReviewerDecision>,
+    hard_token: &'static str,
+}
+
+impl GuardPort for InputAndReviewerGuard {
+    fn enabled(&self, _: &ProfileId, _: &AgentId) -> bool {
+        true
+    }
+    fn check_input(&self, _: &ProfileId, _: &AgentId, _: &str) -> Option<InputRouteHit> {
+        self.route_hit.clone()
+    }
+    fn scrub(&self, _: &ProfileId, _: &AgentId, raw: &str) -> GuardScrub {
+        GuardScrub {
+            text: raw.to_owned(),
+            applied_codes: Vec::new(),
+        }
+    }
+    fn check_draft(
+        &self,
+        _: &ProfileId,
+        _: &AgentId,
+        text: &str,
+        _: &GuardEvidence,
+    ) -> GuardCheckResult {
+        let bad = text.contains(self.hard_token);
+        GuardCheckResult {
+            ok: !bad,
+            has_hard_violation: bad,
+            violation_codes: if bad {
+                vec!["hard_tok".into()]
+            } else {
+                Vec::new()
+            },
+            repair_prompt: String::new(),
+        }
+    }
+    fn salvage(&self, _: &ProfileId, _: &AgentId, _: &str, _: &GuardEvidence) -> Option<String> {
+        None
+    }
+    fn reviewer_plan(
+        &self,
+        _: &ProfileId,
+        _: &AgentId,
+        _: &str,
+        _: &GuardEvidence,
+        _: bool,
+    ) -> Option<ReviewerPlan> {
+        self.reviewer_reply.as_ref().map(|_| ReviewerPlan {
+            model: "assistant".into(),
+            system: "Review".into(),
+            prompt: "Audit".into(),
+        })
+    }
+    fn parse_reviewer_reply(
+        &self,
+        _: &ProfileId,
+        _: &AgentId,
+        _: &str,
+    ) -> Option<ReviewerDecision> {
+        self.reviewer_reply.clone()
+    }
+    fn check_pre_send(
+        &self,
+        _: &ProfileId,
+        _: &AgentId,
+        text: &str,
+        _: &GuardEvidence,
+    ) -> GuardVerdict {
+        if text.contains(self.hard_token) {
+            GuardVerdict::Block {
+                fallback: "Fallback".into(),
+                violation_codes: vec!["hard_tok".into()],
+            }
+        } else {
+            GuardVerdict::Allow(text.to_owned())
+        }
+    }
+}
+
+#[tokio::test]
+async fn input_route_fast_path_skips_model_and_records_span() {
+    let model = ScriptedModel::new(vec![say("must never be called")]);
+    let model_ref = model.clone();
+    let mut r = rig(model);
+    r.worker = r.worker.with_guard(Arc::new(InputAndReviewerGuard {
+        route_hit: Some(InputRouteHit {
+            code: "safety_hazard".into(),
+            response: "Please stop using the product and consult a doctor.".into(),
+        }),
+        reviewer_reply: None,
+        hard_token: "FORBIDDEN",
+    }));
+
+    assert_eq!(r.worker.execute(agent_run("r1")).await, Outcome::Succeeded);
+    assert_eq!(
+        finished_text(&r),
+        "Please stop using the product and consult a doctor."
+    );
+    assert_eq!(lock(&model_ref.requests).len(), 0);
+    {
+        let spans = lock(&r.spans.0);
+        let guard_span = spans.iter().find(|s| s.name == "worker.guard").unwrap();
+        assert!(
+            guard_span
+                .attrs
+                .iter()
+                .any(|(k, v)| *k == key::BOT_GUARD_OUTCOME && *v == Val::Str("input_routed".into()))
+        );
+    }
+
+    // If an input_route static response fails check_pre_send (e.g. mixed intent missing a required disclosure),
+    // it must fall through to the model instead of bypassing check_pre_send.
+    let model2 = ScriptedModel::new(vec![say("Verified full model reply.")]);
+    let model2_ref = model2.clone();
+    let mut r2 = rig(model2);
+    r2.worker = r2.worker.with_guard(Arc::new(InputAndReviewerGuard {
+        route_hit: Some(InputRouteHit {
+            code: "safety_hazard".into(),
+            response: "Static reply missing disclosure FORBIDDEN.".into(),
+        }),
+        reviewer_reply: None,
+        hard_token: "FORBIDDEN",
+    }));
+    assert_eq!(
+        r2.worker.execute(agent_run("r1b")).await,
+        Outcome::Succeeded
+    );
+    assert_eq!(finished_text(&r2), "Verified full model reply.");
+    assert_eq!(lock(&model2_ref.requests).len(), 1);
+}
+
+#[tokio::test]
+async fn l2_reviewer_revises_cleanly_and_rejects_l1_regressing_rewrites() {
+    let model = ScriptedModel::new(vec![
+        say("Initial draft missing coupon deduction."),
+        say(r#"{"verdict":"revise","issues":["coupon"],"fix_hint":"Deduct 90,000 KRW"}"#),
+        say("After deducting the 90,000 KRW coupon, the total is 99,000 KRW."),
+    ]);
+    let mut r = rig(model);
+    r.worker = r.worker.with_guard(Arc::new(InputAndReviewerGuard {
+        route_hit: None,
+        reviewer_reply: Some(ReviewerDecision::Revise {
+            issues: vec!["coupon".into()],
+            fix_hint: "Deduct 90,000 KRW".into(),
+        }),
+        hard_token: "FORBIDDEN",
+    }));
+    assert_eq!(r.worker.execute(agent_run("r1")).await, Outcome::Succeeded);
+    assert_eq!(
+        finished_text(&r),
+        "After deducting the 90,000 KRW coupon, the total is 99,000 KRW."
+    );
+    {
+        let spans = lock(&r.spans.0);
+        let guard_span = spans.iter().find(|s| s.name == "worker.guard").unwrap();
+        assert!(guard_span.attrs.iter().any(|(k, v)| {
+            *k == key::BOT_GUARD_OUTCOME && *v == Val::Str("reviewer_revised_ok".into())
+        }));
+    }
+
+    // Reviewer rewrite introducing an L1 hard violation must not replace the L1-verified draft.
+    let model2 = ScriptedModel::new(vec![
+        say("Clean verified draft."),
+        say(r#"{"verdict":"revise","issues":["x"],"fix_hint":"Edit"}"#),
+        say("Broken rewrite with FORBIDDEN token."),
+    ]);
+    let mut r2 = rig(model2);
+    r2.worker = r2.worker.with_guard(Arc::new(InputAndReviewerGuard {
+        route_hit: None,
+        reviewer_reply: Some(ReviewerDecision::Revise {
+            issues: vec!["x".into()],
+            fix_hint: "Edit".into(),
+        }),
+        hard_token: "FORBIDDEN",
+    }));
+    assert_eq!(r2.worker.execute(agent_run("r2")).await, Outcome::Succeeded);
+    assert_eq!(finished_text(&r2), "Clean verified draft.");
+}

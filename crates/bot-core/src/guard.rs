@@ -42,10 +42,45 @@ pub enum GuardVerdict {
     },
 }
 
-/// Deterministic L1 guard port implemented by host adapters (e.g. `bot-guard` in `bot-cli`).
+/// Deterministic pre-LLM input fast-path hit returned by `GuardPort::check_input`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InputRouteHit {
+    pub code: String,
+    pub response: String,
+}
+
+/// Cross-family L2 reviewer prompt plan produced by `GuardPort::reviewer_plan`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReviewerPlan {
+    pub model: String,
+    pub system: String,
+    pub prompt: String,
+}
+
+/// Parsed L2 reviewer decision returned by `GuardPort::parse_reviewer_reply`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ReviewerDecision {
+    Pass,
+    Revise {
+        issues: Vec<String>,
+        fix_hint: String,
+    },
+}
+
+/// Deterministic L1 guard port (with optional input fast-path and L2 reviewer planning) implemented by host adapters.
 pub trait GuardPort: Send + Sync {
     /// Returns true if `(profile, agent)` has an active L1 guard configuration.
     fn enabled(&self, profile: &ProfileId, agent: &AgentId) -> bool;
+
+    /// Evaluates pre-LLM deterministic input fast-path routes before any model call.
+    fn check_input(
+        &self,
+        _profile: &ProfileId,
+        _agent: &AgentId,
+        _input: &str,
+    ) -> Option<InputRouteHit> {
+        None
+    }
 
     /// Deterministic structure-preserving pre-verify scrub.
     fn scrub(&self, profile: &ProfileId, agent: &AgentId, raw: &str) -> GuardScrub;
@@ -67,6 +102,28 @@ pub trait GuardPort: Send + Sync {
         text: &str,
         evidence: &GuardEvidence,
     ) -> Option<String>;
+
+    /// Optionally prepares an L2 cross-family reviewer call after L1 draft verification passes.
+    fn reviewer_plan(
+        &self,
+        _profile: &ProfileId,
+        _agent: &AgentId,
+        _draft: &str,
+        _evidence: &GuardEvidence,
+        _used_tools: bool,
+    ) -> Option<ReviewerPlan> {
+        None
+    }
+
+    /// Parses a structured reviewer reply into `Pass` or `Revise`.
+    fn parse_reviewer_reply(
+        &self,
+        _profile: &ProfileId,
+        _agent: &AgentId,
+        _raw: &str,
+    ) -> Option<ReviewerDecision> {
+        None
+    }
 
     /// Final fail-closed pre-send gate returning either verified text or a safe fallback + codes.
     fn check_pre_send(

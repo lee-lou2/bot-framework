@@ -153,7 +153,24 @@ pub(super) fn build(settings: &ApiSettings, request: &ModelRequest) -> Result<Bu
     }
     let mut input: Vec<Value> = turns
         .into_iter()
-        .map(|turn| json!({"role": role_name(turn.role), "content": turn.text}))
+        .map(|turn| {
+            let content = if turn.images.is_empty() {
+                Value::String(turn.text)
+            } else {
+                let mut parts = Vec::with_capacity(turn.images.len() + 1);
+                if !turn.text.is_empty() {
+                    parts.push(json!({"type": "input_text", "text": turn.text}));
+                }
+                for img in &turn.images {
+                    parts.push(json!({
+                        "type": "input_image",
+                        "image_url": img.to_data_url(),
+                    }));
+                }
+                Value::Array(parts)
+            };
+            json!({"role": role_name(turn.role), "content": content})
+        })
         .collect();
     let mut used: HashSet<String> = HashSet::new();
     let provider = settings.fingerprint();

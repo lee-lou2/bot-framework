@@ -377,6 +377,12 @@ async fn content_type_and_body_shape_are_checked_before_anything_is_accepted() {
         (
             r#"{"model":"assistant","messages":[{"role":"user","content":[{"type":"image_url"}]}]}"#,
             400,
+            "invalid_request",
+            json!("messages[0].content[0].image_url"),
+        ),
+        (
+            r#"{"model":"assistant","messages":[{"role":"user","content":[{"type":"input_audio"}]}]}"#,
+            400,
             "unsupported_parameter",
             json!("messages[0].content[0].type"),
         ),

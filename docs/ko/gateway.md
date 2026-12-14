@@ -15,7 +15,7 @@
 - `models` / `providers`: 프로필별 허용 모델 별칭을 `demo`, `claude-cli`, `codex-cli`, `agy-cli`, `anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`에 바인딩합니다. 업스트림 엔드포인트는 자격 증명, 쿼리, 프래그먼트가 없는 `https://` URL이어야 합니다(직접 API 제공자는 루프백 IP 리터럴의 `http://`도 허용하며, 이 경우에만 `secret`과 `auth`를 모두 생략할 수 있습니다). 프로바이더는 정적 `secret` 또는 호스트 관리형 `auth`(`{"kind": "oauth" | "service-account" | "subscription-token", "credential": "<name>"}`)를 받으며, `claude-cli`도 선택적 `max_tokens`를 지원합니다([인증](auth.md)).
 - `egress` / `private_egress`: 프로필별 허용 외부 `host:port` 상한과 고정된 사설/로컬 대상 매핑입니다.
 - `super_admins` / `allow_subscription_auth`: 프로필별 슈퍼 관리자 주체와 옵트인 VM CLI 구독 릴레이(`"claude"`, `"codex"` 전용)의 호스트 수준 상한입니다(둘 다 비어 있지 않으면 활성화 지문에 포함).
-- `servers`: 로컬 MCP 패키지(`root`, 명령; 모두 `srt` 내 일회성 실행) 또는 원격 HTTP 서버(`transport: "http"`, `url`, 선택적 `bearer` 또는 `oauth` `auth`)를 등록합니다. `bot validate`는 서버 파일과 명령에서 서버 리비전을 계산합니다. 도구 러너는 `BOT_INSTALLS` 아래 읽기 전용 설치본을 사용합니다([MCP 도구](plugins.md)).
+- `servers`: 로컬 MCP 패키지(`root`, 명령; 모두 `srt` 내 일회성 실행) 또는 원격 HTTP 서버(`transport: "http"`, `url`, 선택적 `bearer` 또는 `oauth` `auth`, 선택적 `forward_request_id: true`로 호스트 인증 `X-Bot-Request-Id` 헤더 전달)를 등록합니다. `bot validate`는 서버 파일과 명령에서 서버 리비전을 계산합니다. 도구 러너는 `BOT_INSTALLS` 아래 읽기 전용 설치본을 사용합니다([MCP 도구](plugins.md)).
 - `sandbox` / `limits` / `embeddings` / `memory_judge` / `admin`: 모델 VM 및 샌드박스 설정(`instance`, `images`, `network` — [아키텍처](architecture.md) 참고), 도구 제한, 선택적 하이브리드 메모리 `/embeddings` 및 System One `memory_judge` 엔드포인트, Admin UI/관측성 설정(`bind`, `hosts`, `max_failures`, `trace`, `logs`, `issues` — [Admin UI](admin.md) 참고)입니다.
 
 활성 세트(active set)는 프로필 리비전과 권한에 영향을 주는 호스트 설정(CLI 사용자 매핑, Slack 팀/채널, Telegram 봇, HTTP 인증, 허용 모델/업스트림/시크릿 또는 관리형 자격 증명 이름, 서버 리비전, `egress`, `private_egress`, `super_admins`, `allow_subscription_auth`, VM `images`/네트워크, 비기본값 `limits.tool_call_max_secs`, 설정된 `embeddings`/`memory_judge`, 활성화된 `admin.trace`/`logs`/`issues`)을 함께 묶습니다. 시크릿 값은 절대 포함되지 않습니다. 호스트 매핑 변경을 적용하려면 `bot serve --activate`를 실행합니다.
@@ -32,7 +32,7 @@
 | `http.listen`, `http.remote` | 기본값 `127.0.0.1:8788`(Admin UI의 `127.0.0.1:8787`과 구분). 평문 HTTP이므로 비루프백 바인딩은 TLS 프록시 뒤에서 명시적 `http.remote: true`(기본 `false`)가 필요하며, 그렇지 않으면 `bot validate`와 `bot serve`가 `gateway.http.listen`을 거부하고 아무 포트도 열지 않습니다. |
 | `http.endpoints.<alias>` (웹훅) | `kind: "webhook"`(또는 생략): `issuer`, `audience`, `key`(HS256 시크릿 이름), `sync_wait_ms`(기본 10초, 1–60000 ms), `max_token_age_secs`(≥ 1). |
 | `http.endpoints.<alias>` (OpenAI) | `kind: "openai"`: `keys`(슬롯 → `{secret, subject}` 매핑 1–16개), `wait_ms`(기본 120초, 1–300000 ms), `max_active_runs`(기본 32, 1–256). 웹훅과 별도 별칭을 사용해야 합니다(OpenAI 엔드포인트가 하나라도 설정되면 `v1`은 예약됨). |
-| `limits` | `body_bytes`(기본값 OpenAI 256 KiB, 그 외 입구 64 KiB; 최대 1 MiB), `attachments`(기본 `8`), `per_entrance_per_min`(기본 `120`), `per_principal_per_min`(기본 `30`). |
+| `limits` | `body_bytes`(기본값 OpenAI 256 KiB, 그 외 입구 64 KiB; 최대 8 MiB), `attachments`(기본 `8`), `per_entrance_per_min`(기본 `120`), `per_principal_per_min`(기본 `30`). |
 | `admin_url` | 일반 승인 카드에 링크할 선택적 Admin UI URL(Slack 소유자 예약 승인 DM에는 미사용). |
 
 Slack 워크스페이스 `receive` 규칙:
@@ -65,7 +65,7 @@ Slack 워크스페이스 `receive` 규칙:
 
 - **경로**: `POST|PUT|PATCH|DELETE|GET /{endpoint-alias}{trigger-path}`.
 - **필수 헤더**: `Authorization: Bearer <HS256 JWT>`(`iss`, `aud`, `exp`, `nbf` 검증; `alg: HS256`만 허용; 키 ≥ 32바이트) 및 `Idempotency-Key`(재시도 시 재사용).
-- **선택적 커넥터 헤더 및 클레임**: `X-Bot-Thread`(1–128자 ASCII `[A-Za-z0-9._:-]`, 형식 오류 시 `400 invalid_thread`)는 외부 채널 커넥터의 서로 다른 웹훅 전달을 하나의 지속적 멀티턴 대화 스레드로 묶어 대화 이력을 유지합니다(생략 시 `Idempotency-Key` 사용). 선택적 HS256 서명 JWT 클레임 `bot_scope`는 호스트 인증 요청별 지식 스코프를 전달합니다(루트 요청에 영속 저장되어 위임 자식에 상속되고 멱등 충돌 감지에 포함되며, 에이전트에 정적으로 고정된 `BOT_KNOWLEDGE_SCOPE` 환경 변수를 덮어쓰지 않음).
+- **선택적 커넥터 헤더 및 클레임**: `X-Bot-Thread`(1–128자 ASCII `[A-Za-z0-9._:-]`, 형식 오류 시 `400 invalid_thread`)는 외부 채널 커넥터의 서로 다른 웹훅 전달을 하나의 지속적 멀티턴 대화 스레드로 묶어 대화 이력을 유지합니다(생략 시 `Idempotency-Key` 사용). 선택적 HS256 서명 JWT 클레임 `bot_scope`는 호스트 인증 요청별 지식 스코프를 전달합니다(루트 요청에 영속 저장되어 위임 자식에 상속되고 멱등 충돌 감지에 포함되며, 에이전트에 정적으로 고정된 `BOT_KNOWLEDGE_SCOPE` 환경 변수를 덮어쓰지 않음). 웹훅 JSON 본문은 선택적 `images`(`[{media_type, data}]`, 접수 시 검증 후 API 제공자로 네이티브 전달)와 선택적 `user_text`(입력 기반 가드 규칙 평가 시 주변 컨텍스트와 분리할 최신 사용자 발화)도 포함할 수 있습니다.
 - **라우팅 및 인증 순서**: 미등록 별칭은 인증 전에 `404`를 반환합니다. 등록된 엔드포인트는 경로 조회 전에 인증하며 실패 시 사유를 노출하지 않고 `401`을 반환합니다. 인증과 접수는 단일 라우팅 테이블을 공유하고, 키 캐시는 `(profile, binding, revision, secret name)` 단위로 격리됩니다.
 
 | 응답 | 조건 |
@@ -96,7 +96,7 @@ print(reply.choices[0].message.content)
 ```
 
 - **멱등성**: 기존 요청을 폴링하려면 원래의 `messages`, `model`, `Idempotency-Key`를 그대로 재사용하고, 새 작업에는 새 키를 사용하세요. 생략하면 서버가 임의 키를 생성해 `Idempotency-Key` 응답 헤더로 돌려줍니다(첫 응답을 잃으면 복구할 수 없으므로 외부 쓰기가 가능한 요청에는 항상 키를 직접 지정하세요). 키 없이 재전송된 SDK 재시도는 `400 idempotency_key_required`로 실패합니다. 본문이 같은 별개 요청끼리는 병합되지 않습니다.
-- **인증과 제한**: 모든 경로에 `Authorization: Bearer <API key>`(32–256바이트 ASCII 출력 가능 문자)가 필요합니다. 키 슬롯은 `secret` 이름을 HTTP `subject`에 매핑합니다. 키를 교체할 때는 같은 `subject`에 새 슬롯을 추가한 뒤 기존 키를 폐기하세요. 게이트웨이가 요청마다 `SecretStore`를 읽으므로 교체가 즉시 반영됩니다. 모델 목록, 완료 요청, SSE 모두에 현재 멤버십이 적용됩니다. 기본값은 루프백 전용입니다(원격 접근은 `gateway.http.remote: true` + TLS 프록시; 기본 CORS 없음). 요청 본문 상한은 기본 256 KiB(`gateway.limits.body_bytes`로 최대 1 MiB까지 조정 가능; 웹훅 기본 64 KiB)이며 읽기 타임아웃은 최대 10초(남은 요청 기한 내로 제한)입니다.
+- **인증과 제한**: 모든 경로에 `Authorization: Bearer <API key>`(32–256바이트 ASCII 출력 가능 문자)가 필요합니다. 키 슬롯은 `secret` 이름을 HTTP `subject`에 매핑합니다. 키를 교체할 때는 같은 `subject`에 새 슬롯을 추가한 뒤 기존 키를 폐기하세요. 게이트웨이가 요청마다 `SecretStore`를 읽으므로 교체가 즉시 반영됩니다. 모델 목록, 완료 요청, SSE 모두에 현재 멤버십이 적용됩니다. 기본값은 루프백 전용입니다(원격 접근은 `gateway.http.remote: true` + TLS 프록시; 기본 CORS 없음). 요청 본문 상한은 기본 256 KiB(`gateway.limits.body_bytes`로 최대 8 MiB까지 조정 가능; 웹훅 기본 64 KiB)이며 읽기 타임아웃은 최대 10초(남은 요청 기한 내로 제한)입니다.
 
 | 메서드와 경로 | 응답 |
 |---|---|
@@ -121,12 +121,12 @@ print(reply.choices[0].message.content)
 
 | 파라미터 | 동작 |
 |---|---|
-| `model`, `messages` | 필수. 역할은 `system`, `developer`, `user`, `assistant`; 문자열 또는 텍스트 파트 배열(`\n`으로 결합). 최소 하나의 `user` 턴이 있어야 하며 마지막 `user` 턴에는 공백 외 내용이 있어야 합니다. |
+| `model`, `messages` | 필수. 역할은 `system`, `developer`, `user`, `assistant`; 문자열 또는 파트 배열(`text`는 `\n`으로 결합, `user` 턴에는 검증된 base64 `data:image/*;base64,...` `image_url` 최대 4개 허용; 원격 URL은 거부). 최소 하나의 `user` 턴이 있어야 하며 마지막 `user` 턴에는 공백 외 텍스트 또는 인라인 이미지가 있어야 합니다. |
 | `stream`, `stream_options.include_usage`, `n` | 기본 비스트리밍; `include_usage`는 `stream: true`와 함께만 유효; 단일 선택지(`n: 1`). |
 | `temperature`, `top_p`, `seed`, `user`, `metadata` | 타입/범위만 검증하며 실행, 신원, 감사에는 반영하지 않습니다. |
 | `store`, `response_format` | 생략, `store: false`, 평문 텍스트 형식만 허용(접수/복구 상태는 별도 저장). |
 | `max_tokens`, `max_completion_tokens`, `stop` | 요청별 제한/중지 시퀀스는 미지원(`400`). |
-| `tools`, `functions`, `tool_choice`, 이미지/오디오/파일, `logprobs` 등 | `400 unsupported_parameter`(서버에서 프로필이 인가한 도구만 존재). |
+| `tools`, `functions`, `tool_choice`, 오디오/파일, `logprobs` 등 | `400 unsupported_parameter`(서버에서 프로필이 인가한 도구만 존재). |
 
 ### 오류, 속도 제한, 재시도
 
