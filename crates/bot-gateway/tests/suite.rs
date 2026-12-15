@@ -61,6 +61,8 @@ mod slack_channels;
 mod slack_events;
 #[path = "suite/slack_evidence_seam.rs"]
 mod slack_evidence_seam;
+#[path = "suite/slack_media.rs"]
+mod slack_media;
 #[path = "suite/slack_reactions.rs"]
 mod slack_reactions;
 #[path = "suite/slack_ux.rs"]

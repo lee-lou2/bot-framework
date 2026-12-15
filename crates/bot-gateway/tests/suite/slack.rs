@@ -324,6 +324,7 @@ async fn each_profile_gets_its_own_socket_and_routes_only_its_own_bindings() {
         ts: "9.9".into(),
         thread_ts: None,
         files: vec!["F1".into()],
+        file_refs: Vec::new(),
         event_id: None,
     };
     assert!(

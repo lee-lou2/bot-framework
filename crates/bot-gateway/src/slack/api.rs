@@ -145,6 +145,79 @@ impl SlackApi {
         }
     }
 
+    /// Returns whether `url` may receive the Slack bot Bearer token (production pins `https://files.slack.com`).
+    pub fn file_url_allowed(&self, url: &str) -> bool {
+        let Ok(parsed) = reqwest::Url::parse(url) else {
+            return false;
+        };
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return false;
+        }
+        if self.base == DEFAULT_BASE {
+            return parsed.scheme() == "https"
+                && parsed
+                    .host_str()
+                    .is_some_and(|h| h.eq_ignore_ascii_case("files.slack.com"))
+                && parsed.port().is_none();
+        }
+        let Ok(base) = reqwest::Url::parse(&self.base) else {
+            return false;
+        };
+        parsed.scheme() == base.scheme()
+            && parsed.host_str() == base.host_str()
+            && parsed.port_or_known_default() == base.port_or_known_default()
+    }
+
+    /// Streams a Slack-hosted file up to `max_bytes` with redirects disabled and host pinning enforced.
+    pub async fn get_file_bytes(
+        &self,
+        url: &str,
+        token: &str,
+        max_bytes: usize,
+        timeout: Duration,
+    ) -> Option<Vec<u8>> {
+        if max_bytes == 0 || !self.file_url_allowed(url) {
+            return None;
+        }
+        let mut response = self
+            .http
+            .get(url)
+            .bearer_auth(token)
+            .timeout(timeout)
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        if response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|ct| {
+                ct.trim_start()
+                    .to_ascii_lowercase()
+                    .starts_with("text/html")
+            })
+        {
+            return None;
+        }
+        if response
+            .content_length()
+            .is_some_and(|len| len > max_bytes as u64)
+        {
+            return None;
+        }
+        let mut out = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if out.len().saturating_add(chunk.len()) > max_bytes {
+                return None;
+            }
+            out.extend_from_slice(&chunk);
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
     pub async fn open_socket(&self, app_token: &str) -> Option<String> {
         match self
             .call("apps.connections.open", app_token, Body::Form(vec![]))
@@ -319,5 +392,27 @@ mod tests {
         ] {
             assert_eq!(slack_base_url(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn file_url_allowed_pins_files_slack_com_in_production_and_same_origin_in_tests() {
+        let prod = SlackApi::new(None);
+        assert!(prod.file_url_allowed("https://files.slack.com/files-pri/T1-F1/a.png"));
+        assert!(prod.file_url_allowed("https://FILES.SLACK.COM/files-tmb/T1-F1/a_1024.png"));
+        for bad in [
+            "http://files.slack.com/files-pri/T1-F1/a.png",
+            "https://files.slack.com:8443/files-pri/T1-F1/a.png",
+            "https://user@files.slack.com/files-pri/T1-F1/a.png",
+            "https://slack.com/files-pri/T1-F1/a.png",
+            "https://files.slack.com.evil.example/a.png",
+            "https://evil.example/a.png",
+            "not-a-url",
+        ] {
+            assert!(!prod.file_url_allowed(bad), "{bad}");
+        }
+        let local = SlackApi::new(Some("http://127.0.0.1:41234/api/"));
+        assert!(local.file_url_allowed("http://127.0.0.1:41234/files/a.png"));
+        assert!(!local.file_url_allowed("http://127.0.0.1:41235/files/a.png"));
+        assert!(!local.file_url_allowed("https://files.slack.com/files-pri/T1-F1/a.png"));
     }
 }

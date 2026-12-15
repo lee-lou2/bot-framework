@@ -378,18 +378,21 @@ impl Ingress {
                         // The private DM intake already committed `key.request` as a private row in `bot_requests`;
                         // suffix the pass-through request ID while `slack_key` still enforces Slack deduplication.
                         key.request = RequestId(format!("{}:pass", key.request.0));
-                        let text = inbound
+                        let instruction = match inbound
                             .body
                             .get("text")
                             .and_then(Value::as_str)
-                            .filter(|text| !text.trim().is_empty());
-                        let Some(text) = text else {
-                            return Admission::Rejected(Rejection::Invalid);
+                            .map(str::trim)
+                            .filter(|text| !text.is_empty())
+                        {
+                            Some(text) => text.to_owned(),
+                            None if has_inline_images(&inbound.body) => String::new(),
+                            None => return Admission::Rejected(Rejection::Invalid),
                         };
                         Plan {
                             target: Target::Agent {
                                 agent: route.binding.agent.clone(),
-                                instruction: text.to_owned(),
+                                instruction,
                             },
                             respond: Respond::Accepted,
                         }
@@ -405,18 +408,21 @@ impl Ingress {
                     return Admission::Rejected(Rejection::NoRoute);
                 }
                 Event::Message | Event::ThreadReply => {
-                    let text = inbound
+                    let instruction = match inbound
                         .body
                         .get("text")
                         .and_then(Value::as_str)
-                        .filter(|text| !text.trim().is_empty());
-                    let Some(text) = text else {
-                        return Admission::Rejected(Rejection::Invalid);
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                    {
+                        Some(text) => text.to_owned(),
+                        None if has_inline_images(&inbound.body) => String::new(),
+                        None => return Admission::Rejected(Rejection::Invalid),
                     };
                     Plan {
                         target: Target::Agent {
                             agent: route.binding.agent.clone(),
-                            instruction: text.to_owned(),
+                            instruction,
                         },
                         respond: Respond::Accepted,
                     }
@@ -513,6 +519,12 @@ impl Ingress {
         };
         self.private.receive(call).await.map_err(private_rejection)
     }
+}
+
+fn has_inline_images(body: &Value) -> bool {
+    body.get("images")
+        .and_then(Value::as_array)
+        .is_some_and(|images| !images.is_empty())
 }
 
 fn plan_of(bound: &BoundTrigger, envelope: &Value) -> Option<Plan> {

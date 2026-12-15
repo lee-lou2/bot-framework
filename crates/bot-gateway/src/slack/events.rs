@@ -2,7 +2,7 @@
 use super::{
     SlackGateway,
     channel::{self, ChannelVerdict, EXTERNAL_SHARED, NOT_CHANNEL},
-    frame::{Message, Post, Reaction},
+    frame::{FileRef, Message, Post, Reaction},
     handle::mentions_bot,
     human::{Actor, NOT_HUMAN},
     socket::Installation,
@@ -39,6 +39,7 @@ pub(super) struct SlackAdmission {
     pub raw_thread_ts: Option<String>,
     pub thread_ts: String,
     pub files: Vec<String>,
+    pub file_refs: Vec<FileRef>,
     pub event_id: Option<String>,
     pub body: Value,
     pub event: Event,
@@ -53,6 +54,7 @@ pub(super) struct ChannelMsg {
     pub ts: String,
     pub thread_ts: Option<String>,
     pub files: Vec<String>,
+    pub file_refs: Vec<FileRef>,
     pub event_id: Option<String>,
     pub mention_event: bool,
 }
@@ -67,6 +69,7 @@ impl From<Message> for ChannelMsg {
             ts: message.ts,
             thread_ts: message.thread_ts,
             files: message.files,
+            file_refs: message.file_refs,
             event_id: message.event_id,
             mention_event: true,
         }
@@ -113,10 +116,36 @@ impl SlackGateway {
         &self,
         install: &Installation,
         routes: &Routes,
-        msg: SlackAdmission,
+        mut msg: SlackAdmission,
         stop: &CancellationToken,
     ) -> bool {
         let catch_all = matches!(msg.real, Real::SlackChannels { .. });
+        // Resolve inline images only for registered members of this profile so non-members trigger zero Slack API calls.
+        let is_member = routes.find(&msg.real).is_some_and(|route| {
+            route.snapshot.id == install.profile
+                && route.snapshot.members.contains_key(&msg.principal)
+        });
+        if is_member {
+            let base_len = msg.body.to_string().len();
+            let images = self
+                .resolve_inline_images(
+                    install,
+                    &msg.channel,
+                    &msg.ts,
+                    msg.raw_thread_ts.as_deref(),
+                    &msg.file_refs,
+                    &msg.files,
+                    self.ingress.limits().body_bytes,
+                    base_len,
+                )
+                .await;
+            if !images.is_empty()
+                && let Some(obj) = msg.body.as_object_mut()
+                && let Ok(val) = serde_json::to_value(&images)
+            {
+                obj.insert("images".to_owned(), val);
+            }
+        }
         let inbound = Inbound {
             real: msg.real,
             principal: msg.principal.clone(),
@@ -346,6 +375,7 @@ impl SlackGateway {
                 raw_thread_ts: msg.thread_ts,
                 thread_ts,
                 files: msg.files,
+                file_refs: msg.file_refs,
                 event_id: msg.event_id,
                 body,
                 event,
@@ -381,6 +411,7 @@ impl SlackGateway {
                 ts: post.ts,
                 thread_ts: post.thread_ts,
                 files: post.files,
+                file_refs: post.file_refs,
                 event_id: post.event_id,
                 mention_event: false,
             },

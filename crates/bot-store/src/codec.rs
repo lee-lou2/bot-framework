@@ -10,8 +10,10 @@ use bot_core::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-/// Maximum accepted input document size (1 MiB).
+/// Maximum accepted standard document size (1 MiB).
 pub(crate) const MAX_DOC_BYTES: usize = 1 << 20;
+/// Maximum accepted inbound event body size (8 MiB, matching `gateway.limits.body_bytes` for inline images).
+pub(crate) const MAX_EVENT_BODY_BYTES: usize = 8 << 20;
 const MAX_ID_BYTES: usize = 256;
 const MAX_ATTACHMENTS: usize = 64;
 
@@ -92,7 +94,12 @@ pub(crate) fn state_from(s: &str) -> R<RunState> {
 
 /// Parses and re-serializes JSON deterministically within `MAX_DOC_BYTES`.
 pub(crate) fn canonical(payload: &JsonPayload) -> R<(Value, String)> {
-    if payload.0.len() > MAX_DOC_BYTES {
+    canonical_with_limit(payload, MAX_DOC_BYTES)
+}
+
+/// Parses and re-serializes JSON deterministically within `max_bytes`.
+pub(crate) fn canonical_with_limit(payload: &JsonPayload, max_bytes: usize) -> R<(Value, String)> {
+    if payload.0.len() > max_bytes {
         return invalid();
     }
     let value: Value = serde_json::from_str(&payload.0).map_err(|_| Error::Invalid)?;
@@ -167,5 +174,22 @@ pub(crate) fn text_of(doc: &str) -> String {
         },
         Ok(Value::String(text)) => text,
         _ => doc.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_body_limit_allows_up_to_8_mib_while_standard_docs_stay_at_1_mib() {
+        let pad = "a".repeat(MAX_DOC_BYTES + 1024);
+        let payload = JsonPayload(format!(r#"{{"text":"hi","images":["{pad}"]}}"#));
+        assert!(canonical(&payload).is_err());
+        assert!(canonical_with_limit(&payload, MAX_EVENT_BODY_BYTES).is_ok());
+
+        let too_big = "a".repeat(MAX_EVENT_BODY_BYTES + 16);
+        let over = JsonPayload(format!(r#"{{"text":"{too_big}"}}"#));
+        assert!(canonical_with_limit(&over, MAX_EVENT_BODY_BYTES).is_err());
     }
 }

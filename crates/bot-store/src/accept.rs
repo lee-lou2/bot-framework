@@ -100,7 +100,7 @@ pub(crate) fn check_with_scope(a: &Accept, knowledge_scope: Option<&str>) -> R<C
     if scopes.iter().any(|s| !id_ok(s)) || a.approver.as_ref().is_some_and(|p| !id_ok(&p.0)) {
         return invalid();
     }
-    let (body, body_text) = canonical(&e.body)?;
+    let (body, body_text) = canonical_with_limit(&e.body, MAX_EVENT_BODY_BYTES)?;
     Ok(Checked {
         digest: input_digest(a, &body, knowledge_scope)?,
         target: target_json(&a.target)?,

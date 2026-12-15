@@ -11,6 +11,7 @@ mod events;
 pub mod frame;
 mod handle;
 mod human;
+mod media;
 pub mod send;
 pub mod socket;
 pub mod ux;

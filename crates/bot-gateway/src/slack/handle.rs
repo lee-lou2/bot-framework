@@ -202,6 +202,7 @@ impl SlackGateway {
                 raw_thread_ts: message.thread_ts,
                 thread_ts,
                 files: message.files,
+                file_refs: message.file_refs,
                 event_id: message.event_id,
                 body: json!({"text": stripped}),
                 event: Event::Message,

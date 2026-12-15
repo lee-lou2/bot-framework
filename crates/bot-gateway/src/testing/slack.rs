@@ -5,7 +5,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -76,6 +76,7 @@ struct Shared {
     url: Mutex<Option<String>>,
     users: Mutex<HashMap<String, Value>>,
     channels: Mutex<HashMap<String, Value>>,
+    files: Mutex<HashMap<String, (String, Vec<u8>)>>,
     counter: AtomicU64,
     base: Mutex<String>,
     ws_url: Mutex<String>,
@@ -268,6 +269,30 @@ async fn upload(
     (StatusCode::OK, "OK - 1").into_response()
 }
 
+async fn download_file(
+    State(shared): State<Arc<Shared>>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or_default();
+    if token.is_empty() || shared.revoked.lock().unwrap().contains_key(token) {
+        return (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/html")],
+            "<html>login</html>",
+        )
+            .into_response();
+    }
+    match shared.files.lock().unwrap().get(&name).cloned() {
+        Some((ct, bytes)) => (StatusCode::OK, [(header::CONTENT_TYPE, ct)], bytes).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn socket_server(shared: Arc<Shared>, listener: TcpListener, stop: CancellationToken) {
     loop {
         let stream = tokio::select! {
@@ -328,6 +353,7 @@ impl FakeSlack {
             url: Mutex::new(None),
             users: Mutex::default(),
             channels: Mutex::default(),
+            files: Mutex::default(),
             counter: AtomicU64::new(0),
             base: Mutex::default(),
             ws_url: Mutex::default(),
@@ -341,6 +367,7 @@ impl FakeSlack {
         let app = Router::new()
             .route("/api/{method}", post(api))
             .route("/upload/{id}", post(upload))
+            .route("/files/{name}", get(download_file))
             .with_state(shared.clone());
         let child = stop.clone();
         tokio::spawn(async move {
@@ -451,6 +478,15 @@ impl FakeSlack {
         if let Some(sender) = self.shared.connection.lock().unwrap().take() {
             let _ = sender.send(Push::Close);
         }
+    }
+
+    pub fn serve_file(&self, name: &str, content_type: &str, bytes: Vec<u8>) -> String {
+        self.shared
+            .files
+            .lock()
+            .unwrap()
+            .insert(name.to_owned(), (content_type.to_owned(), bytes));
+        format!("{}files/{name}", self.base.trim_end_matches("api/"))
     }
 }
 

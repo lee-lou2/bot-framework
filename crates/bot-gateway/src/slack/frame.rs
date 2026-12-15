@@ -4,6 +4,22 @@
 //! or emoji names, and filters app/bot messages on DM/mention paths to prevent reply loops.
 use serde_json::Value;
 
+/// Lightweight Slack file metadata extracted from events or `conversations.replies`.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct FileRef {
+    pub id: String,
+    pub mimetype: Option<String>,
+    pub filetype: Option<String>,
+    pub size: Option<u64>,
+    pub original_w: Option<u32>,
+    pub original_h: Option<u32>,
+    pub is_external: bool,
+    pub mode: Option<String>,
+    pub url_private_download: Option<String>,
+    pub url_private: Option<String>,
+    pub thumbs: Vec<String>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Message {
     pub team: String,
@@ -13,8 +29,8 @@ pub struct Message {
     pub text: String,
     pub ts: String,
     pub thread_ts: Option<String>,
-    /// Attachment file IDs only; file contents are never downloaded.
     pub files: Vec<String>,
+    pub file_refs: Vec<FileRef>,
     pub event_id: Option<String>,
 }
 
@@ -29,6 +45,7 @@ pub struct Post {
     pub ts: String,
     pub thread_ts: Option<String>,
     pub files: Vec<String>,
+    pub file_refs: Vec<FileRef>,
     pub event_id: Option<String>,
 }
 
@@ -163,6 +180,8 @@ pub fn parse_event(payload: &Value) -> Frame {
             false
         }
     };
+    let file_refs = parse_file_refs(event);
+    let files = file_refs.iter().map(|f| f.id.clone()).collect();
     Frame::Message(Message {
         team,
         channel,
@@ -171,17 +190,43 @@ pub fn parse_event(payload: &Value) -> Frame {
         text: event["text"].as_str().unwrap_or_default().to_owned(),
         ts,
         thread_ts,
-        files: file_ids(event),
+        files,
+        file_refs,
         event_id: text(&payload["event_id"]),
     })
 }
 
-fn file_ids(event: &Value) -> Vec<String> {
+pub(super) fn parse_file_ref(file: &Value) -> Option<FileRef> {
+    let id = text(&file["id"])?;
+    let thumbs = ["thumb_1024", "thumb_960", "thumb_800", "thumb_720"]
+        .into_iter()
+        .filter_map(|key| text(&file[key]))
+        .collect();
+    Some(FileRef {
+        id,
+        mimetype: text(&file["mimetype"]),
+        filetype: text(&file["filetype"]),
+        size: file["size"].as_u64(),
+        original_w: file["original_w"]
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok()),
+        original_h: file["original_h"]
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok()),
+        is_external: file["is_external"].as_bool().unwrap_or(false),
+        mode: text(&file["mode"]),
+        url_private_download: text(&file["url_private_download"]),
+        url_private: text(&file["url_private"]),
+        thumbs,
+    })
+}
+
+pub(super) fn parse_file_refs(event: &Value) -> Vec<FileRef> {
     event["files"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|file| text(&file["id"]))
+        .filter_map(parse_file_ref)
         .collect()
 }
 
@@ -213,6 +258,8 @@ fn parse_post(payload: &Value) -> Frame {
     }
     let user = text(&event["user"]);
     let app = from_app(event);
+    let file_refs = parse_file_refs(event);
+    let files = file_refs.iter().map(|f| f.id.clone()).collect();
     Frame::Post(Post {
         team,
         channel,
@@ -221,7 +268,8 @@ fn parse_post(payload: &Value) -> Frame {
         text: event["text"].as_str().unwrap_or_default().to_owned(),
         ts,
         thread_ts,
-        files: file_ids(event),
+        files,
+        file_refs,
         event_id: text(&payload["event_id"]),
     })
 }

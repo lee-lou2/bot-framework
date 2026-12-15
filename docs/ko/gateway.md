@@ -163,6 +163,7 @@ v2.0은 Slack 이벤트와 버튼 클릭을 오직 [Socket Mode](https://docs.sl
 | 승인 / 중지 버튼 | **Interactivity & Shortcuts → Interactivity** 활성화. | Socket Mode를 통한 `block_actions`. |
 | 채널 승인용 소유자 DM | 봇 스코프 `im:write`(및 `chat:write`, Interactivity). | [`conversations.open`](https://docs.slack.dev/reference/methods/conversations.open/)으로 소유자와 1:1 DM 열기(DM 접수가 꺼져 있어도 동작). |
 | 응답 파일 첨부 | 봇 스코프 `files:write`. | [`files.getUploadURLExternal`](https://docs.slack.dev/reference/methods/files.getUploadURLExternal/) → 바이트 업로드 → `files.completeUploadExternal`. |
+| 수신 인라인 이미지 | 봇 스코프 `files:read`(멘션 없는 직전 스레드 이미지 조회에는 채널/그룹/DM 이력 스코프 포함); `gateway.limits.body_bytes` 상향(최대 8 MiB). | `https://files.slack.com` 호스트 고정 다운로드(스레드 답글에 직접 이미지 첨부가 없으면 `conversations.replies` 조회). |
 | 진행 표시 및 중지 (선택) | 봇 스코프 `reactions:write`(👀/✅/❌용); 스트리밍 진행 표시 및 중지 카드를 위해 `chat:write`·Interactivity와 Slack AI App/스트리밍 활성화. | `reactions.add`/`remove`, `chat.startStream`/`appendStream`/`stopStream`/`delete`, `agent_session_stopped`. |
 
 워크스페이스에 앱을 설치(스코프 변경 후 재설치)하고 봇/앱 토큰을 프로필의 `SecretStore`에 저장한 뒤, `gateway.slack.workspaces.<alias>`에 `team_id`, `channels`(및/또는 `all_channels: true`), `bot_token`, `app_token` 이름을 설정합니다.
@@ -180,6 +181,7 @@ v2.0은 Slack 이벤트와 버튼 클릭을 오직 [Socket Mode](https://docs.sl
   - *응답 스레드*: 리액션 대상 메시지가 검증된 봇 참여 스레드의 루트일 때만 스레드 답글로, 그 외에는 채널 최상위로 응답합니다.
 - **미처리 이벤트 넘기기 (`bot/pass`)**: 인증된 Slack 이벤트의 직접 도구 트리거는 빈 `content`와 함께 `_meta["bot/pass"]: true`를 반환할 수 있습니다. 접수 시 매칭된 직접 트리거를 `order` 순으로 고정하고, 각 PASS마다 판정·커서 이동·감사를 원자적으로 커밋한 뒤 다음 후보로 진행하며, 마지막에는 기본 채팅으로 한 번 폴백합니다(첫 에이전트 지시 트리거, 없으면 바인딩 에이전트; 멘션/답글은 원문 텍스트, 리액션은 `{"event":"reaction_added","item_ts":…,"reaction":…}`). 폴백은 체인 생성 시와 마지막 후보가 PASS할 때 **현재 리비전과 실행에 고정된 리비전 양쪽**에서 `run` 스코프를 검증합니다(없거나 회수되면 조용히 종료). 읽기 전용 분류 호출만 PASS할 수 있습니다([MCP 도구](plugins.md)).
 - **첨부 파일**: 3단계 외부 업로드(URL → 바이트 → 완료)를 사용하며, 승인 카드와 첨부 파일은 한 응답에 합치지 않습니다. 푸시 대화(채널/DM)에서는 루트 에이전트 응답 앞부분의 `<attachment name="attachment.md">...</attachment>` 블록을 같은 스레드의 후속 `text/plain` 첨부 응답으로 분리합니다(남은 본문이 비어 있으면 첨부 내용이 본문이 되며, 위임된 하위 실행·CLI·HTTP는 원문을 유지).
+- **수신 인라인 이미지**: 등록된 멤버의 Slack DM·채널 멘션·추적 스레드 답글에서 첨부 이미지 최대 4장(`image/png`, `image/jpeg`, `image/gif`, `image/webp`; `heic`/`heif`·2 MiB 초과·4,000 px 초과 원본은 썸네일 폴백)을 리다이렉트 비활성화·매직 바이트 및 해상도 검증·2.4초 예산 제한으로 `https://files.slack.com`에서만 내려받아 직접 API 모델 제공자로 네이티브 전달합니다(CLI VM 러너는 텍스트만 수신). 스레드 메시지에 직접 첨부된 이미지가 없으면 `conversations.replies`를 페이지네이션해 봇의 직전 응답 이후 이전 메시지의 이미지를 함께 수집합니다. 검증된 이미지가 하나 이상 붙으면 텍스트 없는 이미지 전용 메시지도 접수하며, `gateway.limits.body_bytes`를 넘거나 다운로드에 실패한 이미지는 텍스트 접수를 막지 않고 생략합니다.
 - **꼬리 주석**: Slack 응답 본문 끝의 `※` 줄은 브로드캐스트 멘션을 무력화한 `context` 블록(`mrkdwn`)으로 분리 표시합니다. Slack의 3,000자 블록 한도를 넘는 주석은 잘라내지 않고 본문 `markdown` 블록에 유지합니다(마크다운 블록 한도 초과 시 평문 폴백).
 - **스레드 버튼 안내**: 스레드 안의 승인 버튼을 클릭할 때 발생하는 `chat.postEphemeral` 안내는 원본 `thread_ts`를 함께 실어 채널 최상위가 아닌 해당 스레드 안에서 바로 보이도록 합니다.
 
