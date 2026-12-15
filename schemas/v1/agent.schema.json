@@ -34,6 +34,11 @@
         "auto"
       ],
       "default": "direct"
+    },
+    "parent": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+      "maxLength": 63
     }
   },
   "additionalProperties": false

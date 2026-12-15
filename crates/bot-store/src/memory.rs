@@ -35,13 +35,7 @@ pub(crate) fn visibility_of(s: &str) -> Visibility {
 
 /// Expands `"main/research/deep"` to `["main", "main/research", "main/research/deep"]`.
 pub(crate) fn lineage(agent: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut end = 0;
-    for part in agent.split('/') {
-        end += part.len() + usize::from(end > 0);
-        out.push(agent[..end].to_owned());
-    }
-    out
+    AgentId(agent.to_owned()).lineage()
 }
 
 fn terms(query: &str) -> Vec<String> {

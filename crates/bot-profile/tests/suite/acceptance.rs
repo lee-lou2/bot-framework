@@ -93,7 +93,7 @@ fn validates_personal_example() {
     assert_eq!(snap.policy_revision.0.len(), 64);
     let ids: Vec<&str> = snap.agents.keys().map(|a| a.0.as_str()).collect();
     assert_eq!(ids, ["main", "main/research"]);
-    assert_eq!(snap.root, agent("main"));
+    assert_eq!(snap.roots(), vec![&agent("main")]);
     let main = &snap.agents[&agent("main")];
     let agenda = &main.skills["agenda"];
     let list = &agenda.tools[&ToolId("agenda.list".into())];
@@ -136,7 +136,7 @@ fn validates_personal_example() {
     let research = &snap.agents[&agent("main/research")];
     let (_, rules) = read_example_doc("personal/rules.md");
     let (_, main_text) = read_example_doc("personal/agents/main/AGENT.md");
-    let (research_desc, own) = read_example_doc("personal/agents/main/agents/research/AGENT.md");
+    let (research_desc, own) = read_example_doc("personal/agents/research/AGENT.md");
     assert_eq!(
         Some(research.description.as_str()),
         research_desc.as_deref(),
@@ -154,10 +154,15 @@ fn validates_personal_example() {
             .unwrap_or_else(|| panic!("{needle}"))
     };
     assert!(
-        at(&rules) < at(&main_text) && at(&main_text) < at(&own),
-        "assembly order must be rules -> parent -> self"
+        at(&rules) < at(&own),
+        "v2 assembly order must be rules -> self"
+    );
+    assert!(
+        !research.instructions.contains(&main_text),
+        "v2 children must not inherit parent AGENT.md"
     );
     assert_eq!(main.env["AGENDA_VIEW"], "today");
+    assert_eq!(research.env["AGENDA_VIEW"], "today");
     assert_eq!(main.memory_seeds.len(), 1);
     assert_eq!(main.memory_seeds[0].visibility, Visibility::Private);
     assert_eq!(main.memory_seeds[0].owner.0, "local:owner");
@@ -232,7 +237,8 @@ fn discovers_nested_agents() {
         5,
         "rules plus four AGENT.md layers"
     );
-    assert!(snap.agents[&snap.root].parent.is_none());
+    assert_eq!(snap.roots(), vec![&agent("main")]);
+    assert!(snap.agents[&agent("main")].parent.is_none());
 }
 
 #[test]

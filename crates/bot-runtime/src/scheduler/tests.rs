@@ -466,6 +466,7 @@ async fn the_loop_keeps_ticking_until_shutdown() {
 #[test]
 fn the_schedule_set_comes_from_the_snapshots_cron_triggers() {
     let mut main = Agent {
+        dir: "agents/main".into(),
         description: String::new(),
         parent: None,
         model: "assistant".into(),
@@ -478,6 +479,7 @@ fn the_schedule_set_comes_from_the_snapshots_cron_triggers() {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        guard_yaml: None,
     };
     main.triggers.push(Trigger {
         id: "morning".into(),
@@ -537,7 +539,6 @@ fn the_schedule_set_comes_from_the_snapshots_cron_triggers() {
         policy_revision: Revision("p1".into()),
         timezone: "Asia/Seoul".into(),
         model: "assistant".into(),
-        root: AgentId("main".into()),
         agents: BTreeMap::from([(AgentId("main".into()), main)]),
         bindings: BTreeMap::new(),
         roles: BTreeMap::from([("reader".into(), scopes(&["calendar.read", "admin.x"]))]),
@@ -552,6 +553,7 @@ fn the_schedule_set_comes_from_the_snapshots_cron_triggers() {
             approve: BTreeSet::new(),
         },
         secrets: vec![],
+        guard_yaml: None,
     };
     let set = schedule_set(&snapshot);
     assert_eq!(

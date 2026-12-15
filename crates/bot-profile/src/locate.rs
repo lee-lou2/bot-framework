@@ -1,30 +1,38 @@
 //! Resolves and validates a target profile and skill directory for `bot mcp sync` and `bot add tool`.
 //!
-//! Enforces the same root scan, tree read, layout, `profile.yaml` (`id == folder`), and target `SKILL.md`
-//! rules as `validate`, while skipping whole-profile semantic checks so an unlocked skill can run its first sync.
+//! Enforces the same root scan, tree read, layout, `profile.yaml` (`id == folder`), `env.yaml`, and target
+//! `SKILL.md` rules as `validate`, while skipping whole-profile semantic checks so an unlocked skill can run its first sync.
 use crate::{
     issue::{Issue, Issues},
     layout::{self, SkillFiles},
     limits::Limits,
-    lock, parse, profile,
+    lock,
+    model::ProfileVersion,
+    parse,
     scan::{self, Tree},
     schemas::bundled,
     text, tools, yaml,
 };
 use bot_core::id::ProfileId;
 use serde_json::Value;
-use std::path::{Component, Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Component, Path, PathBuf},
+};
 
-/// Validated profile and skill bytes captured in a single read (never re-read from disk).
+/// Validated profile, skill, and effective non-secret env bytes captured in a single tree scan (never re-read from disk).
 #[derive(Debug)]
 pub struct Located {
     pub profile: ProfileId,
+    pub version: ProfileVersion,
     pub profile_dir: PathBuf,
     /// Skill directory path relative to `profile_dir` (e.g. `agents/main/skills/weather`).
     pub skill: String,
     pub name: String,
     pub skill_md: Vec<u8>,
     pub tools_yaml: Vec<u8>,
+    /// Validated non-secret `env.yaml` values visible to this skill, pinned from the same scan.
+    pub env: BTreeMap<String, String>,
     total: u64,
     old_lock: u64,
 }
@@ -46,6 +54,33 @@ fn below_root(root: &Path, dir: &Path) -> Option<PathBuf> {
     rel.components()
         .all(|part| matches!(part, Component::Normal(_)))
         .then(|| rel.to_path_buf())
+}
+
+fn skill_env_paths(version: ProfileVersion, skill_dir: &str) -> Vec<String> {
+    let parts: Vec<&str> = skill_dir.split('/').collect();
+    let mut paths = Vec::new();
+    match version {
+        ProfileVersion::V2 => {
+            paths.push("env.yaml".to_owned());
+            if parts.len() >= 2 && parts[0] == "agents" {
+                paths.push(format!("agents/{}/env.yaml", parts[1]));
+            }
+        }
+        ProfileVersion::V1 => {
+            let mut prefix = String::new();
+            let mut i = 0;
+            while i + 1 < parts.len() && parts[i] == "agents" {
+                if !prefix.is_empty() {
+                    prefix.push('/');
+                }
+                prefix.push_str("agents/");
+                prefix.push_str(parts[i + 1]);
+                paths.push(format!("{prefix}/env.yaml"));
+                i += 2;
+            }
+        }
+    }
+    paths
 }
 
 pub fn locate_skill(root: &Path, dir: &Path, limits: &Limits) -> Result<Located, Vec<Issue>> {
@@ -75,22 +110,14 @@ pub fn locate_skill(root: &Path, dir: &Path, limits: &Limits) -> Result<Located,
     if issues.has_errors() {
         return Err(issues.into_vec());
     }
-    let found = layout::discover(&tree, limits, &mut issues);
+    // Validate `profile.yaml` (`version`, `id == folder`) before discovering layout or reading credentials.
+    let Some(parts) = parse::parse_profile(&tree, Some(&name), limits, &mut issues) else {
+        return Err(issues.into_vec());
+    };
+    let found = layout::discover(&tree, parts.version, limits, &mut issues);
     if issues.has_errors() {
         return Err(issues.into_vec());
     }
-    // Validate `profile.yaml` and `id == folder` before reading credentials from this profile's secret namespace.
-    let value = parse::yaml_of(
-        &tree,
-        "profile.yaml",
-        &bundled().profile,
-        limits,
-        &mut issues,
-    );
-    let parts = value.and_then(|value| profile::parse(&value, Some(&name), limits, &mut issues));
-    let Some(parts) = parts.filter(|_| !issues.has_errors()) else {
-        return Err(issues.into_vec());
-    };
     let skill: &SkillFiles = found
         .skills
         .iter()
@@ -110,6 +137,12 @@ pub fn locate_skill(root: &Path, dir: &Path, limits: &Limits) -> Result<Located,
         ));
     };
     let _ = parse::check_skill_md(&skill.name, skill_md_path, skill_md, limits, &mut issues);
+    let mut env = BTreeMap::new();
+    for env_path in skill_env_paths(parts.version, &skill.dir) {
+        if tree.file(&env_path).is_some() {
+            env.extend(parse::parse_env(&tree, &env_path, limits, &mut issues));
+        }
+    }
     if issues.has_errors() {
         return Err(issues
             .into_vec()
@@ -119,11 +152,13 @@ pub fn locate_skill(root: &Path, dir: &Path, limits: &Limits) -> Result<Located,
     }
     Ok(Located {
         profile: ProfileId(parts.id),
+        version: parts.version,
         profile_dir,
         skill: skill.dir.clone(),
         name: skill.name.clone(),
         skill_md: skill_md.to_vec(),
         tools_yaml: tools_yaml.to_vec(),
+        env,
         total: tree.files.values().map(|bytes| bytes.len() as u64).sum(),
         old_lock: bytes(&skill.lock).map_or(0, |lock| lock.len() as u64),
     })
@@ -283,24 +318,4 @@ pub fn parse_tools_yaml(
         tool_ids,
         value,
     })
-}
-
-/// Reads non-secret `key: string` entries from an optional `env.yaml` file.
-pub fn read_env_yaml(path: &Path, limits: &Limits) -> std::collections::BTreeMap<String, String> {
-    let mut out = std::collections::BTreeMap::new();
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return out;
-    };
-    let Ok(val) = yaml::parse("env.yaml", &raw, limits) else {
-        return out;
-    };
-    let Some(map) = val.as_object() else {
-        return out;
-    };
-    for (k, v) in map {
-        if let Some(s) = v.as_str() {
-            out.insert(k.clone(), s.to_owned());
-        }
-    }
-    out
 }

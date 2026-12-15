@@ -43,13 +43,8 @@ pub fn role_scopes(snapshot: &Snapshot, principal: &PrincipalId) -> Option<Scope
 /// Intersects policy ceilings along all ancestor segments of `agent` (inclusive); a child cannot exceed its parent.
 pub fn agent_ceiling(agents: &BTreeMap<AgentId, Scopes>, agent: &AgentId) -> Option<Scopes> {
     let mut ceiling: Option<Scopes> = None;
-    let mut path = String::new();
-    for part in agent.0.split('/') {
-        if !path.is_empty() {
-            path.push('/');
-        }
-        path.push_str(part);
-        if let Some(limit) = agents.get(&AgentId(path.clone())) {
+    for path in agent.lineage() {
+        if let Some(limit) = agents.get(&AgentId(path)) {
             ceiling = Some(match ceiling {
                 None => limit.clone(),
                 Some(upper) => upper.intersection(limit).cloned().collect(),
@@ -159,8 +154,9 @@ mod tests {
         items.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    fn agent(parent: Option<&str>, scopes: Scopes) -> Agent {
+    fn agent(id: &str, parent: Option<&str>, scopes: Scopes) -> Agent {
         Agent {
+            dir: format!("agents/{}", id.replace('/', "/agents/")),
             description: String::new(),
             builtin: BTreeSet::new(),
             parent: parent.map(|p| AgentId(p.to_owned())),
@@ -173,6 +169,7 @@ mod tests {
             memory_seeds: Vec::new(),
             triggers: Vec::new(),
             tool_exposure: Default::default(),
+            guard_yaml: None,
         }
     }
 
@@ -189,7 +186,6 @@ mod tests {
                     policy_revision: Revision(revision.to_owned()),
                     timezone: "UTC".to_owned(),
                     model: "m".to_owned(),
-                    root: AgentId("main".to_owned()),
                     agents: BTreeMap::new(),
                     bindings: BTreeMap::new(),
                     roles: BTreeMap::new(),
@@ -201,6 +197,7 @@ mod tests {
                         approve: BTreeSet::new(),
                     },
                     secrets: Vec::new(),
+                    guard_yaml: None,
                 },
             }
         }
@@ -226,7 +223,7 @@ mod tests {
             let parent = id.rsplit_once('/').map(|(p, _)| p);
             self.snapshot
                 .agents
-                .insert(AgentId(id.to_owned()), agent(parent, scopes));
+                .insert(AgentId(id.to_owned()), agent(id, parent, scopes));
             self
         }
 

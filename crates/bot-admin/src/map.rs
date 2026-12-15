@@ -247,22 +247,24 @@ fn trigger_card(s: &Snapshot, agent: &AgentId, t: &Trigger) -> Card {
 pub fn cards(s: &Snapshot) -> Vec<Card> {
     let p = s.id.0.as_str();
     let mut out = Vec::new();
-    out.push(
-        Card::new(
-            p,
-            None,
-            Kind::Profile,
-            p,
-            format!("Profile {p}: {} agent(s)", s.agents.len()),
-        )
-        .fact("revision", short(&s.revision.0))
-        .fact("policy_revision", short(&s.policy_revision.0))
-        .fact("timezone", &s.timezone)
-        .fact("model", &s.model)
-        .fact("agents", s.agents.len())
-        .fact("root", &s.root.0)
-        .link(Rel::Delegates, card_id(None, Kind::Agent, &s.root.0)),
-    );
+    let roots = s.roots();
+    let mut profile_card = Card::new(
+        p,
+        None,
+        Kind::Profile,
+        p,
+        format!("Profile {p}: {} agent(s)", s.agents.len()),
+    )
+    .fact("revision", short(&s.revision.0))
+    .fact("policy_revision", short(&s.policy_revision.0))
+    .fact("timezone", &s.timezone)
+    .fact("model", &s.model)
+    .fact("agents", s.agents.len())
+    .fact("roots", list(roots.iter().map(|id| id.0.as_str())));
+    for root in &roots {
+        profile_card = profile_card.link(Rel::Delegates, card_id(None, Kind::Agent, &root.0));
+    }
+    out.push(profile_card);
     let mut scopes: BTreeSet<&str> = s.policy.scopes.iter().map(String::as_str).collect();
     scopes.extend(s.roles.values().flatten().map(String::as_str));
     for (id, a) in &s.agents {
@@ -456,9 +458,10 @@ fn set(v: &BTreeSet<String>) -> Vec<&String> {
 }
 
 pub fn access(s: &Snapshot) -> Value {
+    let roots: Vec<&str> = s.roots().into_iter().map(|id| id.0.as_str()).collect();
     json!({
         "revision": short(&s.revision.0), "policy_revision": short(&s.policy_revision.0),
-        "timezone": s.timezone, "model": s.model, "root": s.root.0,
+        "timezone": s.timezone, "model": s.model, "roots": roots,
         "roles": s.roles.iter().map(|(k, v)| (k.clone(), set(v))).collect::<BTreeMap<_, _>>(),
         "members": s.members.iter().map(|(k, v)| json!({"identity": k.0, "roles": set(v)})).collect::<Vec<_>>(),
         "policy": {

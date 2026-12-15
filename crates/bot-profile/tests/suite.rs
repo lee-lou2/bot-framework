@@ -10,6 +10,8 @@ mod assembly;
 mod demo_server;
 #[path = "suite/front_matter.rs"]
 mod front_matter;
+#[path = "suite/layout_v2.rs"]
+mod layout_v2;
 #[path = "suite/locate.rs"]
 mod locate;
 #[path = "suite/messages.rs"]

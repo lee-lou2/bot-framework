@@ -1,6 +1,7 @@
 //! Local stdio MCP server registration (`mcp.add`), root-isolation checks, and live activation.
 use super::{
     LiveManager,
+    activate::verify_mcp_isolation,
     mcp::{AddCtx, auto_mcp_skill_md, reject, sanitize_tool_id},
     yaml_edit::{DiskTxn, host_add_server, profile_add_scopes_and_secrets, render_yaml},
 };
@@ -256,8 +257,7 @@ impl LiveManager {
         profile_add_scopes_and_secrets(
             &mut profile_doc,
             ctx.roles,
-            ctx.agent,
-            &ctx.snapshot.root.0,
+            ctx.policy_target,
             &new_scopes,
             &secrets_vec,
         )
@@ -288,7 +288,11 @@ impl LiveManager {
         txn.write_file(ctx.host_path, format!("{host_rendered}\n").as_bytes())
             .map_err(|m| reject("io_error", m))?;
 
-        let new_rev = self.activate_disk(&ctx.call.profile, txn).await?;
+        let new_rev = self
+            .activate_disk_checked(&ctx.call.profile, txn, |next| {
+                verify_mcp_isolation(ctx.snapshot, next, ctx.policy_target)
+            })
+            .await?;
         let tool_ids: Vec<String> = summary_tools
             .iter()
             .map(|(id, _)| format!("{}.{id}", ctx.skill))

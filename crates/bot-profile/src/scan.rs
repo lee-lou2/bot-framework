@@ -9,7 +9,7 @@ use std::{
 };
 
 /// VCS/OS artifacts skipped before reading or hashing; all other unknown entries fail layout checks.
-const IGNORED: &[&str] = &[
+pub(crate) const IGNORED: &[&str] = &[
     ".git",
     ".DS_Store",
     ".gitkeep",

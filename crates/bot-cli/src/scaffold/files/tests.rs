@@ -83,7 +83,6 @@ fn does_not_follow_links_in_existing_parents_or_at_the_end() {
     assert!(error.to_lowercase().contains("link"), "{error}");
     assert!(writer.require_absent(&["agents", "main"]).is_err());
     assert!(writer.file_exists(&["agents", "x"]).is_err());
-    assert!(writer.child_dirs(&["agents"]).is_err());
     // Must not follow a dangling symlink either.
     assert!(writer.write("profile.yaml", "x").is_err());
     assert!(fs::read_dir(outside.path()).unwrap().next().is_none());

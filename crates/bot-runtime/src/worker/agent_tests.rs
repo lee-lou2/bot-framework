@@ -33,6 +33,7 @@ fn snapshot_with_timeout(timeout_secs: Option<u32>) -> Snapshot {
         tools: BTreeMap::from([(ToolId("slow.run".into()), tool)]),
     };
     let research = Agent {
+        dir: "agents/research".into(),
         description: String::new(),
         parent: Some(AgentId("main".into())),
         model: "fast".into(),
@@ -45,6 +46,7 @@ fn snapshot_with_timeout(timeout_secs: Option<u32>) -> Snapshot {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        guard_yaml: None,
     };
     Snapshot {
         id: ProfileId("personal".into()),
@@ -52,7 +54,6 @@ fn snapshot_with_timeout(timeout_secs: Option<u32>) -> Snapshot {
         policy_revision: Revision("p1".into()),
         timezone: "UTC".into(),
         model: "fast".into(),
-        root: AgentId("main".into()),
         agents: BTreeMap::from([(AgentId("main/research".into()), research)]),
         bindings: BTreeMap::new(),
         roles: BTreeMap::new(),
@@ -64,6 +65,7 @@ fn snapshot_with_timeout(timeout_secs: Option<u32>) -> Snapshot {
             approve: BTreeSet::new(),
         },
         secrets: vec![],
+        guard_yaml: None,
     }
 }
 

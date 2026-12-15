@@ -30,6 +30,7 @@ pub(super) fn scopes(items: &[&str]) -> BTreeSet<String> {
 }
 fn agent(parent: Option<&str>, skills: bool) -> Agent {
     let mut agent = Agent {
+        dir: String::new(),
         description: String::new(),
         parent: parent.map(|p| AgentId(p.into())),
         model: "assistant".into(),
@@ -42,6 +43,7 @@ fn agent(parent: Option<&str>, skills: bool) -> Agent {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        guard_yaml: None,
     };
     if skills {
         agent.skills.insert(
@@ -69,7 +71,6 @@ pub(super) fn snapshot() -> Snapshot {
         policy_revision: Revision("p1".into()),
         timezone: "Asia/Seoul".into(),
         model: "assistant".into(),
-        root: AgentId("main".into()),
         agents: BTreeMap::from([
             (AgentId("main".into()), agent(None, true)),
             (AgentId("main/research".into()), agent(Some("main"), false)),
@@ -90,6 +91,7 @@ pub(super) fn snapshot() -> Snapshot {
             approve: BTreeSet::new(),
         },
         secrets: vec![],
+        guard_yaml: None,
     }
 }
 

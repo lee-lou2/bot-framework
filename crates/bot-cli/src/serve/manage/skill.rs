@@ -78,7 +78,7 @@ fn locate_existing_skill(
         if let Some(skill) = agent.skills.get(name) {
             let rel = skill.instructions.relative_path.clone();
             if seen.insert(rel.clone()) {
-                let owner = agent_of_skill_path(&rel);
+                let owner = agent_of_skill_path(snapshot, &rel);
                 if explicit_agent.is_none() || explicit_agent == owner.as_deref() {
                     let dir = rel.strip_suffix("/SKILL.md").unwrap_or(&rel).to_owned();
                     matches.push((owner, dir));
@@ -183,7 +183,8 @@ impl LiveManager {
                 format!("agent `{target}` does not exist in this profile"),
             ));
         }
-        let rel_dir = skill_rel_dir(agent, name).map_err(|m| reject("invalid_name", m))?;
+        let rel_dir =
+            skill_rel_dir(&snapshot, agent, name).map_err(|m| reject("invalid_name", m))?;
         let profile_dir = self.profile_dir(&call.profile);
         let skill_dir = profile_dir.join(&rel_dir);
         if skill_dir.exists() {

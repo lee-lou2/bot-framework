@@ -331,6 +331,7 @@ dependencies = [
  "bot-core",
  "jiff-tzdb",
  "regex",
+ "rustix",
  "saphyr-parser",
  "serde_json",
  "sha2",

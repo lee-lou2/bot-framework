@@ -373,6 +373,18 @@ impl Registry {
             Arc::downgrade(snapshot),
         );
     }
+
+    /// Returns all currently active snapshots plus any live restored/retired historical snapshots.
+    pub fn snapshots(&self) -> Vec<Arc<Snapshot>> {
+        let mut out: Vec<Arc<Snapshot>> = self.set().active.values().cloned().collect();
+        let retired = lock(&self.retired);
+        for weak in retired.values() {
+            if let Some(snap) = weak.upgrade() {
+                out.push(snap);
+            }
+        }
+        out
+    }
 }
 
 impl ProfileCatalog for Registry {

@@ -3,7 +3,7 @@ use crate::{
     hint,
     issue::Issues,
     limits::Limits,
-    model::{Binding, Member, ProfileParts, entrance},
+    model::{Binding, Member, ProfileParts, ProfileVersion, entrance},
     names,
 };
 use bot_core::{
@@ -39,6 +39,10 @@ pub fn parse(
     let path = "profile.yaml";
     let root = value.as_object()?;
     let before = issues.error_count();
+    let version = match root.get("version").and_then(Value::as_u64) {
+        Some(2) => ProfileVersion::V2,
+        _ => ProfileVersion::V1,
+    };
     let id = text(root, "id");
     if let Some(folder) = folder.filter(|f| *f != id) {
         issues.error_at(
@@ -76,6 +80,7 @@ pub fn parse(
     let super_admins = parse_super_admins(root.get("super_admins"), &members, issues);
     let bindings = parse_bindings(root.get("bindings"), limits, issues);
     (issues.error_count() == before).then(|| ProfileParts {
+        version,
         id: id.to_owned(),
         timezone,
         model: text(root, "model").to_owned(),

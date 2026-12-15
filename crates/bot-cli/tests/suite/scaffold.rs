@@ -205,9 +205,10 @@ fn add_places_skeletons_where_validate_accepts_them_and_leaves_permissions_alone
             .status
             .success()
     );
-    let nested = profile.join("agents/main/agents/support/agents/triage/AGENT.md");
+    let nested = profile.join("agents/triage/AGENT.md");
     let body = fs::read_to_string(&nested).unwrap();
     assert!(body.starts_with("---\ndescription: "), "{body}");
+    assert!(body.contains("parent: \"support\"\n"), "{body}");
     assert!(body.contains("\n## ") && body.contains("triage"), "{body}");
 
     let scoped = add(
@@ -215,10 +216,7 @@ fn add_places_skeletons_where_validate_accepts_them_and_leaves_permissions_alone
         &["skill", "triage", "--agent", "main/support/triage"],
     );
     assert!(scoped.status.success(), "{}", text(&scoped));
-    let skill = fs::read_to_string(
-        profile.join("agents/main/agents/support/agents/triage/skills/triage/SKILL.md"),
-    )
-    .unwrap();
+    let skill = fs::read_to_string(profile.join("agents/triage/skills/triage/SKILL.md")).unwrap();
     assert!(
         skill.starts_with("---\nname: \"triage\"\ndescription: "),
         "{skill}"
@@ -260,8 +258,8 @@ fn add_refuses_what_would_overwrite_or_not_validate() {
     let cases: &[(&[&str], &str)] = &[
         (&["agent", "main/pm"], "exists"),
         (&["agent", "main"], "exists"),
-        (&["agent", "other"], "root"),
         (&["agent", "main/nope/deeper"], "main/nope"),
+        (&["agent", "main/pm/developer"], "already agent"),
         (&["agent", "Main/cs"], "lowercase"),
         (&["agent", "main/../x"], "lowercase"),
         (&["agent", "main//x"], "lowercase"),
@@ -303,7 +301,7 @@ fn links_are_never_followed() {
     let outside = tempfile::tempdir().unwrap();
     assert!(init(work.path(), "demo", "personal").status.success());
     let profile = profile_dir(work.path(), "demo");
-    symlink(outside.path(), profile.join("agents/main/agents")).unwrap();
+    symlink(outside.path(), profile.join("agents/cs")).unwrap();
     symlink(outside.path(), profile.join("skills")).unwrap();
     for args in [&["agent", "main/cs"][..], &["skill", "tidy"][..]] {
         let out = add(&profile, args);
@@ -575,4 +573,27 @@ fn add_skill_creator_writes_ready_to_use_authoring_skill_that_validates() {
 
     let checked = validate(work.path(), "demo");
     assert!(checked.status.success(), "{}", text(&checked));
+}
+
+#[test]
+fn add_agent_allows_second_root_in_v2_and_blocks_in_v1() {
+    let work = tempfile::tempdir().unwrap();
+    assert!(init(work.path(), "demo", "personal").status.success());
+    let profile = profile_dir(work.path(), "demo");
+    let v2 = add(&profile, &["agent", "billing"]);
+    assert!(v2.status.success(), "{}", text(&v2));
+    assert!(profile.join("agents/billing/AGENT.md").is_file());
+    assert!(text(&v2).contains("orphan-root"), "{}", text(&v2));
+
+    let v1_dir = work.path().join("legacy");
+    fs::create_dir_all(v1_dir.join("agents/main")).unwrap();
+    fs::write(
+        v1_dir.join("profile.yaml"),
+        "version: 1\nid: legacy\nmodel: assistant\nroles: {owner: [run]}\nmembers: [{identity: \"local:owner\", roles: [owner]}]\nbindings: [{id: desk, adapter: cli, account: owner, agent: main}]\n",
+    )
+    .unwrap();
+    fs::write(v1_dir.join("agents/main/AGENT.md"), "Main.\n").unwrap();
+    let v1 = add(&v1_dir, &["agent", "other"]);
+    assert!(!v1.status.success());
+    assert!(lower(&v1).contains("only one root"), "{}", text(&v1));
 }

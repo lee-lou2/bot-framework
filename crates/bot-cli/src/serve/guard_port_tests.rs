@@ -1,0 +1,218 @@
+use super::*;
+use bot_core::profile::{Agent, Policy};
+use bot_profile::{HostCatalog, Limits};
+
+struct OneProfile(BTreeMap<ProfileId, Arc<Snapshot>>);
+impl ProfileCatalog for OneProfile {
+    fn active(&self) -> Arc<BTreeMap<ProfileId, Arc<Snapshot>>> {
+        Arc::new(self.0.clone())
+    }
+    fn current(&self, id: &ProfileId) -> Option<Arc<Snapshot>> {
+        self.0.get(id).cloned()
+    }
+    fn lookup(&self, id: &ProfileId, rev: &Revision) -> Option<Arc<Snapshot>> {
+        self.0.get(id).filter(|s| &s.revision == rev).cloned()
+    }
+}
+
+fn single_agent_snapshot(id: &str, rev: &str, guard_yaml: &str) -> Snapshot {
+    Snapshot {
+        id: ProfileId(id.into()),
+        revision: Revision(rev.into()),
+        policy_revision: Revision("p1".into()),
+        timezone: "UTC".into(),
+        model: "assistant".into(),
+        agents: BTreeMap::from([(
+            AgentId("main".into()),
+            Agent {
+                dir: "agents/main".into(),
+                description: String::new(),
+                parent: None,
+                model: "assistant".into(),
+                instructions: String::new(),
+                env: BTreeMap::new(),
+                scopes: BTreeSet::new(),
+                builtin: BTreeSet::new(),
+                skills: BTreeMap::new(),
+                knowledge: vec![],
+                memory_seeds: vec![],
+                triggers: vec![],
+                tool_exposure: Default::default(),
+                guard_yaml: None,
+            },
+        )]),
+        bindings: BTreeMap::new(),
+        roles: BTreeMap::new(),
+        members: BTreeMap::new(),
+        super_admins: BTreeSet::new(),
+        policy: Policy {
+            scopes: BTreeSet::new(),
+            agents: BTreeMap::new(),
+            approve: BTreeSet::new(),
+        },
+        secrets: vec![],
+        guard_yaml: Some(guard_yaml.to_owned()),
+    }
+}
+
+#[test]
+fn loads_guard_yaml_blocks_ungrounded_currency_and_allows_verified_facts() {
+    let snap = Arc::new(single_agent_snapshot(
+        "support",
+        "r1",
+        r#"strip_mild_markdown: true
+fallback_message: "Checking with our team shortly."
+facts:
+  check_currency: true
+leaks:
+  tool_names:
+    - knowledge.search
+"#,
+    ));
+    let catalog = Arc::new(OneProfile(BTreeMap::from([(
+        ProfileId("support".into()),
+        snap.clone(),
+    )])));
+    let guard = HostGuard::from_catalog_and_snapshots(catalog, &[snap]).unwrap();
+    let (pid, rev, aid) = (
+        ProfileId("support".into()),
+        Revision("r1".into()),
+        AgentId("main".into()),
+    );
+    assert!(guard.enabled(&pid, &rev, &aid));
+
+    let evidence = GuardEvidence {
+        trusted_docs: vec!["배송비는 3,000원입니다.".into()],
+        ..Default::default()
+    };
+    assert!(matches!(
+        guard.check_pre_send(&pid, &rev, &aid, "배송비는 3,000원이에요.", &evidence),
+        GuardVerdict::Allow(_)
+    ));
+    let blocked = guard.check_pre_send(
+        &pid,
+        &rev,
+        &aid,
+        "knowledge.search 결과 배송비는 5,000원입니다.",
+        &evidence,
+    );
+    match blocked {
+        GuardVerdict::Block {
+            fallback,
+            violation_codes,
+        } => {
+            assert_eq!(fallback, "Checking with our team shortly.");
+            assert!(violation_codes.iter().any(|c| c == "ungrounded_currency"));
+            assert!(violation_codes.iter().any(|c| c == "internal_leak_tool"));
+        }
+        GuardVerdict::Allow(other) => panic!("expected block, got allow: {other}"),
+    }
+}
+
+#[test]
+fn scrub_preserves_bubbles_and_enforces_max_bubbles() {
+    let snap = Arc::new(single_agent_snapshot(
+        "chat",
+        "r1",
+        "strip_mild_markdown: true\nstructure:\n  max_bubbles: 2\n",
+    ));
+    let catalog = Arc::new(OneProfile(BTreeMap::from([(
+        ProfileId("chat".into()),
+        snap.clone(),
+    )])));
+    let guard = HostGuard::from_catalog_and_snapshots(catalog, &[snap]).unwrap();
+    let (pid, rev, aid) = (
+        ProfileId("chat".into()),
+        Revision("r1".into()),
+        AgentId("main".into()),
+    );
+    let ev = GuardEvidence::default();
+
+    let scrubbed = guard.scrub(&pid, &rev, &aid, "**확인**했어요.\n\n오늘 출고 예정이에요.");
+    assert_eq!(scrubbed.text, "확인했어요.\n\n오늘 출고 예정이에요.");
+    assert!(guard.check_draft(&pid, &rev, &aid, &scrubbed.text, &ev).ok);
+
+    let too_many = guard.check_draft(&pid, &rev, &aid, "첫째.\n\n둘째.\n\n셋째.", &ev);
+    assert!(!too_many.ok);
+    assert!(
+        too_many
+            .violation_codes
+            .iter()
+            .any(|c| c == "too_many_bubbles")
+    );
+}
+
+#[test]
+fn pinned_v1_run_keeps_agent_guard_after_v2_flat_rename() {
+    let v1_dir = tempfile::tempdir().unwrap();
+    let v1_prof = v1_dir.path().join("cs");
+    std::fs::create_dir_all(v1_prof.join("agents/main/agents/enduser")).unwrap();
+    std::fs::write(
+        v1_prof.join("profile.yaml"),
+        "version: 1\nid: cs\ntimezone: UTC\nmodel: assistant\n\
+         roles:\n  owner: [run]\nmembers:\n  - {identity: 'local:owner', roles: [owner]}\n\
+         bindings:\n  - {id: enduser, adapter: cli, account: owner, agent: main/enduser}\n\
+         policy:\n  scopes: [run]\n  approve: []\n",
+    )
+    .unwrap();
+    std::fs::write(v1_prof.join("agents/main/AGENT.md"), "Dummy.\n").unwrap();
+    std::fs::write(
+        v1_prof.join("agents/main/agents/enduser/AGENT.md"),
+        "Enduser v1.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        v1_prof.join("agents/main/agents/enduser/guard.yaml"),
+        "fallback_message: \"V1_BLOCKED\"\nleaks:\n  tool_names:\n    - secret_tool\n",
+    )
+    .unwrap();
+    let (pid, v1_rev, v1_bundle) = bot_profile::read_bundle(&v1_prof, &Limits::default()).unwrap();
+
+    let v2_dir = tempfile::tempdir().unwrap();
+    let v2_prof = v2_dir.path().join("cs");
+    std::fs::create_dir_all(v2_prof.join("agents/enduser")).unwrap();
+    std::fs::write(
+        v2_prof.join("profile.yaml"),
+        "version: 2\nid: cs\ntimezone: UTC\nmodel: assistant\n\
+         roles:\n  owner: [run]\nmembers:\n  - {identity: 'local:owner', roles: [owner]}\n\
+         bindings:\n  - {id: enduser, adapter: cli, account: owner, agent: enduser}\n\
+         policy:\n  scopes: [run]\n  approve: []\n",
+    )
+    .unwrap();
+    std::fs::write(v2_prof.join("agents/enduser/AGENT.md"), "Enduser v2.\n").unwrap();
+    std::fs::write(
+        v2_prof.join("agents/enduser/guard.yaml"),
+        "fallback_message: \"V2_BLOCKED\"\nleaks:\n  tool_names:\n    - secret_tool\n",
+    )
+    .unwrap();
+
+    let mut host = HostCatalog::default();
+    host.cli_accounts.insert("owner".into());
+    host.models
+        .insert("cs".into(), ["assistant".into()].into_iter().collect());
+    let set = bot_profile::load(v2_dir.path(), &host, &Limits::default()).unwrap();
+    let v2_rev = set.profile(&pid).unwrap().revision.clone();
+    let registry = Arc::new(Registry::new());
+    let _ = registry.apply(set);
+
+    // Construct HostGuard BEFORE adopting v1 (covers both startup restore and post-startup refresh).
+    let guard = HostGuard::load(registry.clone()).unwrap();
+    let v1_snap =
+        Arc::new(bot_profile::from_bundle(&v1_bundle, &pid, &v1_rev, &Limits::default()).unwrap());
+    registry.adopt(&v1_snap);
+
+    let ev = GuardEvidence::default();
+    let old_agent = AgentId("main/enduser".into());
+    assert!(guard.enabled(&pid, &v1_rev, &old_agent));
+    match guard.check_pre_send(&pid, &v1_rev, &old_agent, "via secret_tool", &ev) {
+        GuardVerdict::Block { fallback, .. } => assert_eq!(fallback, "V1_BLOCKED"),
+        GuardVerdict::Allow(raw) => panic!("historical v1 run bypassed guard: {raw}"),
+    }
+
+    let new_agent = AgentId("enduser".into());
+    assert!(guard.enabled(&pid, &v2_rev, &new_agent));
+    match guard.check_pre_send(&pid, &v2_rev, &new_agent, "via secret_tool", &ev) {
+        GuardVerdict::Block { fallback, .. } => assert_eq!(fallback, "V2_BLOCKED"),
+        GuardVerdict::Allow(raw) => panic!("active v2 run bypassed guard: {raw}"),
+    }
+}

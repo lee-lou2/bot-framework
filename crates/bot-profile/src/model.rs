@@ -13,6 +13,13 @@ use std::{
     sync::Arc,
 };
 
+/// Profile layout and inheritance schema version (`version: 1` frozen nested, `version: 2` flat multi-root).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProfileVersion {
+    V1 = 1,
+    V2 = 2,
+}
+
 #[derive(Clone, Debug)]
 pub struct Member {
     pub identity: PrincipalId,
@@ -207,6 +214,8 @@ pub struct Trigger {
 #[derive(Clone, Debug)]
 pub struct Agent {
     pub id: AgentId,
+    /// Profile-relative source directory (e.g. `agents/proxy` in v2 or `agents/main/agents/proxy` in v1).
+    pub dir: String,
     pub parent: Option<AgentId>,
     /// Effective model alias inherited from parent or profile default.
     pub model: String,
@@ -226,6 +235,8 @@ pub struct Agent {
     pub memory: Vec<MemorySeed>,
     /// Effective scope ceiling: `parent.ceiling ∩ policy.agents[id]`.
     pub ceiling: BTreeSet<String>,
+    /// Optional agent-local `guard.yaml` text (not inherited).
+    pub guard_yaml: Option<String>,
 }
 
 impl Agent {
@@ -244,6 +255,7 @@ impl Agent {
 }
 
 pub struct ProfileParts {
+    pub version: ProfileVersion,
     pub id: String,
     pub timezone: String,
     pub model: String,
@@ -257,6 +269,6 @@ pub struct ProfileParts {
 
 pub struct Built {
     pub parts: ProfileParts,
+    pub guard_yaml: Option<String>,
     pub agents: BTreeMap<AgentId, Agent>,
-    pub root: AgentId,
 }

@@ -28,7 +28,7 @@ fn rejects_files_yaml_and_schema_mistakes() {
     let cases: &[(&str, &[Edit], &str)] = &[
         (
             "unsupported version",
-            &[("profile.yaml", "version: 1", "version: 2")],
+            &[("profile.yaml", "version: 1", "version: 3")],
             "schema",
         ),
         (

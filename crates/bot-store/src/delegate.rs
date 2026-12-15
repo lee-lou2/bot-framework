@@ -18,14 +18,6 @@ use std::collections::BTreeSet;
 /// Maximum delegation tree depth (root is 0).
 const MAX_DEPTH: i32 = 8;
 
-/// Returns true if `child` is a direct child path of `parent` (e.g. `main` -> `main/research`).
-fn is_direct_child(parent: &str, child: &str) -> bool {
-    child
-        .strip_prefix(parent)
-        .and_then(|rest| rest.strip_prefix('/'))
-        .is_some_and(|name| !name.is_empty() && !name.contains('/'))
-}
-
 impl Store {
     pub(crate) async fn delegate_run(&self, d: Delegate) -> R<RunId> {
         ids_ok(&[&d.step, &d.child.0, &d.checked_revision.0])?;
@@ -58,7 +50,7 @@ impl Store {
         let depth: i32 = p.get("depth");
         let parent_scopes: Vec<String> = p.get("scopes");
         let parent_scopes: BTreeSet<String> = parent_scopes.into_iter().collect();
-        if !is_direct_child(&agent, &d.child.0)
+        if !d.child.is_direct_child_of(&AgentId(agent))
             || depth + 1 > MAX_DEPTH
             || !d.scopes.is_subset(&parent_scopes)
         {
@@ -129,7 +121,11 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use super::is_direct_child;
+    use bot_core::id::AgentId;
+
+    fn is_direct_child(parent: &str, child: &str) -> bool {
+        AgentId(child.into()).is_direct_child_of(&AgentId(parent.into()))
+    }
 
     #[test]
     fn only_direct_children_qualify() {

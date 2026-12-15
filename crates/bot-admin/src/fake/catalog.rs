@@ -68,6 +68,7 @@ fn agent(
     scopes: BTreeSet<String>,
 ) -> Agent {
     Agent {
+        dir: String::new(),
         description: String::new(),
         builtin: BTreeSet::new(),
         parent: parent.map(|p| AgentId(p.to_owned())),
@@ -80,6 +81,7 @@ fn agent(
         memory_seeds: Vec::new(),
         triggers,
         tool_exposure: Default::default(),
+        guard_yaml: None,
     }
 }
 
@@ -90,10 +92,12 @@ fn snapshot(id: &str, agents: Vec<(&str, Agent)>, bindings: Vec<(&str, Binding)>
         policy_revision: Revision(format!("pol-{id}-0123456789")),
         timezone: "UTC".to_owned(),
         model: "assistant".to_owned(),
-        root: AgentId("main".to_owned()),
         agents: agents
             .into_iter()
-            .map(|(k, v)| (AgentId(k.to_owned()), v))
+            .map(|(k, mut v)| {
+                v.dir = format!("agents/{}", k.replace('/', "/agents/"));
+                (AgentId(k.to_owned()), v)
+            })
             .collect(),
         bindings: bindings
             .into_iter()
@@ -108,6 +112,7 @@ fn snapshot(id: &str, agents: Vec<(&str, Agent)>, bindings: Vec<(&str, Binding)>
             approve: BTreeSet::new(),
         },
         secrets: Vec::new(),
+        guard_yaml: None,
     }
 }
 

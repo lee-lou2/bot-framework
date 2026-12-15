@@ -6,7 +6,7 @@ Optional `knowledge/knowledge.yaml` folders at profile or agent scope replace si
 
 ## Folder Layout and Activation
 
-Place `knowledge/knowledge.yaml` (and optional `knowledge/GUIDE.md`) under the profile root or an agent folder (`agents/<lineage>/knowledge/`). An agent-level `knowledge.yaml` takes precedence over the profile-level folder for that agent; profiles without `knowledge.yaml` keep plain `knowledge/*.md` / `.txt` lexical retrieval (up to 8 docs / 32 KiB per request).
+Place `knowledge/knowledge.yaml` (and optional `knowledge/GUIDE.md`) under the profile root or an agent folder (`agents/<name>/knowledge/`). An agent-level `knowledge.yaml` takes precedence over the profile-level folder for that agent; profiles without `knowledge.yaml` keep plain `knowledge/*.md` / `.txt` lexical retrieval (up to 8 docs / 32 KiB per request).
 
 ```text
 profiles/support/knowledge/

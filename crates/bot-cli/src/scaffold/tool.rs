@@ -1,6 +1,6 @@
 //! Scaffolds or appends tool declarations in a skill's `tools.yaml` (`bot add tool`).
 use super::{
-    add::{NAME_RULE, agent_dir, finish, has_agent, lineage, open},
+    add::{NAME_RULE, dir_parts, finish, index_profile, lineage, open},
     files::Writer,
 };
 use crate::cli::ToolClass;
@@ -57,7 +57,7 @@ fn parse_tool_id(id: &str) -> Result<(&str, &str), String> {
 }
 
 struct SkillLocation {
-    agent: Option<Vec<String>>,
+    agent: Option<String>,
     parts: Vec<String>,
 }
 
@@ -66,20 +66,30 @@ impl SkillLocation {
         self.parts.join("/")
     }
 
-    fn agent_path(&self) -> Option<String> {
-        self.agent.as_ref().map(|a| a.join("/"))
+    fn agent_path(&self) -> Option<&str> {
+        self.agent.as_deref()
     }
 }
 
-fn find_skill(writer: &Writer, skill: &str, agent: Option<&str>) -> Result<SkillLocation, String> {
+fn find_skill(
+    dir: &Path,
+    writer: &Writer,
+    skill: &str,
+    agent: Option<&str>,
+) -> Result<SkillLocation, String> {
+    let indexed = index_profile(writer, dir)?;
     if let Some(agent_path) = agent {
-        let scope = lineage(agent_path)?;
-        if !has_agent(writer, &scope)? {
-            return Err(format!(
-                "agent {agent_path} does not exist — create it first with `bot add agent {agent_path}`"
-            ));
-        }
-        let mut parts = agent_dir(&scope);
+        let _ = lineage(agent_path)?;
+        let entry = indexed
+            .agents
+            .iter()
+            .find(|a| a.id.0 == agent_path)
+            .ok_or_else(|| {
+                format!(
+                    "agent {agent_path} does not exist — create it first with `bot add agent {agent_path}`"
+                )
+            })?;
+        let mut parts: Vec<&str> = dir_parts(&entry.dir);
         parts.extend(["skills", skill]);
         let mut skill_md = parts.clone();
         skill_md.push("SKILL.md");
@@ -89,7 +99,7 @@ fn find_skill(writer: &Writer, skill: &str, agent: Option<&str>) -> Result<Skill
             ));
         }
         return Ok(SkillLocation {
-            agent: Some(scope.into_iter().map(str::to_owned).collect()),
+            agent: Some(agent_path.to_owned()),
             parts: parts.into_iter().map(str::to_owned).collect(),
         });
     }
@@ -101,40 +111,18 @@ fn find_skill(writer: &Writer, skill: &str, agent: Option<&str>) -> Result<Skill
             parts: vec!["skills".to_owned(), skill.to_owned()],
         });
     }
-    let limits = Limits::default();
-    let mut budget = limits.max_dirs;
-    let mut stack: Vec<Vec<String>> = writer
-        .child_dirs(&["agents"])?
-        .into_iter()
-        .map(|root| vec![root])
-        .collect();
-    while let Some(path) = stack.pop() {
-        let Some(left) = budget.checked_sub(1) else {
-            break;
-        };
-        budget = left;
-        let names: Vec<&str> = path.iter().map(String::as_str).collect();
-        let here = agent_dir(&names);
+    for entry in &indexed.agents {
+        let here = dir_parts(&entry.dir);
         let mut skill_md = here.clone();
         skill_md.extend(["skills", skill, "SKILL.md"]);
         if writer.file_exists(&skill_md)? {
-            let mut dir_parts: Vec<String> = here.iter().map(|p| (*p).to_owned()).collect();
+            let mut dir_parts: Vec<String> = here.into_iter().map(str::to_owned).collect();
             dir_parts.push("skills".to_owned());
             dir_parts.push(skill.to_owned());
             found.push(SkillLocation {
-                agent: Some(path.clone()),
+                agent: Some(entry.id.0.clone()),
                 parts: dir_parts,
             });
-        }
-        if path.len() >= limits.max_agent_depth {
-            continue;
-        }
-        let mut children = here;
-        children.push("agents");
-        for child in writer.child_dirs(&children)? {
-            let mut next = path.clone();
-            next.push(child);
-            stack.push(next);
         }
     }
     found.sort_by_key(SkillLocation::dir_path);
@@ -351,7 +339,7 @@ fn next_steps(
         )
     };
     let mut policy_lines = vec![format!("    scopes: [..., {full_id}]")];
-    if let Some(agent) = agent_path.filter(|a| a.contains('/')) {
+    if let Some(agent) = agent_path {
         policy_lines.push("    agents:".to_owned());
         policy_lines.push(format!(
             "      {agent}: [..., {full_id}]   # if using policy.agents"
@@ -416,7 +404,7 @@ pub fn tool(
         ));
     }
     let writer = open(dir)?;
-    let location = find_skill(&writer, skill, agent)?;
+    let location = find_skill(dir, &writer, skill, agent)?;
     let limits = Limits::default();
     let skill_dir = location.dir_path();
     let rel = format!("{skill_dir}/tools.yaml");
@@ -461,7 +449,7 @@ pub fn tool(
             &scope,
             class,
             server_alias,
-            location.agent_path().as_deref(),
+            location.agent_path(),
         ));
     }
 
@@ -548,6 +536,6 @@ pub fn tool(
         &scope,
         class,
         &existing.server,
-        location.agent_path().as_deref(),
+        location.agent_path(),
     ))
 }

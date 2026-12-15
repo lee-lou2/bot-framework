@@ -76,7 +76,7 @@ fn validates_team_example() {
             "main/pm"
         ]
     );
-    assert_eq!(snap.root, agent("main"));
+    assert_eq!(snap.roots(), vec![&agent("main")]);
     let children: Vec<&str> = snap
         .agents
         .iter()
@@ -92,8 +92,8 @@ fn validates_team_example() {
     let designer = &snap.agents[&agent("main/designer")];
     let pm = &snap.agents[&agent("main/pm")];
     let ops = &snap.agents[&agent("main/ops")];
-    let (dev_desc, _) = read_team_doc("agents/main/agents/developer/AGENT.md");
-    let (ops_desc, ops_body) = read_team_doc("agents/main/agents/ops/AGENT.md");
+    let (dev_desc, _) = read_team_doc("agents/developer/AGENT.md");
+    let (ops_desc, ops_body) = read_team_doc("agents/ops/AGENT.md");
     assert_eq!(
         Some(developer.description.as_str()),
         dev_desc.as_deref(),
@@ -160,7 +160,11 @@ fn validates_team_example() {
     assert!(ops.skills.contains_key("agenda") && ops.skills.contains_key("incident-runbook"));
     assert_eq!(
         names(developer.skills.keys()),
-        ["agenda", "code-review", "delegation", "report-format"]
+        ["agenda", "code-review", "report-format"]
+    );
+    assert!(
+        !developer.skills.contains_key("delegation"),
+        "v2 children must not inherit parent-only skills"
     );
     assert!(
         !designer.skills.contains_key("code-review"),
@@ -174,8 +178,12 @@ fn validates_team_example() {
             .unwrap_or_else(|| panic!("{needle}"))
     };
     assert!(
-        at(&rules_head) < at(&main_head) && at(&main_head) < at(&ops_body),
-        "assembly order must be rules -> parent -> self"
+        at(&rules_head) < at(&ops_body),
+        "v2 assembly order must be rules -> self"
+    );
+    assert!(
+        !ops.instructions.contains(&main_head),
+        "v2 children must not inherit parent AGENT.md"
     );
     assert_eq!(main.env["TEAM_TIMEZONE"], "Asia/Seoul");
     assert_eq!(pm.env["TEAM_TIMEZONE"], "Asia/Seoul");
@@ -205,8 +213,8 @@ fn validates_team_example() {
     assert_eq!(pm.memory_seeds[0].visibility, Visibility::Private);
     assert!(developer.memory_seeds.is_empty() && ops.memory_seeds.is_empty());
     assert_eq!(main.knowledge.len(), 3);
-    assert_eq!(developer.knowledge.len(), 4);
-    assert_eq!(ops.knowledge.len(), 4);
+    assert_eq!(developer.knowledge.len(), 3);
+    assert_eq!(ops.knowledge.len(), 3);
     assert_eq!(snap.bindings.len(), 1);
     assert!(
         matches!(&snap.bindings.values().next().unwrap().source, Adapter::Cli { account } if account == "team")

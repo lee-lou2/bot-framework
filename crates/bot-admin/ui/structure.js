@@ -176,7 +176,7 @@
             h("div", null, [h("p", { class: "ovl", text: "Profile" }), h("h3", { text: pname })]),
             h("p", { class: "prof-facts" }, [
               "Model ", code(acc.model || "-"), " · Timezone ", D.text(acc.timezone || "UTC"),
-              " · Root ", code(acc.root || "main"), " · Rev ", code(acc.revision || "-"),
+              " · Roots ", code((acc.roots || []).join(", ") || "-"), " · Rev ", code(acc.revision || "-"),
             ]),
             headBtn,
           ]),

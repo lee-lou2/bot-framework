@@ -66,6 +66,7 @@ fn agenda() -> Skill {
 
 fn agent(parent: Option<&str>, instructions: &str) -> Agent {
     Agent {
+        dir: String::new(),
         description: String::new(),
         parent: parent.map(|p| AgentId(p.into())),
         model: "assistant".into(),
@@ -78,6 +79,7 @@ fn agent(parent: Option<&str>, instructions: &str) -> Agent {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        guard_yaml: None,
     }
 }
 
@@ -101,7 +103,6 @@ fn snapshot() -> Snapshot {
         policy_revision: Revision("p1".into()),
         timezone: "Asia/Seoul".into(),
         model: "assistant".into(),
-        root: AgentId("main".into()),
         agents: BTreeMap::from([
             (AgentId("main".into()), main),
             (AgentId("main/research".into()), research),
@@ -116,6 +117,7 @@ fn snapshot() -> Snapshot {
             approve: BTreeSet::new(),
         },
         secrets: vec![],
+        guard_yaml: None,
     }
 }
 

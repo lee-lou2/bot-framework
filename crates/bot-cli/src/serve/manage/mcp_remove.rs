@@ -61,7 +61,7 @@ impl LiveManager {
             for (name, skill) in &agent.skills {
                 let rel = &skill.instructions.relative_path;
                 let dir = rel.strip_suffix("/SKILL.md").unwrap_or(rel).to_owned();
-                let owner = agent_of_skill_path(rel);
+                let owner = agent_of_skill_path(&snapshot, rel);
                 let uses_alias = skill.tools.values().any(|t| t.server == alias);
                 let selected = uses_alias
                     && filter_skill.is_none_or(|want| want == name.as_str())

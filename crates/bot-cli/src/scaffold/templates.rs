@@ -28,12 +28,20 @@ pub const HOST_JSON: &str = r##"{
 }
 "##;
 
-pub fn agent_md(leaf: &str) -> String {
+pub fn agent_md(leaf: &str, parent: Option<&str>) -> String {
+    let parent_line = parent
+        .map(|p| format!("parent: \"{p}\"\n"))
+        .unwrap_or_default();
+    let scope_line = if parent.is_some() {
+        "- Return requests outside your area to the parent agent instead of answering directly.\n"
+    } else {
+        ""
+    };
     format!(
-        "---\ndescription: {leaf} — describe this agent's responsibility in one line\n---\n\
+        "---\ndescription: {leaf} — describe this agent's responsibility in one line\n{parent_line}---\n\
          You are the team's {leaf} agent. Define your responsibilities below.\n\n\
          ## Responsibilities\n- Answer requests within your area of ownership.\n\n\
-         ## Out of scope\n- Return requests outside your area to the parent agent instead of answering directly.\n- Never claim to have performed actions that require tools or permissions you do not have.\n"
+         ## Out of scope\n{scope_line}- Never claim to have performed actions that require tools or permissions you do not have.\n"
     )
 }
 
@@ -124,7 +132,7 @@ const PERSONAL: &[Entry] = &[
 ];
 
 const PERSONAL_PROFILE: &str = r##"# Personal assistant profile: minimal starter. See docs/profile-spec.md for all fields.
-version: 1
+version: 2
 id: "__ID__"                  # Must match the folder name (lowercase, digits, hyphens)
 timezone: UTC                 # IANA timezone used by cron triggers
 model: assistant              # Model alias allowed for this profile in host.json
@@ -165,13 +173,13 @@ const TEAM: &[Entry] = &[
     ("skills/report-format/SKILL.md", REPORT_FORMAT),
     ("agents/main/AGENT.md", TEAM_MAIN),
     ("agents/main/skills/delegation/SKILL.md", TEAM_DELEGATION),
-    ("agents/main/agents/developer/AGENT.md", TEAM_DEVELOPER),
-    ("agents/main/agents/designer/AGENT.md", TEAM_DESIGNER),
-    ("agents/main/agents/pm/AGENT.md", TEAM_PM),
+    ("agents/developer/AGENT.md", TEAM_DEVELOPER),
+    ("agents/designer/AGENT.md", TEAM_DESIGNER),
+    ("agents/pm/AGENT.md", TEAM_PM),
 ];
 
 const TEAM_PROFILE: &str = r##"# Team profile: team lead (main) delegating to developer, designer, and pm agents.
-version: 1
+version: 2
 id: "__ID__"                  # Must match the folder name (lowercase, digits, hyphens)
 timezone: Asia/Seoul          # IANA timezone used by cron triggers
 model: assistant              # Model alias allowed for this profile in host.json
@@ -242,6 +250,7 @@ Assign each focused request to one sub-agent, or split cross-functional work acr
 
 const TEAM_DEVELOPER: &str = r##"---
 description: Developer handling code explanation, review, and bug root-cause analysis
+parent: main
 ---
 You are the team's developer. Answer code and architecture questions with concrete evidence.
 
@@ -255,6 +264,7 @@ You are the team's developer. Answer code and architecture questions with concre
 
 const TEAM_DESIGNER: &str = r##"---
 description: Designer handling UI flow, copy review, and design principles
+parent: main
 ---
 You are the team's designer. Review screens, flows, and copy from the user's perspective.
 
@@ -268,6 +278,7 @@ You are the team's designer. Review screens, flows, and copy from the user's per
 
 const TEAM_PM: &str = r##"---
 description: Product manager structuring requirements, timelines, and priorities
+parent: main
 ---
 You are the team's product manager. Clarify requirements and propose priorities.
 
@@ -288,24 +299,15 @@ const COMPANY: &[Entry] = &[
     ("skills/report-format/SKILL.md", REPORT_FORMAT),
     ("agents/main/AGENT.md", COMPANY_MAIN),
     ("agents/main/skills/delegation/SKILL.md", COMPANY_DELEGATION),
-    ("agents/main/agents/product/AGENT.md", COMPANY_PRODUCT),
-    (
-        "agents/main/agents/product/agents/engineer/AGENT.md",
-        COMPANY_ENGINEER,
-    ),
-    (
-        "agents/main/agents/product/agents/designer/AGENT.md",
-        COMPANY_DESIGNER,
-    ),
-    ("agents/main/agents/support/AGENT.md", COMPANY_SUPPORT),
-    (
-        "agents/main/agents/support/agents/triage/AGENT.md",
-        COMPANY_TRIAGE,
-    ),
+    ("agents/product/AGENT.md", COMPANY_PRODUCT),
+    ("agents/engineer/AGENT.md", COMPANY_ENGINEER),
+    ("agents/designer/AGENT.md", COMPANY_DESIGNER),
+    ("agents/support/AGENT.md", COMPANY_SUPPORT),
+    ("agents/triage/AGENT.md", COMPANY_TRIAGE),
 ];
 
 const COMPANY_PROFILE: &str = r##"# Company profile: manager (main) over team leads (product, support) and specialists.
-version: 1
+version: 2
 id: "__ID__"                  # Must match the folder name (lowercase, digits, hyphens)
 timezone: Asia/Seoul          # IANA timezone used by cron triggers
 model: assistant              # Model alias allowed for this profile in host.json
@@ -373,6 +375,7 @@ Route each request to one team lead, or split multi-team requests by team. You m
 
 const COMPANY_PRODUCT: &str = r##"---
 description: Product team lead coordinating engineer and designer agents
+parent: main
 ---
 You are the product team lead. Split requests from the manager across `engineer` and `designer` and return a combined summary.
 
@@ -386,6 +389,7 @@ You are the product team lead. Split requests from the manager across `engineer`
 
 const COMPANY_ENGINEER: &str = r##"---
 description: Engineer handling code explanation, review, and bug root-cause analysis
+parent: product
 ---
 You are a product team engineer. Answer code and architecture questions with evidence.
 
@@ -399,6 +403,7 @@ You are a product team engineer. Answer code and architecture questions with evi
 
 const COMPANY_DESIGNER: &str = r##"---
 description: Designer reviewing UI flows and product copy
+parent: product
 ---
 You are a product team designer. Review screens, flows, and copy from the user's perspective.
 
@@ -411,6 +416,7 @@ You are a product team designer. Review screens, flows, and copy from the user's
 
 const COMPANY_SUPPORT: &str = r##"---
 description: Support team lead triaging customer inquiries and drafting responses
+parent: main
 ---
 You are the support team lead. Ask `triage` to classify incoming inquiries and return a recommended response plan.
 
@@ -424,6 +430,7 @@ You are the support team lead. Ask `triage` to classify incoming inquiries and r
 
 const COMPANY_TRIAGE: &str = r##"---
 description: Triage specialist classifying customer inquiry type and urgency
+parent: support
 ---
 You are the support team's triage specialist. Read customer inquiries and assign type and urgency.
 

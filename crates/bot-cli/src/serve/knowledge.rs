@@ -12,7 +12,7 @@ use chrono_tz::Tz;
 use std::{
     collections::BTreeMap,
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -51,8 +51,8 @@ impl HostKnowledge {
                     .map_err(|e| format!("profile `{}` knowledge failed: {e}", profile_id.0))?;
                 engines.insert((profile_id.0.clone(), None), Arc::new(engine));
             }
-            for agent_id in snapshot.agents.keys() {
-                let agent_kb = agent_dir(&profile_dir, &agent_id.0).join("knowledge");
+            for (agent_id, agent) in &snapshot.agents {
+                let agent_kb = profile_dir.join(&agent.dir).join("knowledge");
                 if agent_kb.join("knowledge.yaml").is_file() {
                     if !created_cache {
                         fs::create_dir_all(cache_root).map_err(|e| {
@@ -96,8 +96,8 @@ impl HostKnowledge {
                     profile_id.0
                 ));
             }
-            for agent_id in snapshot.agents.keys() {
-                let agent_kb = agent_dir(&profile_dir, &agent_id.0).join("knowledge");
+            for (agent_id, agent) in &snapshot.agents {
+                let agent_kb = profile_dir.join(&agent.dir).join("knowledge");
                 if agent_kb.join("knowledge.yaml").is_file()
                     && let Err(e) = validate_folder(&agent_kb, &today)
                 {
@@ -139,14 +139,6 @@ fn local_date(now: SystemTime, zone: &str) -> String {
         .with_timezone(&tz)
         .format("%Y-%m-%d")
         .to_string()
-}
-
-fn agent_dir(profile_dir: &Path, agent_id: &str) -> PathBuf {
-    let mut path = profile_dir.to_path_buf();
-    for seg in agent_id.split('/') {
-        path = path.join("agents").join(seg);
-    }
-    path
 }
 
 impl KnowledgePort for HostKnowledge {
@@ -274,10 +266,10 @@ mod tests {
             policy_revision: Revision("p1".into()),
             timezone: "Asia/Seoul".into(),
             model: "assistant".into(),
-            root: AgentId("main".into()),
             agents: BTreeMap::from([(
                 AgentId("main".into()),
                 Agent {
+                    dir: "agents/main".into(),
                     description: String::new(),
                     parent: None,
                     model: "assistant".into(),
@@ -290,6 +282,7 @@ mod tests {
                     memory_seeds: vec![],
                     triggers: vec![],
                     tool_exposure: Default::default(),
+                    guard_yaml: None,
                 },
             )]),
             bindings: BTreeMap::new(),
@@ -302,6 +295,7 @@ mod tests {
                 approve: BTreeSet::new(),
             },
             secrets: vec![],
+            guard_yaml: None,
         };
         OneProfile(BTreeMap::from([(ProfileId(id.into()), Arc::new(snap))]))
     }

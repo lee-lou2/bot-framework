@@ -105,10 +105,10 @@ bot add agent main/support --dir profiles/<your-team>
 bot add skill triage --agent main/support --dir profiles/<your-team>
 ```
 
-1. `agents/main/agents/support/AGENT.md`에 `description`(<= 200자, 한 줄)과 지침을 작성하고 필요하면 `knowledge/`, `skills/`, `memory/`, `env.yaml`을 추가합니다(스킬 이름은 가시 조상과 충돌할 수 없음).
+1. `agents/support/AGENT.md`(v2의 `parent: main` 포함)에 `description`(<= 200자, 한 줄)과 지침을 작성하고 필요하면 `knowledge/`, `skills/`, `memory/`, `env.yaml`을 추가합니다(스킬 이름은 프로필 전역 `skills/`와 충돌할 수 없음).
 2. `profile.yaml`의 `policy.agents`에 명시적 상한을 추가합니다(예: `main/support: [run]`). 생략하면 `main`의 전체 상한을 상속받습니다.
 3. `main`이 위임 기준을 알 수 있도록 `agents/main/skills/delegation/SKILL.md`에 라우팅 행을 추가합니다.
-4. 필요하면 `agents/<name>/` 아래로 더 중첩할 수 있습니다(최대 8단계; 위임은 여전히 직계 자식만 가능).
+4. 필요하면 `AGENT.md`의 `parent: <상위-폴더>`로 더 깊은 계층을 만들 수 있습니다(최대 8단계; 위임은 여전히 직계 자식만 가능).
 5. `bot validate`와 `bot map --profile <your-team>`으로 검증합니다.
 
 모든 이름은 `^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`(<= 63자)와 일치해야 합니다. 오타가 난 `trigger.yaml` 같은 알 수 없는 파일명은 조용히 무시되지 않고 검증에 실패합니다.

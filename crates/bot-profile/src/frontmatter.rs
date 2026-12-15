@@ -86,6 +86,24 @@ pub fn parse<'a>(
                 )
                 .at("front matter /allowed-tools"),
             );
+        } else if matches!(kind, Kind::Agent)
+            && v.pointer == "/parent"
+            && value
+                .get("parent")
+                .and_then(Value::as_str)
+                .is_some_and(|p| p.contains('/'))
+        {
+            issues.push(
+                Issue::error(
+                    "schema",
+                    path,
+                    format!(
+                        "{} — use the parent agent's folder name (e.g. `product`), not a lineage path",
+                        v.message
+                    ),
+                )
+                .at("front matter /parent"),
+            );
         } else {
             issues.push(
                 Issue::error("schema", path, v.message.clone())
