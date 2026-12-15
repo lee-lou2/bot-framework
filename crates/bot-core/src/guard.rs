@@ -55,6 +55,7 @@ pub struct ReviewerPlan {
     pub model: String,
     pub system: String,
     pub prompt: String,
+    pub timeout_secs: u64,
 }
 
 /// Parsed L2 reviewer decision returned by `GuardPort::parse_reviewer_reply`.

@@ -10,6 +10,9 @@ const MAX_EVIDENCE_BYTES: usize = 20 * 1024;
 const MAX_USER_BYTES: usize = 4 * 1024;
 const MAX_FIX_HINT_CHARS: usize = 400;
 const MAX_ISSUES: usize = 5;
+const DEFAULT_REVIEWER_TIMEOUT_SECS: u64 = 30;
+const MIN_REVIEWER_TIMEOUT_SECS: u64 = 5;
+const MAX_REVIEWER_TIMEOUT_SECS: u64 = 120;
 
 /// Activation policy for the optional L2 cross-family reviewer.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -37,6 +40,9 @@ pub struct ReviewerConfig {
     pub trigger_on_tool_calls: bool,
     #[serde(default)]
     pub instructions: Option<String>,
+    /// Per-call timeout in seconds (clamped to `5..=120`; defaults to `30`).
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
 }
 
 /// Prepared prompt bundle sent to the configured reviewer model.
@@ -45,6 +51,7 @@ pub struct CompiledReviewerPlan {
     pub model: String,
     pub system: String,
     pub prompt: String,
+    pub timeout_secs: u64,
 }
 
 /// Parsed structured reviewer verdict.
@@ -65,6 +72,7 @@ pub struct CompiledReviewer {
     risk_draft: Option<Regex>,
     trigger_on_tool_calls: bool,
     instructions: Option<String>,
+    timeout_secs: u64,
 }
 
 impl CompiledReviewer {
@@ -113,6 +121,10 @@ impl CompiledReviewer {
                 }
             })
             .transpose()?;
+        let timeout_secs = cfg
+            .timeout_secs
+            .unwrap_or(DEFAULT_REVIEWER_TIMEOUT_SECS)
+            .clamp(MIN_REVIEWER_TIMEOUT_SECS, MAX_REVIEWER_TIMEOUT_SECS);
         Ok(Some(Self {
             mode: cfg.mode,
             model: model.to_owned(),
@@ -120,6 +132,7 @@ impl CompiledReviewer {
             risk_draft,
             trigger_on_tool_calls: cfg.trigger_on_tool_calls,
             instructions,
+            timeout_secs,
         }))
     }
 
@@ -219,6 +232,7 @@ impl CompiledReviewer {
             model: self.model.clone(),
             system,
             prompt,
+            timeout_secs: self.timeout_secs,
         })
     }
 
@@ -297,11 +311,21 @@ mod tests {
             risk_draft_pattern: Some(r"\d[\d,]*원".into()),
             trigger_on_tool_calls: false,
             instructions: Some("Check coupon deductions.".into()),
+            timeout_secs: Some(12),
         };
         let rev = CompiledReviewer::compile(&cfg).unwrap().unwrap();
         assert!(!rev.should_review("안녕하세요", "무엇을 도와드릴까요?", false));
         assert!(rev.should_review("쿠폰 환불 얼마예요?", "확인해 드릴게요.", false));
         assert!(rev.should_review("가격 알려줘", "결제 금액은 99,000원입니다.", false));
+        let plan = rev
+            .build_plan(
+                &["쿠폰 환불".into()],
+                &TrustedCorpus::default(),
+                "초안",
+                false,
+            )
+            .unwrap();
+        assert_eq!(plan.timeout_secs, 12);
 
         assert_eq!(
             rev.parse_reply(r#"{"verdict":"pass","issues":[],"fix_hint":""}"#),

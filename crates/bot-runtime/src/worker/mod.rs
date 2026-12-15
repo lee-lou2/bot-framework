@@ -70,6 +70,7 @@ pub struct Worker {
     pub(crate) memory_judge: Option<Arc<dyn MemoryJudge>>,
     pub(crate) knowledge: Option<Arc<dyn KnowledgePort>>,
     pub(crate) guard: Option<Arc<dyn GuardPort>>,
+    pub(crate) reviewer_breaker: guard::ReviewerBreaker,
 }
 
 impl Worker {
@@ -84,6 +85,7 @@ impl Worker {
             memory_judge: None,
             knowledge: None,
             guard: None,
+            reviewer_breaker: guard::ReviewerBreaker::new(),
         }
     }
 

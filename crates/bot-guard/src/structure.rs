@@ -124,6 +124,15 @@ fn trigrams(s: &str) -> BTreeSet<String> {
 
 /// Scans structural limits, heavy markdown, target script ratio, near-duplicate turns, and answered-slot loops.
 pub fn scan_structure(bubbles: &[&str], cfg: &StructureConfig) -> Vec<Violation> {
+    scan_structure_for_output(bubbles, cfg, false)
+}
+
+/// Scans structural limits; when `structured_output` is true, skips prose repetition checks that corrupt JSON/YAML.
+pub(crate) fn scan_structure_for_output(
+    bubbles: &[&str],
+    cfg: &StructureConfig,
+    structured_output: bool,
+) -> Vec<Violation> {
     let mut out = Vec::new();
     let joined = bubbles
         .iter()
@@ -204,33 +213,36 @@ pub fn scan_structure(bubbles: &[&str], cfg: &StructureConfig) -> Vec<Violation>
         }
     }
 
-    // Intra-reply exact sentence repetition.
-    let mut seen_sents: BTreeSet<String> = BTreeSet::new();
-    for s in &sentences {
-        let compact = NormalizedText::from_raw(s).compact;
-        if compact.chars().count() >= 10 && !seen_sents.insert(compact) {
-            out.push(Violation {
-                code: "repeat_sentence".to_owned(),
-                severity: Severity::Salvageable,
-                detail: s.chars().take(60).collect(),
-                rewrite_hint: "Remove duplicated sentences.".to_owned(),
-            });
-            break;
+    if !structured_output {
+        // Intra-reply exact sentence repetition.
+        let mut seen_sents: BTreeSet<String> = BTreeSet::new();
+        for s in &sentences {
+            let compact = NormalizedText::from_raw(s).compact;
+            if compact.chars().count() >= 10 && !seen_sents.insert(compact) {
+                out.push(Violation {
+                    code: "repeat_sentence".to_owned(),
+                    severity: Severity::Salvageable,
+                    detail: s.chars().take(60).collect(),
+                    rewrite_hint: "Remove duplicated sentences.".to_owned(),
+                });
+                break;
+            }
         }
-    }
 
-    // Near-duplicate check against recent assistant turns.
-    for prev in &cfg.recent_bot_turns {
-        let sim = trigram_jaccard(&joined, prev);
-        if sim >= cfg.near_dup_jaccard {
-            out.push(Violation {
-                code: "near_duplicate_reply".to_owned(),
-                severity: Severity::Salvageable,
-                detail: format!("jaccard={sim:.2}"),
-                rewrite_hint: "Avoid repeating the previous reply; answer the new detail directly."
-                    .to_owned(),
-            });
-            break;
+        // Near-duplicate check against recent assistant turns.
+        for prev in &cfg.recent_bot_turns {
+            let sim = trigram_jaccard(&joined, prev);
+            if sim >= cfg.near_dup_jaccard {
+                out.push(Violation {
+                    code: "near_duplicate_reply".to_owned(),
+                    severity: Severity::Salvageable,
+                    detail: format!("jaccard={sim:.2}"),
+                    rewrite_hint:
+                        "Avoid repeating the previous reply; answer the new detail directly."
+                            .to_owned(),
+                });
+                break;
+            }
         }
     }
 

@@ -1,7 +1,7 @@
 //! Worker unit tests for pre-LLM input fast-path routes and L2 cross-family reviewer mediation.
 
 use super::fakes::{Rig, ScriptedModel, agent_run, lock, rig, say};
-use crate::Outcome;
+use crate::{Outcome, model::ModelError};
 use bot_core::{
     guard::{
         GuardCheckResult, GuardEvidence, GuardPort, GuardScrub, GuardVerdict, InputRouteHit,
@@ -90,6 +90,7 @@ impl GuardPort for InputAndReviewerGuard {
             model: "assistant".into(),
             system: "Review".into(),
             prompt: "Audit".into(),
+            timeout_secs: 12,
         })
     }
     fn parse_reviewer_reply(
@@ -218,4 +219,35 @@ async fn l2_reviewer_revises_cleanly_and_rejects_l1_regressing_rewrites() {
     }));
     assert_eq!(r2.worker.execute(agent_run("r2")).await, Outcome::Succeeded);
     assert_eq!(finished_text(&r2), "Clean verified draft.");
+}
+
+#[tokio::test]
+async fn l2_reviewer_respects_timeout_and_trips_circuit_breaker_after_transient_failures() {
+    let model = ScriptedModel::new(vec![
+        say("Draft 1"),
+        Err(ModelError::Timeout),
+        say("Draft 2"),
+        Err(ModelError::Timeout),
+        say("Draft 3"),
+        Err(ModelError::Timeout),
+        // Breaker is now open: run 4 must skip the reviewer call entirely.
+        say("Draft 4"),
+    ]);
+    let model_ref = model.clone();
+    let mut r = rig(model);
+    r.worker = r.worker.with_guard(Arc::new(InputAndReviewerGuard {
+        route_hit: None,
+        reviewer_reply: Some(ReviewerDecision::Pass),
+        hard_token: "FORBIDDEN",
+    }));
+
+    for id in ["cb1", "cb2", "cb3", "cb4"] {
+        assert_eq!(r.worker.execute(agent_run(id)).await, Outcome::Succeeded);
+    }
+    assert_eq!(finished_text(&r), "Draft 4");
+    let reqs = model_ref.requests();
+    // 3 runs x (1 primary + 1 reviewer) + 1 run x (1 primary, reviewer skipped) = 7 requests.
+    assert_eq!(reqs.len(), 7);
+    // Reviewer request limits must honor ReviewerPlan::timeout_secs (12s).
+    assert_eq!(reqs[1].limits.total, std::time::Duration::from_secs(12));
 }

@@ -328,6 +328,7 @@ impl GuardPort for HostGuard {
             model: plan.model,
             system: plan.system,
             prompt: plan.prompt,
+            timeout_secs: plan.timeout_secs,
         })
     }
 

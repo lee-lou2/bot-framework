@@ -22,6 +22,7 @@
 | 섹션 / 키 | 기본값 | 동작 |
 |---|---|---|
 | `strip_mild_markdown` | `false` | 구조 검사 전 `scrub` 단계에서 인라인 굵게, 인라인 코드, `# ` 제목을 결정론적으로 제거합니다. |
+| `structured_output` | `false` | JSON·YAML 등 구조화 출력이 깨지지 않도록 `scrub`(마크다운 제거·문장 중복 제거), `repeat_sentence`·`near_duplicate_reply` 검사, 줄 제거 `salvage`를 생략하고 원문을 보존합니다. |
 | `fallback_message` | `"We are checking the exact details and will follow up shortly."` | `check_pre_send`가 초안을 차단할 때 fail-closed로 반환하는 안전 문구. |
 | `pii` | *(모든 검사 활성)* | `literal_secrets`(`>= 8`자), `check_bearer_tokens`(`Bearer`, `sk`/`pk`/`xoxb`/`ghp`/`AIza` 등), `check_payment_cards`(Luhn 검증 13~19자리), `check_email`, `check_phone`, `extra_patterns`(`{code, pattern, severity, rewrite_hint}`), `known_allowed_values`(근거 차감 허용). |
 | `leaks` | *(아래 기본값)* | `forbidden_tags`(기본 `system`, `tool_call`, `tool_result`, `function_calls`, `antml`), `tool_names`, `model_names`, `staff_names`, `internal_terms`(기본 `system prompt`, `시스템 프롬프트`), `id_patterns`, `check_raw_json`(`true`), `check_iso_timestamp`(`true`), `check_template_placeholders`(`true`, `{{...}}`). |
@@ -31,7 +32,7 @@
 | `patterns[]` | `[]` | 절 단위 선언적 정규식 규칙: `code`, `severity`(`hard` / `salvageable` / `warn`), `pattern`, `after_neg`(일치 뒤 거절 창), `before_cond`(일치 앞 조건부 창), `safe_context`(문장 전체 예외), `window_chars`(`40`, `8..=200` 범위 제한), `rewrite_hint`. |
 | `input_routes[]` | `[]` | 모델 호출 전에 정규화된 사용자 입력으로 평가하는 결정론적 사전 라우트: `code`, `pattern`, 선택 `exclude_pattern`, `response`. 첫 일치가 `response`를 즉시 커밋합니다(`bot.guard.outcome = "input_routed"`). |
 | `required_rules[]` | `[]` | 조건부 필수 고지 규칙: `code`, `severity`, `when_input` / `when_draft`(하나 이상 필수), `require_pattern`, 선택 `safe_context`, `rewrite_hint`. 트리거가 일치하면 필수 안내 문구 포함을 강제합니다. |
-| `reviewer` | `mode: off` | L1 통과 후 실행하는 선택적 교차 계열 L2 근거 리뷰어: `mode`(`off` / `risk` / `always`), `model`(`host.json` `models.<profile>` 대조 검증), `risk_input_pattern`, `risk_draft_pattern`, `trigger_on_tool_calls`, `instructions`. 수정안은 반드시 L1 정제·구제·`check_pre_send`를 다시 통과하며, 일시 오류는 L1 기준으로 페일오픈됩니다. |
+| `reviewer` | `mode: off` | L1 통과 후 실행하는 선택적 교차 계열 L2 근거 리뷰어: `mode`(`off` / `risk` / `always`), `model`(`host.json` `models.<profile>` 대조 검증), `risk_input_pattern`, `risk_draft_pattern`, `trigger_on_tool_calls`, `instructions`, `timeout_secs`(기본 `30`, `5..=120` 제한). 수정안은 반드시 L1 정제·구제·`check_pre_send`를 다시 통과하며, 일시 오류는 L1 기준으로 페일오픈되고 연속 3회 실패 시 60초 회로차단기가 열립니다. |
 
 ## 금액 근거 검증과 보상 약속 차단
 

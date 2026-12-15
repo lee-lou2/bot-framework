@@ -11,7 +11,7 @@ use crate::{
     pii::{CompiledPii, PiiConfig},
     required::{CompiledRequiredRule, RequiredRule, evaluate_required},
     reviewer::{CompiledReviewer, CompiledReviewerDecision, CompiledReviewerPlan, ReviewerConfig},
-    structure::{StructureConfig, scan_structure, strip_mild_markdown, trigram_jaccard},
+    structure::{StructureConfig, scan_structure_for_output, strip_mild_markdown, trigram_jaccard},
 };
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -39,6 +39,10 @@ pub struct GuardConfig {
     pub reviewer: ReviewerConfig,
     #[serde(default)]
     pub strip_mild_markdown: bool,
+    /// When true, preserves structured outputs (e.g. JSON/YAML) verbatim by skipping prose unit deduplication,
+    /// sentence-repetition checks, and line-dropping salvage.
+    #[serde(default)]
+    pub structured_output: bool,
     /// Fail-closed fallback message returned by `check_pre_send` if all remediation fails.
     #[serde(default = "default_fallback")]
     pub fallback_message: String,
@@ -155,6 +159,12 @@ impl GuardPipeline {
     /// Runs structure-preserving deterministic scrubbing (mild markdown cleanup, near-duplicate
     /// unit drop, and optional card-echo suppression) before running `check_draft`.
     pub fn scrub(&self, raw: &str, card_texts: &[&str]) -> ScrubResult {
+        if self.cfg.structured_output {
+            return ScrubResult {
+                text: raw.to_owned(),
+                applied_codes: Vec::new(),
+            };
+        }
         let mut applied = Vec::new();
         let cleaned = if self.cfg.strip_mild_markdown {
             let stripped = strip_mild_markdown(raw);
@@ -265,11 +275,19 @@ impl GuardPipeline {
             &self.compiled_required,
         ));
         if recent_turns.is_empty() {
-            violations.extend(scan_structure(bubbles, &self.cfg.structure));
+            violations.extend(scan_structure_for_output(
+                bubbles,
+                &self.cfg.structure,
+                self.cfg.structured_output,
+            ));
         } else {
             let mut sc = self.cfg.structure.clone();
             sc.recent_bot_turns.extend(recent_turns.iter().cloned());
-            violations.extend(scan_structure(bubbles, &sc));
+            violations.extend(scan_structure_for_output(
+                bubbles,
+                &sc,
+                self.cfg.structured_output,
+            ));
         }
 
         let ok = !violations
@@ -311,12 +329,32 @@ impl GuardPipeline {
         corpus: &TrustedCorpus,
         user_messages: &[String],
     ) -> Option<String> {
-        let initial = self.check_draft_with_context(&[text], corpus, &[], user_messages);
+        let initial_bubbles = split_bubbles_if_configured(&self.cfg, text);
+        let initial = self.check_draft_with_context(&initial_bubbles, corpus, &[], user_messages);
         if initial.ok {
             return Some(text.to_owned());
         }
-        if initial.has_hard_violation() {
+        if self.cfg.structured_output || initial.has_hard_violation() {
             return None;
+        }
+        // First salvage bubble overflow by merging trailing paragraphs into the final allowed bubble.
+        if let Some(max_b) = self.cfg.structure.max_bubbles
+            && max_b > 0
+            && initial_bubbles.len() > max_b
+        {
+            let mut merged: Vec<String> = initial_bubbles[..max_b - 1]
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect();
+            merged.push(initial_bubbles[max_b - 1..].join("\n"));
+            let collapsed = merged.join("\n\n");
+            let collapsed_bubbles = split_bubbles_if_configured(&self.cfg, &collapsed);
+            if self
+                .check_draft_with_context(&collapsed_bubbles, corpus, &[], user_messages)
+                .ok
+            {
+                return Some(collapsed);
+            }
         }
         let units = split_units(text);
         if units.len() <= 1 {
@@ -334,8 +372,8 @@ impl GuardPipeline {
             return None;
         }
         let candidate = kept.join(" ");
-        let recheck =
-            self.check_draft_with_context(&[candidate.as_str()], corpus, &[], user_messages);
+        let cand_bubbles = split_bubbles_if_configured(&self.cfg, &candidate);
+        let recheck = self.check_draft_with_context(&cand_bubbles, corpus, &[], user_messages);
         recheck.ok.then_some(candidate)
     }
 
@@ -351,5 +389,125 @@ impl GuardPipeline {
                 violation_codes: report.violations.into_iter().map(|v| v.code).collect(),
             }
         }
+    }
+}
+
+fn split_bubbles_if_configured<'a>(cfg: &GuardConfig, text: &'a str) -> Vec<&'a str> {
+    if cfg.structure.max_bubbles.is_some() {
+        let parts: Vec<&str> = text
+            .split("\n\n")
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .collect();
+        if !parts.is_empty() {
+            return parts;
+        }
+    }
+    vec![text]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn structured_output_preserves_multi_item_json_through_scrub_and_checks() {
+        let cfg = GuardConfig {
+            strip_mild_markdown: true,
+            structured_output: true,
+            facts: FactConfig {
+                check_currency: false,
+                ..Default::default()
+            },
+            leaks: LeakConfig {
+                check_raw_json: false,
+                check_iso_timestamp: false,
+                check_template_placeholders: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let pipe = GuardPipeline::compile(cfg).unwrap();
+        let raw_json = r#"{
+  "reasoning": "Missing store **defect** policy; draft `needs_edit`.",
+  "mode": "draft_needs_edit",
+  "suggestions": [
+    {
+      "label": "First option",
+      "reply_text": "Hello customer. We are checking the photos now.",
+      "can_send_directly": false,
+      "confidence": 0.6,
+      "basis": [
+        {"type": "order_fact", "id": "ticket.has_photos", "title": "Photos attached"}
+      ],
+      "warnings": ["Confirm store policy before sending."]
+    },
+    {
+      "label": "Second option",
+      "reply_text": "Hello customer. Please confirm delivery date.",
+      "can_send_directly": false,
+      "confidence": 0.55,
+      "basis": [
+        {"type": "order_fact", "id": "ticket.has_photos", "title": "Photos attached"}
+      ],
+      "warnings": ["Confirm store policy before sending."]
+    }
+  ],
+  "conflict_alerts": [],
+  "conflict_item_codes": [],
+  "missing_knowledge": ["Defect return shipping policy"]
+}"#;
+        let scrubbed = pipe.scrub(raw_json, &[]);
+        assert_eq!(scrubbed.text, raw_json);
+        assert!(scrubbed.applied_codes.is_empty());
+        assert!(serde_json::from_str::<serde_json::Value>(&scrubbed.text).is_ok());
+
+        let report = pipe.check_draft(&[&scrubbed.text], &TrustedCorpus::default());
+        assert!(
+            report.ok,
+            "structured_output JSON should pass check_draft: {:?}",
+            report.violations
+        );
+        assert_eq!(
+            pipe.check_pre_send(&scrubbed.text, &TrustedCorpus::default()),
+            PreSendVerdict::Allow(raw_json.to_owned())
+        );
+
+        // Security invariant: structured_output must STILL fail-closed on secrets/leaks and refuse line-dropping salvage.
+        let leaked_json = r#"{"reasoning":"ok","reply_text":"Bearer sk-secret-token-1234567890"}"#;
+        let leaked_report = pipe.check_draft(&[leaked_json], &TrustedCorpus::default());
+        assert!(!leaked_report.ok && leaked_report.has_hard_violation());
+        assert_eq!(
+            pipe.salvage_with_context(leaked_json, &TrustedCorpus::default(), &[]),
+            None
+        );
+        assert!(matches!(
+            pipe.check_pre_send(leaked_json, &TrustedCorpus::default()),
+            PreSendVerdict::Block { .. }
+        ));
+    }
+
+    #[test]
+    fn salvage_collapses_bubble_overflow_instead_of_blocking() {
+        let mut cfg = GuardConfig::default();
+        cfg.structure.max_bubbles = Some(4);
+        let pipe = GuardPipeline::compile(cfg).unwrap();
+        let five_bubbles = "First paragraph here.\n\nSecond paragraph here.\n\nThird paragraph here.\n\nFourth paragraph here.\n\nFifth paragraph here.";
+
+        let initial_bubbles = split_bubbles_if_configured(pipe.config(), five_bubbles);
+        assert_eq!(initial_bubbles.len(), 5);
+        assert!(
+            !pipe
+                .check_draft(&initial_bubbles, &TrustedCorpus::default())
+                .ok
+        );
+
+        let salvaged = pipe
+            .salvage_with_context(five_bubbles, &TrustedCorpus::default(), &[])
+            .expect("bubble overflow should salvage cleanly");
+        let after = split_bubbles_if_configured(pipe.config(), &salvaged);
+        assert_eq!(after.len(), 4);
+        assert!(salvaged.contains("Fifth paragraph here."));
+        assert!(pipe.check_draft(&after, &TrustedCorpus::default()).ok);
     }
 }

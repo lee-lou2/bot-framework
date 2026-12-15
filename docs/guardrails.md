@@ -22,6 +22,7 @@ When enabled for `(profile, agent)`, the worker runs `Worker::guard_reply` (`cra
 | Section / Key | Default | Behavior |
 |---|---|---|
 | `strip_mild_markdown` | `false` | Deterministically strips inline bold, inline code, and `# ` headers during `scrub` before structural checks. |
+| `structured_output` | `false` | Preserves machine-parsed outputs (JSON/YAML) verbatim by skipping `scrub` (both markdown stripping and prose deduplication), `repeat_sentence` / `near_duplicate_reply` checks, and line-dropping `salvage`. |
 | `fallback_message` | `"We are checking the exact details and will follow up shortly."` | Safe message returned fail-closed when `check_pre_send` blocks a draft. |
 | `pii` | *(all checks on)* | `literal_secrets` (`>= 8` chars), `check_bearer_tokens` (`Bearer`, `sk`/`pk`/`xoxb`/`ghp`/`AIza`…), `check_payment_cards` (Luhn-validated 13–19 digits), `check_email`, `check_phone`, `extra_patterns` (`{code, pattern, severity, rewrite_hint}`), `known_allowed_values` (evidence subtraction). |
 | `leaks` | *(defaults below)* | `forbidden_tags` (default `system`, `tool_call`, `tool_result`, `function_calls`, `antml`), `tool_names`, `model_names`, `staff_names`, `internal_terms` (default `system prompt`, `시스템 프롬프트`), `id_patterns`, `check_raw_json` (`true`), `check_iso_timestamp` (`true`), `check_template_placeholders` (`true`, `{{...}}`). |
@@ -31,7 +32,7 @@ When enabled for `(profile, agent)`, the worker runs `Worker::guard_reply` (`cra
 | `patterns[]` | `[]` | Clause-scoped declarative regex rules: `code`, `severity` (`hard` / `salvageable` / `warn`), `pattern`, `after_neg` (refusal window after match), `before_cond` (conditional window before match), `safe_context` (sentence-wide allowlist), `window_chars` (`40`, clamped `8..=200`), `rewrite_hint`. |
 | `input_routes[]` | `[]` | Pre-LLM deterministic fast-path routes evaluated on normalized user text before any model call: `code`, `pattern`, optional `exclude_pattern`, `response`. First match commits `response` immediately (`bot.guard.outcome = "input_routed"`). |
 | `required_rules[]` | `[]` | Conditional required-disclosure rules: `code`, `severity`, `when_input` / `when_draft` (at least one required), `require_pattern`, optional `safe_context`, `rewrite_hint`. Enforces mandatory notices whenever the trigger matches. |
-| `reviewer` | `mode: off` | Optional cross-family L2 evidence reviewer run after L1 passes: `mode` (`off` / `risk` / `always`), `model` (validated against `host.json` `models.<profile>`), `risk_input_pattern`, `risk_draft_pattern`, `trigger_on_tool_calls`, `instructions`. Any revision re-enters L1 scrub, salvage, and fail-closed `check_pre_send`; transient reviewer errors fail open to L1. |
+| `reviewer` | `mode: off` | Optional cross-family L2 evidence reviewer run after L1 passes: `mode` (`off` / `risk` / `always`), `model` (validated against `host.json` `models.<profile>`), `risk_input_pattern`, `risk_draft_pattern`, `trigger_on_tool_calls`, `instructions`, `timeout_secs` (`30`, clamped `5..=120`). Any revision re-enters L1 scrub, salvage, and fail-closed `check_pre_send`; transient reviewer errors fail open to L1 and trip a 60 s circuit breaker after 3 consecutive failures. |
 
 ## Currency Grounding and Payout-Commitment Guard
 
