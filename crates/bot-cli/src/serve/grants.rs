@@ -75,7 +75,7 @@ pub(super) mod fixture {
         let dir = root.join("personal");
         let _ = std::fs::remove_dir_all(&dir);
         copy(&source, &dir);
-        let skill = dir.join("agents/main/skills/agenda/tools.yaml");
+        let skill = dir.join("skills/agenda/tools.yaml");
         let mut tools = std::fs::read_to_string(&skill).unwrap();
         tools.push_str("  - id: notify\n    class: irreversible\n    effects: true\n    scopes: [calendar.read]\n    input: {type: object, properties: {}, additionalProperties: false}\n");
         std::fs::write(&skill, tools).unwrap();

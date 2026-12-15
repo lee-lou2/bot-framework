@@ -1,7 +1,13 @@
 //! Single-profile build pipeline from scanned file tree to immutable snapshot and bundle.
 use crate::{
-    assemble, convert, issue::Issues, layout, limits::Limits, model::Built, parse, resolve,
-    scan::Tree, snapshot,
+    assemble, convert,
+    issue::Issues,
+    layout,
+    limits::Limits,
+    model::{Built, ProfileVersion},
+    parse, resolve,
+    scan::Tree,
+    snapshot, topology,
 };
 use bot_core::profile::Snapshot;
 
@@ -18,11 +24,18 @@ pub fn build(
     limits: &Limits,
     issues: &mut Issues,
 ) -> Option<Output> {
-    let layout = layout::discover(tree, limits, issues);
+    let profile = parse::parse_profile(tree, folder, limits, issues)?;
+    let layout = layout::discover(tree, profile.version, limits, issues);
     if issues.has_errors() {
         return None;
     }
-    let parsed = parse::parse_all(tree, &layout, folder, limits, issues)?;
+    let mut parsed = parse::parse_all(tree, &layout, profile, limits, issues)?;
+    if parsed.profile.version == ProfileVersion::V2 {
+        topology::link(&mut parsed.agents, limits, issues);
+        if issues.has_errors() {
+            return None;
+        }
+    }
     let built = assemble::assemble(parsed, issues)?;
     check_assembled(&built, limits, issues);
     resolve::resolve(&built, issues);
@@ -81,18 +94,19 @@ fn check_assembled(built: &Built, limits: &Limits, issues: &mut Issues) {
     for agent in built.agents.values() {
         let bytes = skill_bytes(agent);
         if bytes > limits.max_skill_bytes {
-            // Skip duplicate report when the parent already exceeds the limit with the same byte total.
-            let inherited_same = agent
-                .parent
-                .as_ref()
-                .and_then(|p| built.agents.get(p))
-                .is_some_and(|parent| skill_bytes(parent) == bytes);
+            // Skip duplicate report when a v1 parent already exceeds the limit with the same byte total.
+            let inherited_same = built.parts.version == ProfileVersion::V1
+                && agent
+                    .parent
+                    .as_ref()
+                    .and_then(|p| built.agents.get(p))
+                    .is_some_and(|parent| skill_bytes(parent) == bytes);
             if inherited_same {
                 continue;
             }
             issues.error(
                 "skill-too-large",
-                &layout::agent_dir(&agent.id.0),
+                &agent.dir,
                 format!(
                     "visible skill instructions for agent {} total {bytes} bytes, exceeding the limit ({} bytes); trim SKILL.md or move skills to a narrower child agent",
                     agent.id.0, limits.max_skill_bytes

@@ -6,7 +6,7 @@
 
 ## 폴더 구조와 활성화
 
-프로필 루트 또는 에이전트 폴더(`agents/<lineage>/knowledge/`)에 `knowledge/knowledge.yaml`(및 선택적 `knowledge/GUIDE.md`)을 배치합니다. 해당 에이전트에 에이전트 수준 `knowledge.yaml`이 있으면 프로필 수준 폴더보다 우선하며, `knowledge.yaml`이 없는 프로필은 기존 일반 `knowledge/*.md`/`.txt` 어휘 검색(요청당 최대 8개 문서 / 32 KiB)을 유지합니다.
+프로필 루트 또는 에이전트 폴더(`agents/<name>/knowledge/`)에 `knowledge/knowledge.yaml`(및 선택적 `knowledge/GUIDE.md`)을 배치합니다. 해당 에이전트에 에이전트 수준 `knowledge.yaml`이 있으면 프로필 수준 폴더보다 우선하며, `knowledge.yaml`이 없는 프로필은 기존 일반 `knowledge/*.md`/`.txt` 어휘 검색(요청당 최대 8개 문서 / 32 KiB)을 유지합니다.
 
 ```text
 profiles/support/knowledge/

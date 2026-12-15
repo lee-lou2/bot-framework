@@ -2,6 +2,7 @@
 
 use super::{
     LiveManager,
+    activate::verify_mcp_isolation,
     yaml_edit::{
         DiskTxn, host_add_server, profile_add_scopes_and_secrets, render_skill_md, render_yaml,
         skill_rel_dir,
@@ -152,6 +153,7 @@ fn target_roles(
 
 pub(super) struct AddCtx<'a> {
     pub call: &'a ManageCall,
+    pub snapshot: &'a Snapshot,
     pub args: &'a Value,
     pub alias: &'a str,
     pub skill: &'a str,
@@ -159,7 +161,7 @@ pub(super) struct AddCtx<'a> {
     pub desc: Option<&'a str>,
     pub instructions: Option<&'a str>,
     pub roles: &'a [String],
-    pub snapshot: &'a Snapshot,
+    pub policy_target: &'a str,
     pub host_path: &'a Path,
     pub rel_dir: &'a Path,
 }
@@ -241,16 +243,39 @@ impl LiveManager {
 
         let _guard = self.tx_lock.lock().await;
         let snapshot = self.current_snapshot(&call.profile)?;
-        if let Some(target) = agent
-            && !snapshot.agents.contains_key(&AgentId(target.to_owned()))
-        {
-            return Err(reject(
-                "unknown_agent",
-                format!("agent `{target}` not found"),
-            ));
-        }
+        let policy_target: &str = match agent {
+            Some(target) => {
+                if !snapshot.agents.contains_key(&AgentId(target.to_owned())) {
+                    return Err(reject(
+                        "unknown_agent",
+                        format!("agent `{target}` not found"),
+                    ));
+                }
+                target
+            }
+            None => {
+                let roots = snapshot.roots();
+                match roots.as_slice() {
+                    [only] => only.0.as_str(),
+                    [] => {
+                        return Err(reject("invalid_profile", "profile has no root agents"));
+                    }
+                    many => {
+                        let names: Vec<&str> = many.iter().map(|id| id.0.as_str()).collect();
+                        return Err(reject(
+                            "agent_required",
+                            format!(
+                                "profile has multiple root agents ({}); specify `agent` explicitly",
+                                names.join(", ")
+                            ),
+                        ));
+                    }
+                }
+            }
+        };
         let roles = target_roles(&args, &snapshot, call)?;
-        let rel_dir = skill_rel_dir(agent, skill).map_err(|m| reject("invalid_name", m))?;
+        let rel_dir =
+            skill_rel_dir(&snapshot, agent, skill).map_err(|m| reject("invalid_name", m))?;
         let skill_dir = self.profile_dir(&call.profile).join(&rel_dir);
         if skill_dir.join("tools.yaml").exists() {
             return Err(reject(
@@ -277,6 +302,7 @@ impl LiveManager {
 
         let ctx = AddCtx {
             call,
+            snapshot: &snapshot,
             args: &args,
             alias,
             skill,
@@ -284,7 +310,7 @@ impl LiveManager {
             desc,
             instructions,
             roles: &roles,
-            snapshot: &snapshot,
+            policy_target,
             host_path: &host_path,
             rel_dir: &rel_dir,
         };
@@ -491,8 +517,7 @@ impl LiveManager {
         profile_add_scopes_and_secrets(
             &mut profile_doc,
             ctx.roles,
-            ctx.agent,
-            &ctx.snapshot.root.0,
+            ctx.policy_target,
             &new_scopes,
             &[],
         )
@@ -522,7 +547,11 @@ impl LiveManager {
         txn.write_file(ctx.host_path, format!("{host_rendered}\n").as_bytes())
             .map_err(|m| reject("io_error", m))?;
 
-        let new_rev = self.activate_disk(&ctx.call.profile, txn).await?;
+        let new_rev = self
+            .activate_disk_checked(&ctx.call.profile, txn, |next| {
+                verify_mcp_isolation(ctx.snapshot, next, ctx.policy_target)
+            })
+            .await?;
         let tool_ids: Vec<String> = entries
             .keys()
             .map(|id| format!("{}.{id}", ctx.skill))

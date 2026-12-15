@@ -105,10 +105,10 @@ bot add agent main/support --dir profiles/<your-team>
 bot add skill triage --agent main/support --dir profiles/<your-team>
 ```
 
-1. Fill in `description` (<= 200 chars, single line) and instructions in `agents/main/agents/support/AGENT.md`, plus optional `knowledge/`, `skills/`, `memory/`, or `env.yaml` (skill names cannot collide with visible ancestors).
+1. Fill in `description` (<= 200 chars, single line) and instructions in `agents/support/AGENT.md` (`parent: main` in v2), plus optional `knowledge/`, `skills/`, `memory/`, or `env.yaml` (skill names cannot collide with profile-wide `skills/`).
 2. Add an explicit cap in `profile.yaml` under `policy.agents` (e.g. `main/support: [run]`); omitting it inherits `main`'s full cap.
 3. Add a routing row to `agents/main/skills/delegation/SKILL.md` so `main` knows when to delegate.
-4. Nest deeper under `agents/<name>/` if needed (up to 8 levels; delegation remains direct-child only).
+4. Add deeper levels by setting `parent: <parent-folder>` in `AGENT.md` (up to 8 levels; delegation remains direct-child only).
 5. Verify with `bot validate` and `bot map --profile <your-team>`.
 
 All names must match `^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$` (<= 63 chars). Unknown filenames (such as a misspelled `trigger.yaml`) fail validation rather than being silently ignored.

@@ -19,7 +19,7 @@ use rustix::{
 use std::{
     fs::File,
     io::{Read, Write},
-    os::fd::OwnedFd,
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
     path::Path,
     sync::Mutex,
 };
@@ -126,6 +126,10 @@ impl Writer {
         Ok(Self::at(fd))
     }
 
+    pub fn root_fd(&self) -> BorrowedFd<'_> {
+        self.root.as_fd()
+    }
+
     fn at(root: OwnedFd) -> Self {
         Self {
             root,
@@ -201,33 +205,6 @@ impl Writer {
         }
         Ok(statat(&dir, *last, AtFlags::SYMLINK_NOFOLLOW)
             .is_ok_and(|stat| kind(&stat) == FileType::RegularFile))
-    }
-
-    pub fn child_dirs(&self, parts: &[&str]) -> Result<Vec<String>, String> {
-        let (depth, dir) = self.present(parts)?;
-        if depth < parts.len() {
-            return Ok(Vec::new());
-        }
-        let entries =
-            Dir::read_from(&dir).map_err(|_| format!("failed to read {}", parts.join("/")))?;
-        let mut names = Vec::new();
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            if matches!(name.to_bytes(), b"." | b"..") {
-                continue;
-            }
-            let is_dir = match entry.file_type() {
-                FileType::Directory => true,
-                FileType::Unknown => statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW)
-                    .is_ok_and(|stat| kind(&stat) == FileType::Directory),
-                _ => false,
-            };
-            if let (true, Ok(text)) = (is_dir, name.to_str()) {
-                names.push(text.to_owned());
-            }
-        }
-        names.sort();
-        Ok(names)
     }
 
     /// Reads an existing regular file without following symlinks or blocking on FIFOs; refuses hardlinks and oversize files.

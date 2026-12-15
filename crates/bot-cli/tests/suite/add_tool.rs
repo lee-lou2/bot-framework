@@ -435,13 +435,13 @@ fn rejects_bad_names_reserved_ids_duplicates_missing_or_ambiguous_skills_and_sym
     );
     assert!(
         profile
-            .join("agents/main/agents/developer/skills/ops/tools.yaml")
+            .join("agents/developer/skills/ops/tools.yaml")
             .is_file()
     );
 
     let outside = dir.path().join("outside.yaml");
     fs::write(&outside, "version: 1\nserver: ops\ntools: []\n").unwrap();
-    let link_target = profile.join("agents/main/agents/pm/skills/ops/tools.yaml");
+    let link_target = profile.join("agents/pm/skills/ops/tools.yaml");
     std::os::unix::fs::symlink(&outside, &link_target).unwrap();
     let symlink_out = add(&profile, &["tool", "ops.check", "--agent", "main/pm"]);
     assert!(!symlink_out.status.success());

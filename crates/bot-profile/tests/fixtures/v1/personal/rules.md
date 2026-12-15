@@ -1,0 +1,2 @@
+- Keep replies short and in English.
+- Always confirm the target event before modifying or deleting it.

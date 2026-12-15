@@ -84,6 +84,7 @@ pub fn run_context(
 
 fn blank_agent(parent: Option<AgentId>) -> Agent {
     Agent {
+        dir: String::new(),
         description: String::new(),
         builtin: BTreeSet::new(),
         parent,
@@ -96,6 +97,7 @@ fn blank_agent(parent: Option<AgentId>) -> Agent {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        guard_yaml: None,
     }
 }
 
@@ -113,7 +115,6 @@ pub fn snapshot(profile: &str, revision: &str) -> SnapshotBuilder {
         policy_revision: Revision(format!("p-{revision}")),
         timezone: "UTC".into(),
         model: "assistant".into(),
-        root: root.clone(),
         agents: [(root, blank_agent(None))].into_iter().collect(),
         bindings: BTreeMap::new(),
         roles: BTreeMap::new(),
@@ -125,6 +126,7 @@ pub fn snapshot(profile: &str, revision: &str) -> SnapshotBuilder {
             approve: BTreeSet::new(),
         },
         secrets: vec![],
+        guard_yaml: None,
     };
     SnapshotBuilder {
         snapshot,

@@ -6,7 +6,7 @@
 
 ## 활성화와 이중 지점 워커 루프
 
-프로필 루트(`profiles/<id>/guard.yaml`) 또는 에이전트 폴더(`agents/<lineage>/guard.yaml`, 에이전트 수준이 프로필 수준보다 우선)에 `guard.yaml`을 배치합니다. `bot validate`는 엄격한 YAML 1.2 파서로 모든 `guard.yaml`을 오프라인에서 파싱·컴파일하며, `bot serve`는 시작 시 한 번 컴파일합니다.
+프로필 루트(`profiles/<id>/guard.yaml`) 또는 에이전트 폴더(`agents/<name>/guard.yaml`, 에이전트 수준이 프로필 수준보다 우선)에 `guard.yaml`을 배치합니다. `bot validate`는 엄격한 YAML 1.2 파서로 모든 `guard.yaml`을 오프라인에서 파싱·컴파일하며, `bot serve`는 시작 시 한 번 컴파일합니다.
 
 `(profile, agent)`에 가드가 활성화되어 있으면 워커는 최종 응답을 커밋하기 전에 `Worker::guard_reply`(`crates/bot-runtime/src/worker/guard.rs`)를 실행합니다.
 

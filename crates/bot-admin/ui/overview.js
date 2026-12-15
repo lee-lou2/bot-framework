@@ -157,7 +157,7 @@
             h("div", { class: "ov-prof-title" }, [icon("profile", { size: 16 }), h("strong", { text: p })]),
             pill(acc.model || "-", "info", null),
           ]),
-          h("p", { class: "ov-prof-meta", text: "Root agent " + (acc.root || "main") + " · Timezone " + (acc.timezone || "UTC") + " · Rev " + (acc.revision || "-") }),
+          h("p", { class: "ov-prof-meta", text: "Root " + ((acc.roots || []).join(", ") || "-") + " · Timezone " + (acc.timezone || "UTC") + " · Rev " + (acc.revision || "-") }),
           h("div", { class: "ov-prof-stats" }, [
             stat(countOf("agent"), "agent", "agents"),
             stat(countOf("binding"), "channel", "channels"),

@@ -18,7 +18,6 @@ pub struct Snapshot {
     pub policy_revision: Revision,
     pub timezone: String,
     pub model: String,
-    pub root: AgentId,
     pub agents: BTreeMap<AgentId, Agent>,
     pub bindings: BTreeMap<BindingId, Binding>,
     pub roles: BTreeMap<String, Scopes>,
@@ -27,6 +26,8 @@ pub struct Snapshot {
     pub super_admins: BTreeSet<PrincipalId>,
     pub policy: Policy,
     pub secrets: Vec<SecretName>,
+    /// Optional profile-root `guard.yaml` text pinned inside the revision bundle.
+    pub guard_yaml: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -61,6 +62,8 @@ pub const AUTO_DEFER_THRESHOLD: usize = 16;
 
 #[derive(Clone, Debug)]
 pub struct Agent {
+    /// Profile-relative agent directory path (e.g. `agents/proxy` in v2 or `agents/main/agents/proxy` in v1).
+    pub dir: String,
     pub description: String,
     /// Declared explicitly in this `AGENT.md`; not inherited from parent and empty by default.
     pub builtin: BTreeSet<Builtin>,
@@ -78,6 +81,8 @@ pub struct Agent {
     pub memory_seeds: Vec<MemorySeed>,
     /// Owned solely by the declaring agent (not inherited).
     pub triggers: Vec<Trigger>,
+    /// Optional agent-local `guard.yaml` text pinned inside the revision bundle (not inherited).
+    pub guard_yaml: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -221,6 +226,19 @@ impl ApprovalRoute {
 }
 
 impl Snapshot {
+    /// Top-level agents (`parent.is_none()`) in canonical sorted order.
+    pub fn roots(&self) -> Vec<&AgentId> {
+        self.agents
+            .iter()
+            .filter_map(|(id, agent)| agent.parent.is_none().then_some(id))
+            .collect()
+    }
+
+    /// Resolves an agent by its profile-relative source directory (`Agent.dir`).
+    pub fn agent_by_dir(&self, dir: &str) -> Option<(&AgentId, &Agent)> {
+        self.agents.iter().find(|(_, agent)| agent.dir == dir)
+    }
+
     pub fn is_super_admin(&self, principal: &PrincipalId) -> bool {
         self.super_admins.contains(principal)
     }

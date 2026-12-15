@@ -147,7 +147,7 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
         provider_hosts,
     );
     let auth: Arc<dyn AuthResolver> = Arc::new(auth_engine.clone());
-    let (host_knowledge, host_guard) = match deps.settings.profiles.as_deref() {
+    let host_knowledge = match deps.settings.profiles.as_deref() {
         Some(profiles_root) => {
             let cache_root = deps
                 .settings
@@ -157,21 +157,18 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
                 .unwrap_or_else(|| {
                     std::env::temp_dir().join(format!("bot-knowledge-{}", std::process::id()))
                 });
-            let kb = HostKnowledge::load(profiles_root, &cache_root, deps.registry.as_ref())?
-                .map(|k| Arc::new(k) as Arc<dyn bot_core::knowledge::KnowledgePort>);
-            let gd = match HostGuard::load(profiles_root, deps.registry.as_ref())? {
-                Some(g) => {
-                    let problems = g.validate_models(&deps.host.catalog.models);
-                    if !problems.is_empty() {
-                        return Err(problems.join("; "));
-                    }
-                    Some(Arc::new(g) as Arc<dyn bot_core::guard::GuardPort>)
-                }
-                None => None,
-            };
-            (kb, gd)
+            HostKnowledge::load(profiles_root, &cache_root, deps.registry.as_ref())?
+                .map(|k| Arc::new(k) as Arc<dyn bot_core::knowledge::KnowledgePort>)
         }
-        None => (None, None),
+        None => None,
+    };
+    let host_guard = {
+        let g = HostGuard::load(deps.registry.clone())?;
+        let problems = g.validate_models(&deps.host.catalog.models);
+        if !problems.is_empty() {
+            return Err(problems.join("; "));
+        }
+        Some(Arc::new(g) as Arc<dyn bot_core::guard::GuardPort>)
     };
     let tools = tools::build(ToolDeps {
         host: &deps.host,

@@ -4,7 +4,7 @@ English | [한국어](ko/first-tool.md)
 
 Skills can run on instructions (`SKILL.md`) alone, or attach tools (`tools.yaml`) backed by an external MCP server. Tool code lives outside the profile directory as a standalone MCP stdio server; the profile holds only declarations and permission caps.
 
-`bot add tool` creates or appends entries in `tools.yaml` and never edits `profile.yaml` or `host.json` automatically. This guide wires a minimal read-only tool, validates it, and extends it into an approval-gated write tool. For a complete reference, see [`demo-agenda`](../examples/servers/demo-agenda/bin/server) and [`examples/profiles/personal/agents/main/skills/agenda/tools.yaml`](../examples/profiles/personal/agents/main/skills/agenda/tools.yaml).
+`bot add tool` creates or appends entries in `tools.yaml` and never edits `profile.yaml` or `host.json` automatically. This guide wires a minimal read-only tool, validates it, and extends it into an approval-gated write tool. For a complete reference, see [`demo-agenda`](../examples/servers/demo-agenda/bin/server) and [`examples/profiles/personal/skills/agenda/tools.yaml`](../examples/profiles/personal/skills/agenda/tools.yaml).
 
 ## Four-Part Checklist
 
@@ -160,7 +160,7 @@ bot add tool notes.save --class write --dir ./my-bot/profiles/my-bot
 1. **Implement the tool:** Add `save` to `TOOLS` and `tools/call` in your server, and align `input` in `tools.yaml` with its `inputSchema`.
 2. **Choose the approval rule:**
    - **`class: write` + `policy.approve`:** Add `notes.save` to `roles` and `policy.scopes`. Listing `policy.approve: [notes.save]` requires a human approval card before every call; omitting it lets authorized members run directly.
-   - **`class: irreversible`:** Always requires human approval even when omitted from `policy.approve` (like `agenda.delete` in [`examples/profiles/personal/agents/main/skills/agenda/tools.yaml`](../examples/profiles/personal/agents/main/skills/agenda/tools.yaml)).
+   - **`class: irreversible`:** Always requires human approval even when omitted from `policy.approve` (like `agenda.delete` in [`examples/profiles/personal/skills/agenda/tools.yaml`](../examples/profiles/personal/skills/agenda/tools.yaml)).
 3. **Multi-step writes:** If the tool performs multiple external writes that must not duplicate after a crash, declare `effects: true` and use the `effect.request`/`effect.status` callbacks ([plugins.md](plugins.md#optional-callbacks-for-multi-step-writes)).
 4. **Re-validate and activate:** Run `bot validate`, then publish to a running deployment with `bot serve --role all --activate`. Any change to server code changes its install revision, invalidating old approval cards.
 

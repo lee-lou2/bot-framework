@@ -25,7 +25,7 @@ fn profiles_needing_a_secret(dir: &Path) -> PathBuf {
         text.replacen("secrets: []", "secrets: [calendar-writer]", 1),
     )
     .unwrap();
-    let tools = copy.join("personal/agents/main/skills/agenda/tools.yaml");
+    let tools = copy.join("personal/skills/agenda/tools.yaml");
     let text = std::fs::read_to_string(&tools).unwrap();
     let (list, delete) = text
         .split_once("  - id: delete")

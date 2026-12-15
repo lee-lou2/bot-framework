@@ -53,6 +53,7 @@ fn make_snapshot(tool_count: usize, exposure: ToolExposure) -> Snapshot {
         tools,
     };
     let agent = Agent {
+        dir: "agents/main".into(),
         description: String::new(),
         parent: None,
         model: "assistant".into(),
@@ -65,6 +66,7 @@ fn make_snapshot(tool_count: usize, exposure: ToolExposure) -> Snapshot {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: exposure,
+        guard_yaml: None,
     };
     Snapshot {
         id: ProfileId("p".into()),
@@ -72,7 +74,6 @@ fn make_snapshot(tool_count: usize, exposure: ToolExposure) -> Snapshot {
         policy_revision: Revision("p1".into()),
         timezone: "UTC".into(),
         model: "assistant".into(),
-        root: AgentId("main".into()),
         agents: BTreeMap::from([(AgentId("main".into()), agent)]),
         bindings: BTreeMap::new(),
         roles: BTreeMap::new(),
@@ -84,6 +85,7 @@ fn make_snapshot(tool_count: usize, exposure: ToolExposure) -> Snapshot {
             approve: BTreeSet::new(),
         },
         secrets: vec![],
+        guard_yaml: None,
     }
 }
 

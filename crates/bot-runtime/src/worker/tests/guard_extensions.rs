@@ -7,7 +7,7 @@ use bot_core::{
         GuardCheckResult, GuardEvidence, GuardPort, GuardScrub, GuardVerdict, InputRouteHit,
         ReviewerDecision, ReviewerPlan,
     },
-    id::{AgentId, ProfileId},
+    id::{AgentId, ProfileId, Revision},
     trace::{Val, key},
 };
 use serde_json::Value;
@@ -29,13 +29,19 @@ struct InputAndReviewerGuard {
 }
 
 impl GuardPort for InputAndReviewerGuard {
-    fn enabled(&self, _: &ProfileId, _: &AgentId) -> bool {
+    fn enabled(&self, _: &ProfileId, _: &Revision, _: &AgentId) -> bool {
         true
     }
-    fn check_input(&self, _: &ProfileId, _: &AgentId, _: &str) -> Option<InputRouteHit> {
+    fn check_input(
+        &self,
+        _: &ProfileId,
+        _: &Revision,
+        _: &AgentId,
+        _: &str,
+    ) -> Option<InputRouteHit> {
         self.route_hit.clone()
     }
-    fn scrub(&self, _: &ProfileId, _: &AgentId, raw: &str) -> GuardScrub {
+    fn scrub(&self, _: &ProfileId, _: &Revision, _: &AgentId, raw: &str) -> GuardScrub {
         GuardScrub {
             text: raw.to_owned(),
             applied_codes: Vec::new(),
@@ -44,6 +50,7 @@ impl GuardPort for InputAndReviewerGuard {
     fn check_draft(
         &self,
         _: &ProfileId,
+        _: &Revision,
         _: &AgentId,
         text: &str,
         _: &GuardEvidence,
@@ -60,12 +67,20 @@ impl GuardPort for InputAndReviewerGuard {
             repair_prompt: String::new(),
         }
     }
-    fn salvage(&self, _: &ProfileId, _: &AgentId, _: &str, _: &GuardEvidence) -> Option<String> {
+    fn salvage(
+        &self,
+        _: &ProfileId,
+        _: &Revision,
+        _: &AgentId,
+        _: &str,
+        _: &GuardEvidence,
+    ) -> Option<String> {
         None
     }
     fn reviewer_plan(
         &self,
         _: &ProfileId,
+        _: &Revision,
         _: &AgentId,
         _: &str,
         _: &GuardEvidence,
@@ -80,6 +95,7 @@ impl GuardPort for InputAndReviewerGuard {
     fn parse_reviewer_reply(
         &self,
         _: &ProfileId,
+        _: &Revision,
         _: &AgentId,
         _: &str,
     ) -> Option<ReviewerDecision> {
@@ -88,6 +104,7 @@ impl GuardPort for InputAndReviewerGuard {
     fn check_pre_send(
         &self,
         _: &ProfileId,
+        _: &Revision,
         _: &AgentId,
         text: &str,
         _: &GuardEvidence,

@@ -7,13 +7,10 @@ use bot_broker::{
 };
 use bot_profile::{
     Limits,
-    locate::{Located, parse_tools_yaml, read_env_yaml},
+    locate::{Located, parse_tools_yaml},
 };
 use serde_json::Value;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+use std::{collections::BTreeSet, time::Duration};
 
 const WALL_LIMIT: Duration = Duration::from_secs(30);
 
@@ -45,23 +42,11 @@ fn declared_non_secret_env(located: &Located) -> Vec<(String, String)> {
     if wanted.is_empty() {
         return Vec::new();
     }
-    let mut merged: BTreeMap<String, String> = BTreeMap::new();
-    let mut dirs = vec![located.profile_dir.clone()];
-    // Walk any `agents/<name>` prefixes above the skill directory so agent-level env.yaml applies too.
-    let mut cur = located.profile_dir.clone();
-    let parts: Vec<&str> = located.skill.split('/').collect();
-    let mut i = 0;
-    while i + 1 < parts.len() && parts[i] == "agents" {
-        cur = cur.join("agents").join(parts[i + 1]);
-        dirs.push(cur.clone());
-        i += 2;
-    }
-    for dir in dirs {
-        merged.extend(read_env_yaml(&dir.join("env.yaml"), &limits));
-    }
-    merged
-        .into_iter()
-        .filter(|(k, _)| wanted.contains(k))
+    located
+        .env
+        .iter()
+        .filter(|(k, _)| wanted.contains(k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
         .collect()
 }
 

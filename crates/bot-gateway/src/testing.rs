@@ -36,6 +36,7 @@ pub struct Fixture {
 pub fn profile(id: &str) -> Fixture {
     let main = AgentId("main".into());
     let agent = Agent {
+        dir: "agents/main".into(),
         description: String::new(),
         builtin: BTreeSet::new(),
         parent: None,
@@ -48,6 +49,7 @@ pub fn profile(id: &str) -> Fixture {
         memory_seeds: Vec::new(),
         triggers: Vec::new(),
         tool_exposure: Default::default(),
+        guard_yaml: None,
     };
     Fixture {
         snapshot: Snapshot {
@@ -56,7 +58,6 @@ pub fn profile(id: &str) -> Fixture {
             policy_revision: Revision(format!("{id}-p1")),
             timezone: "UTC".into(),
             model: "assistant".into(),
-            root: main.clone(),
             agents: BTreeMap::from([(main, agent)]),
             bindings: BTreeMap::new(),
             roles: BTreeMap::new(),
@@ -68,6 +69,7 @@ pub fn profile(id: &str) -> Fixture {
                 approve: BTreeSet::new(),
             },
             secrets: Vec::new(),
+            guard_yaml: None,
         },
     }
 }
@@ -105,12 +107,21 @@ impl Fixture {
     }
 
     pub fn agent(mut self, id: &str, scopes: &[&str]) -> Self {
+        let root_id = self
+            .snapshot
+            .roots()
+            .into_iter()
+            .next()
+            .expect("root agent must exist")
+            .clone();
         let mut agent = self
             .snapshot
             .agents
-            .get(&self.snapshot.root)
+            .get(&root_id)
             .expect("root agent must exist")
             .clone();
+        agent.dir = format!("agents/{}", id.replace('/', "/agents/"));
+        agent.parent = AgentId(id.into()).parent();
         agent.scopes = scopes.iter().map(|s| s.to_string()).collect();
         agent.triggers = Vec::new();
         self.snapshot.agents.insert(AgentId(id.into()), agent);

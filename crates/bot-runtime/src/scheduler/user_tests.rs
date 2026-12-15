@@ -242,6 +242,7 @@ impl UserSchedules for FakeUsers {
 
 pub(super) fn snapshot(members: &[&str], with_binding: bool) -> Arc<Snapshot> {
     let main = Agent {
+        dir: "agents/main".into(),
         description: String::new(),
         builtin: BTreeSet::new(),
         parent: None,
@@ -254,6 +255,7 @@ pub(super) fn snapshot(members: &[&str], with_binding: bool) -> Arc<Snapshot> {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        guard_yaml: None,
     };
     Arc::new(Snapshot {
         id: ProfileId("personal".into()),
@@ -261,7 +263,6 @@ pub(super) fn snapshot(members: &[&str], with_binding: bool) -> Arc<Snapshot> {
         policy_revision: Revision("p1".into()),
         timezone: "Asia/Seoul".into(),
         model: "assistant".into(),
-        root: AgentId("main".into()),
         agents: BTreeMap::from([(AgentId("main".into()), main)]),
         bindings: if with_binding {
             BTreeMap::from([(
@@ -293,6 +294,7 @@ pub(super) fn snapshot(members: &[&str], with_binding: bool) -> Arc<Snapshot> {
             approve: BTreeSet::new(),
         },
         secrets: vec![],
+        guard_yaml: None,
     })
 }
 

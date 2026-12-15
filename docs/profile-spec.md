@@ -6,23 +6,26 @@ English | [한국어](ko/profile-spec.md)
 
 ```text
 profiles/personal/
-  profile.yaml
+  profile.yaml          # version: 2 (flat multi-root layout; version: 1 remains frozen for legacy bundles)
   rules.md
+  env.yaml              # optional shared non-secret env (v2)
   guard.yaml
   knowledge/{knowledge.yaml,GUIDE.md}
-  skills/
-  agents/main/
-    AGENT.md
-    env.yaml
-    triggers.yaml
-    guard.yaml
-    memory/
-    knowledge/
-    skills/agenda/{SKILL.md,tools.yaml[,tools.lock.yaml]}
-    agents/research/AGENT.md
+  skills/agenda/{SKILL.md,tools.yaml[,tools.lock.yaml]}
+  agents/
+    main/
+      AGENT.md
+      env.yaml
+      triggers.yaml
+      guard.yaml
+      memory/
+      knowledge/
+      skills/
+    research/
+      AGENT.md          # front matter: `parent: main` -> agent ID `main/research`
 ```
 
-`profile.yaml` and each `AGENT.md` are required; every skill requires `SKILL.md`; everything else is optional. Each profile has one root agent, and agents delegate only to direct children. Agent IDs are lineage paths (`main/research`); tool IDs are `<skill>.<tool>` (`agenda.list`). Each segment is kebab-case, max 63 chars: `^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`.
+`profile.yaml` and each `AGENT.md` are required; every skill requires `SKILL.md`; everything else is optional. In `version: 2`, all agents live directly under `agents/<name>/` (no nested `agents/` directories), multiple root agents are allowed (every root must be reachable via a binding or trigger; otherwise `orphan-root`), and delegated children declare `parent: <parent-folder>` in `AGENT.md` front matter (`parent` in `agent.schema.json`). Frozen `version: 1` profiles keep the legacy single-root nested `agents/<parent>/agents/<child>/` layout for existing profiles and historical DB bundle restores. Agents delegate only to direct children. Agent IDs are lineage paths (`main/research` for children, `enduser` for independent roots); tool IDs are `<skill>.<tool>` (`agenda.list`). Each segment is kebab-case, max 63 chars: `^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`.
 
 ## Minimal Profile
 
@@ -47,7 +50,7 @@ Summarize the user's tasks for today concisely in English.
 
 | `profile.yaml` field | Requirement / default |
 |---|---|
-| `version`, `id`, `model` | Required. `version` is `1`; `id` matches folder name; `model` is a host-allowed model alias. |
+| `version`, `id`, `model` | Required. `version` is `2` (flat multi-root, recommended) or `1` (frozen legacy nested); `id` matches folder name; `model` is a host-allowed model alias. |
 | `roles`, `members`, `bindings` | Required. Unregistered principals and entrances are rejected. |
 | `timezone`, `secrets`, `super_admins` | Defaults: `UTC`, `[]`, `[]` (non-empty `super_admins` folds into the policy revision). |
 | `policy.scopes`, `policy.agents`, `policy.approve` | Defaults: union of role scopes, inherited parent cap, `[]`. |
@@ -133,7 +136,7 @@ policy:
 ```
 
 - **Bindings:** Map an external entrance to one agent: CLI (`adapter: cli`, `account`), Slack channel (`adapter: slack`, `workspace`, `channel`, optional `events`), Slack all invited channels (`adapter: slack`, `workspace`, `channels: true`, optional `events: [mention]`), Slack DM (`adapter: slack`, `workspace`, `dm: true`, optional `events: [dm]`), Telegram 1:1 DM (`adapter: telegram`, `bot`, `dm: true`), Telegram groups (`adapter: telegram`, `bot`, `groups: true`), webhook HTTP (`adapter: http`, `endpoint`), or OpenAI-compatible HTTP (adds `model` and optional `approvers`). No entrance may be bound twice across active profiles.
-- **Inheritance:** Instructions concatenate `rules.md` -> root `AGENT.md` -> ... -> current `AGENT.md`. An agent sees only its own and ancestors' `skills/` and `knowledge/`; skill name collisions along a visible path are rejected. Plain static `knowledge/*.md` recall reads up to 8 documents / 32 KiB per request with source citations (see [knowledge.md](knowledge.md) for declarative `knowledge/knowledge.yaml`). `AGENT.md` front matter accepts `model` (inherits parent or profile `model`), `description` (single line <= 200 chars, non-inherited, defaults to folder name), `builtin` (non-inherited), and `tool_exposure` (non-inherited, defaults to `direct`). `env.yaml` is a non-secret string map inherited top-down with child overrides and no shell expansion or host env inheritance.
+- **Inheritance:** In `version: 2`, shared resources live strictly at the profile root (`rules.md`, `skills/`, `knowledge/`, `guard.yaml`, optional `env.yaml`, and default `model`), while each agent directory holds only its own overrides—instructions concatenate `rules.md` -> current `AGENT.md`, and parent `AGENT.md`, `skills/`, `knowledge/`, `env.yaml`, and `model` are never inherited across delegation (`policy.agents` ceilings and memory lineage still follow the delegation tree). In frozen `version: 1`, instructions (`rules.md` -> ancestors -> self), `skills/`, legacy `knowledge/`, `env.yaml`, and `model` inherit top-down from parent agents. Skill name collisions among visible skills are rejected. Plain static `knowledge/*.md` recall reads up to 8 documents / 32 KiB per request with source citations (see [knowledge.md](knowledge.md) for declarative `knowledge/knowledge.yaml`). `AGENT.md` front matter accepts `parent` (v2 only: sibling folder name under `agents/`), `model` (falls back to profile `model` in v2, or parent/profile in v1), `description` (single line <= 200 chars, non-inherited, defaults to folder name), `builtin` (non-inherited), and `tool_exposure` (non-inherited, defaults to `direct`). `env.yaml` is a non-secret string map with no shell expansion or host env inheritance (agent values override profile `env.yaml` in v2).
 - **Memory seeds (`memory/`) & runtime memory:** Seeds bootstrap once per `(profile, agent, relative path, content hash)`. Front matter requires `owner` (a profile member); `visibility` defaults to `private` (`profile` for shared). Recall filters by profile, agent, and requester visibility (`private` only in the owner's DM/CLI; channels, HTTP, and schedules see `profile` only) and marks recalled entries as untrusted reference input. Child delegation preserves requester and conversation kind. Starter templates (`bot init`) and the `personal`/`team` examples include `memory.search`, `memory.save`, and `memory.forget` by default ([plugins.md](plugins.md)). Runtime memories pin `owner` to the authenticated principal; only the owner may supersede/delete private entries or approve sharing to `profile`.
 
 ## Skills, Tools, and Triggers
@@ -343,7 +346,7 @@ Before opening any role (initial publish, joining the active set, or `--activate
 
 ### `bot-profile` Validation Rules
 
-- **Filesystem & limits:** Only profile folders directly under `BOT_PROFILES` (root itself may be a symlink). Rejects symlinks, hardlinks, sockets, FIFOs, devices, non-UTF-8, control/bidi characters, and case-only name collisions. Allowed names: profile (`profile.yaml`, `rules.md`, `guard.yaml`, `agents`, `knowledge`, `skills`), agent (`AGENT.md`, `env.yaml`, `triggers.yaml`, `guard.yaml`, `memory`, `knowledge`, `skills`, `agents`), skill (`SKILL.md`, `tools.yaml`, `tools.lock.yaml`), `knowledge/` (`.md`, `.txt`, or `.md`/`.txt`/`.yaml`/`.yml`/`.json`/`.jsonl` when `knowledge.yaml` is present), `memory/` (`.md`). Ignores `.git`, `.DS_Store`, `.gitkeep`. Limits: 64 profiles, 2,000 files & 16 MiB per profile, 1 MiB per file (256 KiB YAML), depth 24, 128 agents, 8 agent levels, 64 KiB visible skill bodies per agent.
+- **Filesystem & limits:** Only profile folders directly under `BOT_PROFILES` (root itself may be a symlink). Rejects symlinks, hardlinks, sockets, FIFOs, devices, non-UTF-8, control/bidi characters, and case-only name collisions. Allowed names: profile (`profile.yaml`, `rules.md`, `guard.yaml`, `agents`, `knowledge`, `skills`, plus `env.yaml` in `version: 2`), agent (`AGENT.md`, `env.yaml`, `triggers.yaml`, `guard.yaml`, `memory`, `knowledge`, `skills`, plus nested `agents` in `version: 1` only), skill (`SKILL.md`, `tools.yaml`, `tools.lock.yaml`), `knowledge/` (`.md`, `.txt`, or `.md`/`.txt`/`.yaml`/`.yml`/`.json`/`.jsonl` when `knowledge.yaml` is present), `memory/` (`.md`). Ignores `.git`, `.DS_Store`, `.gitkeep`. Limits: 64 profiles, 2,000 files & 16 MiB per profile, 1 MiB per file (256 KiB YAML), depth 24, 128 agents, 8 agent levels, 64 KiB visible skill bodies per agent.
 - **YAML & cron:** YAML 1.2 core schema (`yes/no/on/off` are strings); rejects anchors, aliases, tags, multi-doc, duplicate/complex keys, `Inf`/`NaN`, nesting > 32, or > 20,000 entries. `bot_core::cron::Cron` accepts 5-field cron, `@hourly`/`@daily`/`@midnight`/`@weekly`/`@monthly`/`@yearly`/`@annually`, and `?` in day-of-month/week. Tool `input` uses the restricted JSON Schema vocabulary and portable Rust regex `pattern` rules in [plugins.md](plugins.md).
 
 | `SKILL.md` error code | Cause |

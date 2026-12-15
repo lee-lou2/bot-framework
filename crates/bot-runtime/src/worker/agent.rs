@@ -114,17 +114,18 @@ impl Worker {
         }
         if let Some(guard) = &self.guard {
             let user_text = context::raw_user_text(ctx);
-            if let Some(hit) = guard.check_input(&attempt.profile, &ctx.agent, &user_text) {
+            let rev = &ctx.work.revision;
+            if let Some(hit) = guard.check_input(&attempt.profile, rev, &ctx.agent, &user_text) {
                 let started = now_nano();
                 let scrubbed = guard
-                    .scrub(&attempt.profile, &ctx.agent, &hit.response)
+                    .scrub(&attempt.profile, rev, &ctx.agent, &hit.response)
                     .text;
                 let ev = bot_core::guard::GuardEvidence {
                     user_messages: vec![user_text],
                     ..Default::default()
                 };
                 if let bot_core::guard::GuardVerdict::Allow(clean) =
-                    guard.check_pre_send(&attempt.profile, &ctx.agent, &scrubbed, &ev)
+                    guard.check_pre_send(&attempt.profile, rev, &ctx.agent, &scrubbed, &ev)
                 {
                     let rec = span
                         .child("guard", "l1", "worker.guard")

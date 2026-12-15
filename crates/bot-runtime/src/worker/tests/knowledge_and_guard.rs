@@ -8,7 +8,7 @@ use crate::{
 use bot_core::{
     command::Failure,
     guard::{GuardCheckResult, GuardEvidence, GuardPort, GuardScrub, GuardVerdict},
-    id::{AgentId, ProfileId},
+    id::{AgentId, ProfileId, Revision},
     knowledge::{KnowledgeContext, KnowledgePort, KnowledgeReadReq, KnowledgeSearchReq},
     port::Error,
     trace::{Val, key},
@@ -56,11 +56,11 @@ struct RecordingGuard {
 }
 
 impl GuardPort for RecordingGuard {
-    fn enabled(&self, _: &ProfileId, _: &AgentId) -> bool {
+    fn enabled(&self, _: &ProfileId, _: &Revision, _: &AgentId) -> bool {
         true
     }
 
-    fn scrub(&self, _: &ProfileId, _: &AgentId, raw: &str) -> GuardScrub {
+    fn scrub(&self, _: &ProfileId, _: &Revision, _: &AgentId, raw: &str) -> GuardScrub {
         GuardScrub {
             text: raw.replace("**", ""),
             applied_codes: vec![],
@@ -70,6 +70,7 @@ impl GuardPort for RecordingGuard {
     fn check_draft(
         &self,
         _: &ProfileId,
+        _: &Revision,
         _: &AgentId,
         text: &str,
         evidence: &GuardEvidence,
@@ -99,13 +100,21 @@ impl GuardPort for RecordingGuard {
         }
     }
 
-    fn salvage(&self, _: &ProfileId, _: &AgentId, _: &str, _: &GuardEvidence) -> Option<String> {
+    fn salvage(
+        &self,
+        _: &ProfileId,
+        _: &Revision,
+        _: &AgentId,
+        _: &str,
+        _: &GuardEvidence,
+    ) -> Option<String> {
         self.salvage_output.clone()
     }
 
     fn check_pre_send(
         &self,
         _: &ProfileId,
+        _: &Revision,
         _: &AgentId,
         text: &str,
         _: &GuardEvidence,

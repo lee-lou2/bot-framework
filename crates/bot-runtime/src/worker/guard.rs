@@ -269,16 +269,17 @@ impl Worker {
             return raw_text;
         };
         let profile = &ctx.attempt.profile;
+        let rev = &ctx.work.revision;
         let agent = &ctx.agent;
-        if !guard.enabled(profile, agent) {
+        if !guard.enabled(profile, rev, agent) {
             return raw_text;
         }
         let started = now_nano();
         let evidence = build_evidence(ctx, assembled, exchanges);
 
         // 1. Deterministic pre-verify scrub + first-pass L1 check.
-        let mut candidate = guard.scrub(profile, agent, &raw_text).text;
-        let mut report = guard.check_draft(profile, agent, &candidate, &evidence);
+        let mut candidate = guard.scrub(profile, rev, agent, &raw_text).text;
+        let mut report = guard.check_draft(profile, rev, agent, &candidate, &evidence);
         let mut rewrote = false;
         let mut reviewer_revised = false;
 
@@ -300,16 +301,22 @@ impl Worker {
                 .await
         {
             rewrote = true;
-            candidate = guard.scrub(profile, agent, &revised).text;
-            report = guard.check_draft(profile, agent, &candidate, &evidence);
+            candidate = guard.scrub(profile, rev, agent, &revised).text;
+            report = guard.check_draft(profile, rev, agent, &candidate, &evidence);
         }
 
         // 3. Optional cross-family L2 reviewer when L1 passes; any revision re-enters the unified L1 check.
         if report.ok
             && let Some(model) = runner
             && !control.stopped()
-            && let Some(plan) =
-                guard.reviewer_plan(profile, agent, &candidate, &evidence, !exchanges.is_empty())
+            && let Some(plan) = guard.reviewer_plan(
+                profile,
+                rev,
+                agent,
+                &candidate,
+                &evidence,
+                !exchanges.is_empty(),
+            )
             && let Some(rev_runner) = self.deps.models.runner(profile, &plan.model)
             && rev_runner.kind() == RunnerKind::Step
         {
@@ -337,7 +344,7 @@ impl Worker {
             match rev_runner.step(rev_req).await {
                 Ok(ModelStep::Final { text: rev_text, .. }) => {
                     if let Some(ReviewerDecision::Revise { issues, fix_hint }) =
-                        guard.parse_reviewer_reply(profile, agent, &rev_text)
+                        guard.parse_reviewer_reply(profile, rev, agent, &rev_text)
                     {
                         let issue_tag = if issues.is_empty() {
                             "reviewer_fix".to_owned()
@@ -354,8 +361,9 @@ impl Worker {
                             )
                             .await
                         {
-                            let scrubbed = guard.scrub(profile, agent, &revised).text;
-                            let recheck = guard.check_draft(profile, agent, &scrubbed, &evidence);
+                            let scrubbed = guard.scrub(profile, rev, agent, &revised).text;
+                            let recheck =
+                                guard.check_draft(profile, rev, agent, &scrubbed, &evidence);
                             if recheck.ok || !recheck.has_hard_violation {
                                 candidate = scrubbed;
                                 report = recheck;
@@ -386,14 +394,14 @@ impl Worker {
         // 4. Structure-preserving sentence salvage ONLY when zero hard violations remain.
         if !report.ok
             && !report.has_hard_violation
-            && let Some(salvaged) = guard.salvage(profile, agent, &candidate, &evidence)
+            && let Some(salvaged) = guard.salvage(profile, rev, agent, &candidate, &evidence)
         {
             candidate = salvaged;
         }
 
         // 5. Final fail-closed pre-send gate.
         let (final_text, outcome, codes) =
-            match guard.check_pre_send(profile, agent, &candidate, &evidence) {
+            match guard.check_pre_send(profile, rev, agent, &candidate, &evidence) {
                 GuardVerdict::Allow(clean) => {
                     let tag = if reviewer_revised {
                         "reviewer_revised_ok"

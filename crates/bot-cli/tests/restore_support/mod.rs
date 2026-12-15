@@ -245,7 +245,7 @@ pub fn decide(admin: &(String, String), card: &Value, allow: bool) -> (u16, Stri
 /// Removes one agenda tool (and clears triggers if `list` is removed) while leaving policy unchanged.
 pub fn tool_revoked(tool: &'static str) -> impl FnOnce(&Path) {
     move |personal: &Path| {
-        let file = personal.join("agents/main/skills/agenda/tools.yaml");
+        let file = personal.join("skills/agenda/tools.yaml");
         let text = std::fs::read_to_string(&file).unwrap();
         let (head, rest) = text.split_once("  - id: list\n").unwrap();
         let (list, delete) = rest.split_once("  - id: delete\n").unwrap();

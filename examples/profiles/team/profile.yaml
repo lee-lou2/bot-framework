@@ -1,6 +1,6 @@
 # Team profile template: team lead (main) with developer, designer, pm, and ops sub-agents.
 # See docs/team-template.md for steps to adapt this profile to your team.
-version: 1
+version: 2
 id: team                      # Must match the folder name (lowercase, digits, hyphens)
 timezone: Asia/Seoul          # IANA timezone used for cron triggers and chat schedules
 model: assistant              # Model alias allowed by the host (the built-in demo host allows `assistant` for `team`)

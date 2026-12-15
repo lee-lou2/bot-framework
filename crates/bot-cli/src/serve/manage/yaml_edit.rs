@@ -1,5 +1,9 @@
 //! Transactional disk edits (`DiskTxn`) and deterministic YAML, SKILL.md, and host.json helpers.
-use bot_core::{canon::json_quote, id::is_name};
+use bot_core::{
+    canon::json_quote,
+    id::{AgentId, is_name},
+    profile::Snapshot,
+};
 use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -177,45 +181,33 @@ impl Drop for DiskTxn {
     }
 }
 
-pub(super) fn agent_rel_dir(agent: Option<&str>) -> Result<PathBuf, String> {
-    let Some(agent) = agent else {
-        return Ok(PathBuf::new());
-    };
-    let mut out = PathBuf::new();
-    for segment in agent.split('/') {
-        if !is_name(segment) {
-            return Err(format!("invalid agent path: {agent}"));
-        }
-        out.push("agents");
-        out.push(segment);
-    }
-    Ok(out)
-}
-
-pub(super) fn skill_rel_dir(agent: Option<&str>, name: &str) -> Result<PathBuf, String> {
+pub(super) fn skill_rel_dir(
+    snapshot: &Snapshot,
+    agent: Option<&str>,
+    name: &str,
+) -> Result<PathBuf, String> {
     if !is_name(name) {
         return Err(format!(
             "skill name must start with a lowercase letter and use only lowercase letters, digits, and hyphens (max 63 chars): {name}"
         ));
     }
-    Ok(agent_rel_dir(agent)?.join("skills").join(name))
+    let base = match agent {
+        None => PathBuf::new(),
+        Some(id) => {
+            let entry = snapshot
+                .agents
+                .get(&AgentId(id.to_owned()))
+                .ok_or_else(|| format!("invalid agent path: {id}"))?;
+            PathBuf::from(&entry.dir)
+        }
+    };
+    Ok(base.join("skills").join(name))
 }
 
-pub(super) fn agent_of_skill_path(rel_path: &str) -> Option<String> {
+pub(super) fn agent_of_skill_path(snapshot: &Snapshot, rel_path: &str) -> Option<String> {
     let prefix = rel_path.strip_suffix("/SKILL.md")?;
-    let (head, _) = prefix.rsplit_once("/skills/")?;
-    let parts: Vec<&str> = head.split('/').collect();
-    if !parts.len().is_multiple_of(2) {
-        return None;
-    }
-    let mut segments = Vec::new();
-    for pair in parts.chunks(2) {
-        if pair[0] != "agents" {
-            return None;
-        }
-        segments.push(pair[1]);
-    }
-    (!segments.is_empty()).then(|| segments.join("/"))
+    let (dir, _) = prefix.rsplit_once("/skills/")?;
+    snapshot.agent_by_dir(dir).map(|(id, _)| id.0.clone())
 }
 
 /// Double-quoted YAML string escaping control and line-separator characters for strict YAML 1.2.
@@ -396,8 +388,7 @@ fn remove_strings(arr: &mut Vec<Value>, drop_set: &BTreeSet<String>) {
 pub(super) fn profile_add_scopes_and_secrets(
     doc: &mut Value,
     roles: &[String],
-    agent: Option<&str>,
-    root_agent: &str,
+    target_agent: &str,
     scopes: &[String],
     secrets: &[String],
 ) -> Result<(), String> {
@@ -420,17 +411,7 @@ pub(super) fn profile_add_scopes_and_secrets(
                 push_unique_strings(cap, scopes);
             }
             if let Some(agents) = policy.get_mut("agents").and_then(Value::as_object_mut) {
-                let target = agent.unwrap_or(root_agent);
-                let mut lineage = Vec::new();
-                let mut acc = String::new();
-                for part in target.split('/') {
-                    if !acc.is_empty() {
-                        acc.push('/');
-                    }
-                    acc.push_str(part);
-                    lineage.push(acc.clone());
-                }
-                for ancestor in lineage {
+                for ancestor in AgentId(target_agent.to_owned()).lineage() {
                     if let Some(cap) = agents.get_mut(&ancestor).and_then(Value::as_array_mut) {
                         push_unique_strings(cap, scopes);
                     }
@@ -562,5 +543,24 @@ mod tests {
         assert_eq!(fs::read_to_string(&existing).unwrap(), "before");
         assert!(!created.exists());
         assert!(!dir.path().join("sub").exists());
+    }
+
+    #[test]
+    fn v2_flat_agent_dirs_round_trip_between_skill_path_and_lineage_id() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/profiles");
+        let set = bot_profile::load(&root, &bot_profile::HostCatalog::demo(), &Limits::default())
+            .unwrap();
+        let snap = set
+            .profile(&bot_core::id::ProfileId("team".into()))
+            .unwrap();
+        assert_eq!(
+            skill_rel_dir(snap, Some("main/developer"), "lint").unwrap(),
+            PathBuf::from("agents/developer/skills/lint")
+        );
+        assert_eq!(
+            agent_of_skill_path(snap, "agents/developer/skills/code-review/SKILL.md").as_deref(),
+            Some("main/developer")
+        );
+        assert_eq!(agent_of_skill_path(snap, "skills/agenda/SKILL.md"), None);
     }
 }

@@ -1,11 +1,10 @@
 //! Cross-file reference, conflict, trigger ordering, and private DM checks.
 use crate::{
     issue::Issues,
-    layout::agent_dir,
     model::{
         Agent, Binding, Built, ProfileParts, Source, Tool, Trigger, TriggerTarget, adapter_name,
     },
-    names,
+    names, topology,
 };
 use bot_core::{
     id::{AgentId, BindingId, PrincipalId},
@@ -20,6 +19,7 @@ type Agents = BTreeMap<AgentId, Agent>;
 
 pub fn resolve(built: &Built, issues: &mut Issues) {
     let (p, agents) = (&built.parts, &built.agents);
+    topology::verify(built, issues);
     let role_scopes: BTreeSet<String> = p.roles.values().flatten().cloned().collect();
     let mut universe = role_scopes.clone();
     for tool in agents.values().flat_map(Agent::tools) {
@@ -214,7 +214,7 @@ struct Candidate<'a> {
 fn triggers(p: &ProfileParts, agents: &Agents, issues: &mut Issues) {
     let mut groups: BTreeMap<String, Vec<Candidate>> = BTreeMap::new();
     for agent in agents.values() {
-        let file = format!("{}/triggers.yaml", agent_dir(&agent.id.0));
+        let file = format!("{}/triggers.yaml", agent.dir);
         for trigger in &agent.triggers {
             trigger_refs(p, agent, trigger, &file, issues);
             if let Some(group) = trigger.on.group() {

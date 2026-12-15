@@ -5,7 +5,7 @@ use crate::{
     layout::{AgentFiles, Layout, SkillFiles},
     limits::Limits,
     lock,
-    model::{ProfileParts, Skill, Trigger},
+    model::{ProfileParts, ProfileVersion, Skill, Trigger},
     names, profile,
     scan::Tree,
     schema::Schema,
@@ -25,7 +25,10 @@ use std::{
 
 pub struct ParsedAgent {
     pub id: AgentId,
+    pub dir: String,
     pub parent: Option<AgentId>,
+    /// Declared v2 `parent:` folder name from AGENT.md front matter (resolved in `topology::link`).
+    pub parent_name: Option<String>,
     pub model: Option<String>,
     pub description: Option<String>,
     /// Read-only built-in tools declared in this AGENT.md (not inherited).
@@ -38,11 +41,14 @@ pub struct ParsedAgent {
     pub knowledge: Vec<Document>,
     pub triggers: Vec<Trigger>,
     pub memory: Vec<MemorySeed>,
+    pub guard_yaml: Option<String>,
 }
 
 pub struct Parsed {
     pub profile: ProfileParts,
     pub rules: Option<String>,
+    pub env: BTreeMap<String, String>,
+    pub guard_yaml: Option<String>,
     pub knowledge: Vec<Document>,
     pub skills: Vec<Arc<Skill>>,
     /// Ordered parent-before-child.
@@ -122,35 +128,80 @@ fn trigger_schema_code(doc: &Value, pointer: &str) -> &'static str {
     "schema"
 }
 
+pub(crate) fn parse_profile(
+    tree: &Tree,
+    folder: Option<&str>,
+    limits: &Limits,
+    issues: &mut Issues,
+) -> Option<ProfileParts> {
+    if tree.file("profile.yaml").is_none() {
+        issues.error("missing-file", "profile.yaml", "profile.yaml is required");
+        return None;
+    }
+    yaml_of(tree, "profile.yaml", &bundled().profile, limits, issues)
+        .and_then(|v| profile::parse(&v, folder, limits, issues))
+}
+
+pub(crate) fn parse_agent_parent(
+    tree: &Tree,
+    agent_md: &str,
+    limits: &Limits,
+    issues: &mut Issues,
+) -> Option<Option<String>> {
+    let md = text_of(tree, agent_md, issues)?;
+    let mut found = Vec::new();
+    let parsed = frontmatter::parse(agent_md, md, &Kind::Agent, limits, &mut found);
+    issues.extend(found);
+    let parsed = parsed?;
+    let parent = parsed
+        .meta
+        .as_ref()
+        .and_then(|m| m.get("parent"))
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_owned());
+    Some(parent)
+}
+
 pub fn parse_all(
     tree: &Tree,
     layout: &Layout,
-    folder: Option<&str>,
+    profile: ProfileParts,
     limits: &Limits,
     issues: &mut Issues,
 ) -> Option<Parsed> {
     let before = issues.error_count();
-    let profile = yaml_of(tree, "profile.yaml", &bundled().profile, limits, issues)
-        .and_then(|v| profile::parse(&v, folder, limits, issues));
+    let version = profile.version;
     let rules = layout
         .rules
         .as_deref()
         .and_then(|p| text_of(tree, p, issues))
         .filter(|t| !t.trim().is_empty())
         .map(|t| t.trim_end().to_owned());
+    let env = layout
+        .env
+        .as_deref()
+        .map(|p| parse_env(tree, p, limits, issues))
+        .unwrap_or_default();
+    let guard_yaml = layout
+        .guard
+        .as_deref()
+        .and_then(|p| text_of(tree, p, issues))
+        .map(str::to_owned);
     let knowledge = docs(tree, &layout.knowledge, issues);
     let skills = skills(tree, &layout.skills, limits, issues);
     let agents: Vec<ParsedAgent> = layout
         .agents
         .iter()
-        .filter_map(|a| agent(tree, a, limits, issues))
+        .filter_map(|a| agent(tree, a, version, limits, issues))
         .collect();
     if issues.error_count() > before {
         return None;
     }
     Some(Parsed {
-        profile: profile?,
+        profile,
         rules,
+        env,
+        guard_yaml,
         knowledge,
         skills,
         agents,
@@ -307,6 +358,7 @@ pub(crate) fn skill(
 fn agent(
     tree: &Tree,
     files: &AgentFiles,
+    version: ProfileVersion,
     limits: &Limits,
     issues: &mut Issues,
 ) -> Option<ParsedAgent> {
@@ -328,6 +380,16 @@ fn agent(
         let text = parsed.meta.as_ref()?.get(name)?.as_str()?;
         Some(text.trim().to_owned())
     };
+    let parent_name = field("parent");
+    if version == ProfileVersion::V1 && parent_name.is_some() {
+        issues.error_at(
+            "parent-requires-v2",
+            &files.agent_md,
+            "front matter /parent",
+            "`parent` in AGENT.md front matter requires `version: 2` in profile.yaml",
+        );
+        return None;
+    }
     let model = field("model");
     let description = field("description");
     if description.as_deref() == Some("") {
@@ -371,8 +433,7 @@ fn agent(
     let env = files
         .env
         .as_deref()
-        .and_then(|p| Some((p, yaml_of(tree, p, &bundled().env, limits, issues)?)))
-        .map(|(path, value)| env_map(&value, path, limits, issues))
+        .map(|p| parse_env(tree, p, limits, issues))
         .unwrap_or_default();
     let triggers = files
         .triggers
@@ -380,8 +441,15 @@ fn agent(
         .and_then(|p| Some((p, triggers_yaml(tree, p, limits, issues)?)))
         .map(|(path, value)| triggers::parse(&value, path, limits, issues))
         .unwrap_or_default();
+    let guard_yaml = files
+        .guard
+        .as_deref()
+        .and_then(|p| text_of(tree, p, issues))
+        .map(str::to_owned);
     Some(ParsedAgent {
         part: parsed.body.trim().to_owned(),
+        dir: files.dir.clone(),
+        parent_name,
         model,
         description,
         builtin,
@@ -390,7 +458,8 @@ fn agent(
         skills: skills(tree, &files.skills, limits, issues),
         knowledge: docs(tree, &files.knowledge, issues),
         triggers,
-        memory: seeds(tree, &files.memory, &id, limits, issues),
+        memory: seeds(tree, &files.memory, &files.dir, limits, issues),
+        guard_yaml,
         parent: files.parent.clone().map(AgentId),
         id,
     })
@@ -406,12 +475,15 @@ const SECRETISH: &[&str] = &[
     "API_KEY",
 ];
 
-fn env_map(
-    value: &Value,
+pub(crate) fn parse_env(
+    tree: &Tree,
     path: &str,
     limits: &Limits,
     issues: &mut Issues,
 ) -> BTreeMap<String, String> {
+    let Some(value) = yaml_of(tree, path, &bundled().env, limits, issues) else {
+        return BTreeMap::new();
+    };
     let Some(map) = value.as_object() else {
         return BTreeMap::new();
     };
@@ -467,14 +539,14 @@ fn env_map(
 fn seeds(
     tree: &Tree,
     paths: &[String],
-    agent: &AgentId,
+    agent_dir: &str,
     limits: &Limits,
     issues: &mut Issues,
 ) -> Vec<MemorySeed> {
     if paths.len() > limits.max_memory_seeds {
         issues.error(
             "too-many",
-            &format!("agents/{}/memory", agent.0),
+            &format!("{agent_dir}/memory"),
             format!("Too many memory seeds (max {})", limits.max_memory_seeds),
         );
         return Vec::new();

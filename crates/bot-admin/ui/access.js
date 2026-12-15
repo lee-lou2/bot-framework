@@ -27,7 +27,8 @@
     const toolList = tools.filter((c) => has([c.name, c.agent, fact(c, "class"), fact(c, "scopes"), secretsOf(c).join(" ")].join(" "), q));
     const ext = toolList.filter(external);
 
-    out.push({ key: k("head"), sig: JSON.stringify([p, acc.revision, acc.policy_revision, acc.timezone, acc.model, acc.root]), build: () => ({ node: h("header", { class: "prof-h" }, [h("span", { class: "tile" }, [icon("profile", { size: 18 })]), h("div", null, [h("p", { class: "ovl", text: "Profile" }), h("h3", { text: p })]), h("p", { class: "prof-facts" }, ["Revision ", code(acc.revision), " · Policy rev ", code(acc.policy_revision), " · Timezone ", acc.timezone, " · Model ", code(acc.model), " · Root ", code(acc.root)])]) }) });
+    const roots = (acc.roots || []).join(", ") || "-";
+    out.push({ key: k("head"), sig: JSON.stringify([p, acc.revision, acc.policy_revision, acc.timezone, acc.model, roots]), build: () => ({ node: h("header", { class: "prof-h" }, [h("span", { class: "tile" }, [icon("profile", { size: 18 })]), h("div", null, [h("p", { class: "ovl", text: "Profile" }), h("h3", { text: p })]), h("p", { class: "prof-facts" }, ["Revision ", code(acc.revision), " · Policy rev ", code(acc.policy_revision), " · Timezone ", acc.timezone, " · Model ", code(acc.model), " · Roots ", code(roots)])]) }) });
 
     if (tab === "all" || tab === "people") {
       const rolesTbl = section("Roles & Scopes", roleKeys.length, D.table(["Role", "Scopes", "Members"], roleKeys.map((r) => [code(r), B.tags(roles[r], true), String(members.filter((m) => m.roles.indexOf(r) >= 0).length)]), { num: [2], narrow: [2], cls: "t-id", label: "Roles and scopes table", emptyTitle: q ? "No matching roles" : "No roles defined", emptyIcon: "agent" }));

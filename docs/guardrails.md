@@ -6,7 +6,7 @@ Optional `guard.yaml` files at profile or agent scope enable a deterministic, do
 
 ## Activation and Dual-Point Worker Loop
 
-Place `guard.yaml` in the profile root (`profiles/<id>/guard.yaml`) or inside an agent folder (`agents/<lineage>/guard.yaml`; agent-level overrides profile-level). `bot validate` parses and compiles every `guard.yaml` offline using strict YAML 1.2; `bot serve` compiles them once at boot.
+Place `guard.yaml` in the profile root (`profiles/<id>/guard.yaml`) or inside an agent folder (`agents/<name>/guard.yaml`; agent-level overrides profile-level). `bot validate` parses and compiles every `guard.yaml` offline using strict YAML 1.2; `bot serve` compiles them once at boot.
 
 When enabled for `(profile, agent)`, the worker runs `Worker::guard_reply` (`crates/bot-runtime/src/worker/guard.rs`) before committing the final answer:
 

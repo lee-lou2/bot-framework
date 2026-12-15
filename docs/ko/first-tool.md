@@ -4,7 +4,7 @@
 
 스킬은 지침(`SKILL.md`)만으로 실행할 수도 있고, 외부 MCP 서버가 뒷받침하는 도구(`tools.yaml`)를 붙일 수도 있습니다. 도구 코드는 프로필 디렉터리 밖에 독립 실행형 MCP stdio 서버로 두고, 프로필에는 선언과 권한 상한만 적습니다.
 
-`bot add tool`은 `tools.yaml`에 항목을 생성하거나 추가하며 `profile.yaml`이나 `host.json`은 자동으로 수정하지 않습니다. 이 가이드에서는 최소 읽기 전용 도구를 연결하고 검증한 뒤, 승인이 필요한 쓰기 도구로 확장합니다. 전체 참고 예제는 [`demo-agenda`](../../examples/servers/demo-agenda/bin/server)와 [`examples/profiles/personal/agents/main/skills/agenda/tools.yaml`](../../examples/profiles/personal/agents/main/skills/agenda/tools.yaml)을 확인하세요.
+`bot add tool`은 `tools.yaml`에 항목을 생성하거나 추가하며 `profile.yaml`이나 `host.json`은 자동으로 수정하지 않습니다. 이 가이드에서는 최소 읽기 전용 도구를 연결하고 검증한 뒤, 승인이 필요한 쓰기 도구로 확장합니다. 전체 참고 예제는 [`demo-agenda`](../../examples/servers/demo-agenda/bin/server)와 [`examples/profiles/personal/skills/agenda/tools.yaml`](../../examples/profiles/personal/skills/agenda/tools.yaml)을 확인하세요.
 
 ## 4단계 체크리스트
 
@@ -160,7 +160,7 @@ bot add tool notes.save --class write --dir ./my-bot/profiles/my-bot
 1. **도구 구현:** 서버의 `TOOLS`와 `tools/call`에 `save`를 추가하고, `tools.yaml`의 `input`을 해당 `inputSchema`와 맞춥니다.
 2. **승인 규칙 선택:**
    - **`class: write` + `policy.approve`:** `roles`와 `policy.scopes`에 `notes.save`를 추가합니다. `policy.approve: [notes.save]`에 넣으면 매 호출 전 사람 승인 카드가 필요하고, 생략하면 권한 있는 멤버가 바로 실행할 수 있습니다.
-   - **`class: irreversible`:** `policy.approve`에 없어도 항상 사람 승인이 필요합니다([`examples/profiles/personal/agents/main/skills/agenda/tools.yaml`](../../examples/profiles/personal/agents/main/skills/agenda/tools.yaml)의 `agenda.delete` 참고).
+   - **`class: irreversible`:** `policy.approve`에 없어도 항상 사람 승인이 필요합니다([`examples/profiles/personal/skills/agenda/tools.yaml`](../../examples/profiles/personal/skills/agenda/tools.yaml)의 `agenda.delete` 참고).
 3. **다단계 쓰기:** 장애 후 중복되어서는 안 되는 외부 쓰기를 여러 번 수행한다면 `effects: true`를 선언하고 `effect.request`/`effect.status` 콜백을 사용하세요([plugins.md](plugins.md#다단계-쓰기를-위한-선택적-콜백)).
 4. **재검증 및 활성화:** `bot validate`를 실행한 뒤 `bot serve --role all --activate`로 운영 배포에 반영합니다. 서버 코드가 바뀌면 설치 리비전도 변경되어 이전 승인 카드는 무효화됩니다.
 

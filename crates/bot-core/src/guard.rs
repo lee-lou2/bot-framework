@@ -1,6 +1,6 @@
 //! Port trait bridging deterministic L1 hard-floor guardrails into worker draft verification and fail-closed pre-send gating.
 
-use crate::id::{AgentId, ProfileId};
+use crate::id::{AgentId, ProfileId, Revision};
 
 /// Evidence passed to L1 fact/link verification.
 /// `trusted_docs` and `trusted_tool_results` MUST contain ONLY verified system/tool evidence
@@ -68,14 +68,16 @@ pub enum ReviewerDecision {
 }
 
 /// Deterministic L1 guard port (with optional input fast-path and L2 reviewer planning) implemented by host adapters.
+/// Every lookup is pinned to the run's `(profile, revision)` so rolling agent-ID migrations never bypass historical guards.
 pub trait GuardPort: Send + Sync {
-    /// Returns true if `(profile, agent)` has an active L1 guard configuration.
-    fn enabled(&self, profile: &ProfileId, agent: &AgentId) -> bool;
+    /// Returns true if `(profile, revision, agent)` has an active L1 guard configuration.
+    fn enabled(&self, profile: &ProfileId, revision: &Revision, agent: &AgentId) -> bool;
 
     /// Evaluates pre-LLM deterministic input fast-path routes before any model call.
     fn check_input(
         &self,
         _profile: &ProfileId,
+        _revision: &Revision,
         _agent: &AgentId,
         _input: &str,
     ) -> Option<InputRouteHit> {
@@ -83,12 +85,19 @@ pub trait GuardPort: Send + Sync {
     }
 
     /// Deterministic structure-preserving pre-verify scrub.
-    fn scrub(&self, profile: &ProfileId, agent: &AgentId, raw: &str) -> GuardScrub;
+    fn scrub(
+        &self,
+        profile: &ProfileId,
+        revision: &Revision,
+        agent: &AgentId,
+        raw: &str,
+    ) -> GuardScrub;
 
     /// Evaluates L1 hard-floor checks against trusted evidence only.
     fn check_draft(
         &self,
         profile: &ProfileId,
+        revision: &Revision,
         agent: &AgentId,
         text: &str,
         evidence: &GuardEvidence,
@@ -98,6 +107,7 @@ pub trait GuardPort: Send + Sync {
     fn salvage(
         &self,
         profile: &ProfileId,
+        revision: &Revision,
         agent: &AgentId,
         text: &str,
         evidence: &GuardEvidence,
@@ -107,6 +117,7 @@ pub trait GuardPort: Send + Sync {
     fn reviewer_plan(
         &self,
         _profile: &ProfileId,
+        _revision: &Revision,
         _agent: &AgentId,
         _draft: &str,
         _evidence: &GuardEvidence,
@@ -119,6 +130,7 @@ pub trait GuardPort: Send + Sync {
     fn parse_reviewer_reply(
         &self,
         _profile: &ProfileId,
+        _revision: &Revision,
         _agent: &AgentId,
         _raw: &str,
     ) -> Option<ReviewerDecision> {
@@ -129,6 +141,7 @@ pub trait GuardPort: Send + Sync {
     fn check_pre_send(
         &self,
         profile: &ProfileId,
+        revision: &Revision,
         agent: &AgentId,
         text: &str,
         evidence: &GuardEvidence,

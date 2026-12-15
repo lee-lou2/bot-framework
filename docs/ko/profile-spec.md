@@ -6,23 +6,26 @@
 
 ```text
 profiles/personal/
-  profile.yaml
+  profile.yaml          # version: 2 (평면 멀티 루트 구조; version: 1은 기존 번들 호환용으로 동결)
   rules.md
+  env.yaml              # 선택적 공통 비비밀 환경 변수 (v2)
   guard.yaml
   knowledge/{knowledge.yaml,GUIDE.md}
-  skills/
-  agents/main/
-    AGENT.md
-    env.yaml
-    triggers.yaml
-    guard.yaml
-    memory/
-    knowledge/
-    skills/agenda/{SKILL.md,tools.yaml[,tools.lock.yaml]}
-    agents/research/AGENT.md
+  skills/agenda/{SKILL.md,tools.yaml[,tools.lock.yaml]}
+  agents/
+    main/
+      AGENT.md
+      env.yaml
+      triggers.yaml
+      guard.yaml
+      memory/
+      knowledge/
+      skills/
+    research/
+      AGENT.md          # 프런트매터: `parent: main` -> 에이전트 ID `main/research`
 ```
 
-`profile.yaml`과 각 `AGENT.md`는 필수이며, 모든 스킬에는 `SKILL.md`가 필요합니다. 나머지는 모두 선택 사항입니다. 프로필마다 루트 에이전트는 하나이며, 에이전트는 직계 자식에게만 위임할 수 있습니다. 에이전트 ID는 계보 경로(`main/research`), 도구 ID는 `<skill>.<tool>`(`agenda.list`) 형식입니다. 각 세그먼트는 최대 63자의 kebab-case(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`)여야 합니다.
+`profile.yaml`과 각 `AGENT.md`는 필수이며, 모든 스킬에는 `SKILL.md`가 필요합니다. 나머지는 모두 선택 사항입니다. `version: 2`에서는 모든 에이전트가 `agents/<name>/` 아래 평면으로 배치되며(중첩 `agents/` 디렉터리 금지), 복수 루트 에이전트를 허용하고(모든 루트는 바인딩 또는 트리거로 도달 가능해야 하며 아니면 `orphan-root`), 위임 자식은 `AGENT.md` 프런트매터에 `parent: <상위-폴더>`를 선언합니다(`agent.schema.json`의 `parent`). 동결된 `version: 1` 프로필은 기존 프로필과 과거 DB 번들 복원을 위해 단일 루트 중첩 `agents/<parent>/agents/<child>/` 구조를 유지합니다. 에이전트는 직계 자식에게만 위임할 수 있습니다. 에이전트 ID는 계보 경로(자식은 `main/research`, 독립 루트는 `enduser`), 도구 ID는 `<skill>.<tool>`(`agenda.list`) 형식입니다. 각 세그먼트는 최대 63자의 kebab-case(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`)여야 합니다.
 
 ## 최소 프로필
 
@@ -47,7 +50,7 @@ bindings: [{id: desk, adapter: cli, account: owner, agent: main}]
 
 | `profile.yaml` 필드 | 필수 여부 / 기본값 |
 |---|---|
-| `version`, `id`, `model` | 필수. `version`은 `1`, `id`는 폴더명과 일치, `model`은 호스트가 허용한 모델 별칭. |
+| `version`, `id`, `model` | 필수. `version`은 `2`(평면 멀티 루트, 권장) 또는 `1`(동결된 기존 중첩 구조), `id`는 폴더명과 일치, `model`은 호스트가 허용한 모델 별칭. |
 | `roles`, `members`, `bindings` | 필수. 미등록 주체(principal)와 입구(entrance)는 거부됩니다. |
 | `timezone`, `secrets`, `super_admins` | 기본값: `UTC`, `[]`, `[]` (비어 있지 않은 `super_admins`는 정책 리비전에 포함). |
 | `policy.scopes`, `policy.agents`, `policy.approve` | 기본값: 역할 스코프 합집합, 부모 상한 상속, `[]`. |
@@ -133,7 +136,7 @@ policy:
 ```
 
 - **바인딩(`bindings`):** 외부 입구 하나를 에이전트 하나에 연결합니다. CLI(`adapter: cli`, `account`), Slack 채널(`adapter: slack`, `workspace`, `channel`, 선택적 `events`), Slack 초대 채널 전체(`adapter: slack`, `workspace`, `channels: true`, 선택적 `events: [mention]`), Slack DM(`adapter: slack`, `workspace`, `dm: true`, 선택적 `events: [dm]`), Telegram 1:1 DM(`adapter: telegram`, `bot`, `dm: true`), Telegram 그룹(`adapter: telegram`, `bot`, `groups: true`), 웹훅 HTTP(`adapter: http`, `endpoint`), 또는 OpenAI 호환 HTTP(`model` 및 선택적 `approvers` 추가)를 지원합니다. 활성 프로필 전체에서 동일한 입구를 중복 바인딩할 수 없습니다.
-- **상속:** 지침은 `rules.md` -> 루트 `AGENT.md` -> ... -> 현재 `AGENT.md` 순으로 이어집니다. 에이전트는 자신과 조상의 `skills/`·`knowledge/`만 볼 수 있으며, 가시 경로 내 스킬 이름 충돌은 거부됩니다. 일반 정적 `knowledge/*.md` 회상은 요청당 최대 8개 문서 / 32 KiB를 출처 인용과 함께 읽습니다(선언적 `knowledge/knowledge.yaml`은 [knowledge.md](knowledge.md) 참고). `AGENT.md` 프런트매터는 `model`(부모 또는 프로필 `model` 상속), `description`(한 줄 <= 200자, 비상속, 기본값은 폴더명), `builtin`(비상속), `tool_exposure`(비상속, 기본 `direct`)를 받습니다. `env.yaml`은 비비밀 문자열 맵으로 위에서 아래로 상속되며 자식이 덮어쓸 수 있고, 셸 확장이나 호스트 환경 변수 상속은 하지 않습니다.
+- **상속:** `version: 2`에서는 공유 자원이 오직 프로필 루트(`rules.md`, `skills/`, `knowledge/`, `guard.yaml`, 선택적 `env.yaml`, 기본 `model`)에만 놓이고 각 에이전트 폴더는 자기 파일만 갖습니다. 지침은 `rules.md` -> 현재 `AGENT.md` 순으로만 이어지며 부모의 `AGENT.md`·`skills/`·`knowledge/`·`env.yaml`·`model`은 위임을 따라 상속되지 않습니다(`policy.agents` 상한과 메모리 계보는 위임 트리를 그대로 따름). 동결된 `version: 1`에서는 지침(`rules.md` -> 조상 -> 자신)·`skills/`·정적 `knowledge/`·`env.yaml`·`model`이 부모 에이전트에서 하향 상속됩니다. 가시 스킬 간 이름 충돌은 거부됩니다. 일반 정적 `knowledge/*.md` 회상은 요청당 최대 8개 문서 / 32 KiB를 출처 인용과 함께 읽습니다(선언적 `knowledge/knowledge.yaml`은 [knowledge.md](knowledge.md) 참고). `AGENT.md` 프런트매터는 `parent`(v2 전용: `agents/` 아래 형제 폴더명), `model`(v2는 프로필 `model`, v1은 부모/프로필 `model` 폴백), `description`(한 줄 <= 200자, 비상속, 기본값은 폴더명), `builtin`(비상속), `tool_exposure`(비상속, 기본 `direct`)를 받습니다. `env.yaml`은 셸 확장이나 호스트 환경 변수 상속이 없는 비비밀 문자열 맵입니다(v2에서는 에이전트 값이 프로필 `env.yaml`을 덮어씀).
 - **메모리 시드(`memory/`) 및 런타임 메모리:** 시드는 `(profile, agent, relative path, content hash)` 기준으로 최초 한 번만 부트스트랩됩니다. 프런트매터에는 프로필 멤버인 `owner`가 필수이며, `visibility` 기본값은 `private`(공유는 `profile`)입니다. 회상 시 프로필·에이전트·요청자 가시성(`private`은 소유자의 DM/CLI에서만, 채널·HTTP·예약은 `profile`만 조회)으로 필터링되며 회상된 항목은 신뢰할 수 없는 참고 입력으로 표시됩니다. 자식 위임 시 요청자와 대화 종류가 유지됩니다. 기본 템플릿(`bot init`)과 `personal`/`team` 예시는 기본적으로 `memory.search`, `memory.save`, `memory.forget`을 포함합니다([plugins.md](plugins.md)). 런타임 메모리는 `owner`를 인증된 주체에 고정하며, 소유자만 비공개 항목을 갱신(`supersedes`)·삭제하거나 `profile` 공유를 승인할 수 있습니다.
 
 ## 스킬, 도구, 트리거
@@ -343,7 +346,7 @@ Slack 이벤트에 여러 직접 도구 트리거가 일치하면 접수 시점�
 
 ### `bot-profile` 검증 규칙
 
-- **파일시스템 및 한도:** `BOT_PROFILES` 바로 아래의 프로필 폴더만 읽습니다(루트 자체는 심볼릭 링크 허용). 심볼릭 링크, 하드 링크, 소켓, FIFO, 디바이스, 비UTF-8, 제어/양방향(bidi) 문자, 대소문자만 다른 이름 충돌을 거부합니다. 허용 이름: 프로필(`profile.yaml`, `rules.md`, `guard.yaml`, `agents`, `knowledge`, `skills`), 에이전트(`AGENT.md`, `env.yaml`, `triggers.yaml`, `guard.yaml`, `memory`, `knowledge`, `skills`, `agents`), 스킬(`SKILL.md`, `tools.yaml`, `tools.lock.yaml`), `knowledge/`(`.md`, `.txt`, 또는 `knowledge.yaml`이 있으면 `.md`/`.txt`/`.yaml`/`.yml`/`.json`/`.jsonl`), `memory/`(`.md`). `.git`, `.DS_Store`, `.gitkeep`은 무시합니다. 한도: 프로필 64개, 프로필당 파일 2,000개 및 16 MiB, 파일당 1 MiB(YAML은 256 KiB), 깊이 24, 에이전트 128개, 에이전트 계층 8단계, 에이전트당 가시 스킬 본문 64 KiB.
+- **파일시스템 및 한도:** `BOT_PROFILES` 바로 아래의 프로필 폴더만 읽습니다(루트 자체는 심볼릭 링크 허용). 심볼릭 링크, 하드 링크, 소켓, FIFO, 디바이스, 비UTF-8, 제어/양방향(bidi) 문자, 대소문자만 다른 이름 충돌을 거부합니다. 허용 이름: 프로필(`profile.yaml`, `rules.md`, `guard.yaml`, `agents`, `knowledge`, `skills`, 그리고 `version: 2`에서는 `env.yaml`), 에이전트(`AGENT.md`, `env.yaml`, `triggers.yaml`, `guard.yaml`, `memory`, `knowledge`, `skills`, 그리고 `version: 1`에서만 중첩 `agents`), 스킬(`SKILL.md`, `tools.yaml`, `tools.lock.yaml`), `knowledge/`(`.md`, `.txt`, 또는 `knowledge.yaml`이 있으면 `.md`/`.txt`/`.yaml`/`.yml`/`.json`/`.jsonl`), `memory/`(`.md`). `.git`, `.DS_Store`, `.gitkeep`은 무시합니다. 한도: 프로필 64개, 프로필당 파일 2,000개 및 16 MiB, 파일당 1 MiB(YAML은 256 KiB), 깊이 24, 에이전트 128개, 에이전트 계층 8단계, 에이전트당 가시 스킬 본문 64 KiB.
 - **YAML 및 cron:** YAML 1.2 코어 스키마(`yes/no/on/off`는 문자열)를 따르며 앵커, 별칭, 태그, 멀티 문서, 중복/복합 키, `Inf`/`NaN`, 중첩 > 32, 항목 > 20,000개를 거부합니다. `bot_core::cron::Cron`은 5필드 cron, `@hourly`/`@daily`/`@midnight`/`@weekly`/`@monthly`/`@yearly`/`@annually`, 일/요일 필드의 `?`를 지원합니다. 도구 `input`은 [plugins.md](plugins.md)에 정의된 제한된 JSON Schema 어휘와 이식 가능한 Rust 정규식 `pattern` 규칙을 따릅니다.
 
 | `SKILL.md` 오류 코드 | 원인 |

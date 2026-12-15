@@ -43,7 +43,7 @@ fn format_inspect(
             if name.as_str() != target_skill {
                 continue;
             }
-            let owner = agent_of_skill_path(rel_path);
+            let owner = agent_of_skill_path(snapshot, rel_path);
             if filter_agent.is_some() && filter_agent != owner.as_deref() {
                 continue;
             }
@@ -96,6 +96,8 @@ fn format_inspect(
             .sum();
         agents_out.push(json!({
             "id": id.0,
+            "dir": agent.dir,
+            "parent": agent.parent.as_ref().map(|p| &p.0),
             "description": clip_summary(&agent.description, DESC_SUMMARY_CHARS),
             "bytes_used": used,
             "bytes_left": SKILL_MAX_BYTES.saturating_sub(used),
@@ -104,7 +106,7 @@ fn format_inspect(
 
     let mut skills_out = Vec::new();
     for (rel_path, (name, skill)) in &unique_skills {
-        let owner = agent_of_skill_path(rel_path);
+        let owner = agent_of_skill_path(snapshot, rel_path);
         if filter_agent.is_some() && filter_agent != owner.as_deref() {
             continue;
         }
@@ -151,12 +153,17 @@ fn format_inspect(
         .filter(|name| !stored.contains(*name))
         .collect();
 
+    let root_agents: Vec<&str> = snapshot
+        .roots()
+        .into_iter()
+        .map(|id| id.0.as_str())
+        .collect();
     // Full summary sized to fit within the 8,000-char model tool output budget.
     json!({
         "ok": true,
         "profile": profile,
         "revision": snapshot.revision.0,
-        "root_agent": snapshot.root.0,
+        "root_agents": root_agents,
         "skill_bytes_limit": SKILL_MAX_BYTES,
         "roles": snapshot.roles.keys().collect::<Vec<_>>(),
         "agents": agents_out,
@@ -267,6 +274,7 @@ mod tests {
         agents.insert(
             AgentId("main".into()),
             Agent {
+                dir: "agents/main".into(),
                 description: "Coordinator".into(),
                 builtin: BTreeSet::new(),
                 parent: None,
@@ -279,6 +287,7 @@ mod tests {
                 memory_seeds: Vec::new(),
                 triggers: Vec::new(),
                 tool_exposure: Default::default(),
+                guard_yaml: None,
             },
         );
         for a in 0..12 {
@@ -328,6 +337,7 @@ mod tests {
             agents.insert(
                 AgentId(agent_id),
                 Agent {
+                    dir: format!("agents/main/agents/sub-{a:02}"),
                     description: format!("Sub-agent {a:02} role description"),
                     builtin: BTreeSet::new(),
                     parent: Some(AgentId("main".into())),
@@ -340,6 +350,7 @@ mod tests {
                     memory_seeds: Vec::new(),
                     triggers: Vec::new(),
                     tool_exposure: Default::default(),
+                    guard_yaml: None,
                 },
             );
         }
@@ -349,7 +360,6 @@ mod tests {
             policy_revision: Revision("fedcba9876543210".into()),
             timezone: "Asia/Seoul".into(),
             model: "fast".into(),
-            root: AgentId("main".into()),
             agents,
             roles: BTreeMap::from([("admin".into(), BTreeSet::from(["run".into()]))]),
             members: BTreeMap::new(),
@@ -361,6 +371,7 @@ mod tests {
                 approve: BTreeSet::new(),
             },
             secrets,
+            guard_yaml: None,
         }
     }
 

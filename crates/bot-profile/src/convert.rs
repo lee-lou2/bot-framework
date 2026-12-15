@@ -16,8 +16,8 @@ use serde_json::Value;
 pub fn to_core(built: Built, revision: Revision, policy_revision: Revision) -> Snapshot {
     let Built {
         parts,
+        guard_yaml,
         agents,
-        root,
     } = built;
     Snapshot {
         id: ProfileId(parts.id),
@@ -25,7 +25,6 @@ pub fn to_core(built: Built, revision: Revision, policy_revision: Revision) -> S
         policy_revision,
         timezone: parts.timezone,
         model: parts.model,
-        root,
         agents: agents.into_iter().map(|(id, a)| (id, agent(&a))).collect(),
         bindings: parts
             .bindings
@@ -53,11 +52,13 @@ pub fn to_core(built: Built, revision: Revision, policy_revision: Revision) -> S
             .iter()
             .filter_map(|s| SecretName::parse(s))
             .collect(),
+        guard_yaml,
     }
 }
 
 fn agent(a: &model::Agent) -> Agent {
     Agent {
+        dir: a.dir.clone(),
         description: a.description.clone(),
         builtin: a.builtin.clone(),
         tool_exposure: a.tool_exposure,
@@ -84,6 +85,7 @@ fn agent(a: &model::Agent) -> Agent {
         knowledge: a.knowledge.clone(),
         memory_seeds: a.memory.clone(),
         triggers: a.triggers.iter().map(trigger).collect(),
+        guard_yaml: a.guard_yaml.clone(),
     }
 }
 

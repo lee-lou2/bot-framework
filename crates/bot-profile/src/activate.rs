@@ -3,23 +3,18 @@ use crate::{hint, host::HostCatalog, issue::Issues};
 use bot_core::profile::{Adapter, Snapshot};
 use std::collections::BTreeSet;
 
-fn agent_file(id: &str) -> String {
-    let parts: Vec<&str> = id.split('/').collect();
-    format!("agents/{}/AGENT.md", parts.join("/agents/"))
-}
-
 fn model_places(snap: &Snapshot, alias: &str) -> Vec<String> {
     let mut places = Vec::new();
     if snap.model == alias {
         places.push("profile.yaml".to_owned());
     }
-    for (id, agent) in &snap.agents {
+    for agent in snap.agents.values() {
         let inherited = match &agent.parent {
             Some(parent) => snap.agents.get(parent).is_some_and(|p| p.model == alias),
             None => snap.model == alias,
         };
         if agent.model == alias && !inherited {
-            places.push(agent_file(&id.0));
+            places.push(format!("{}/AGENT.md", agent.dir));
         }
     }
     if places.is_empty() {
