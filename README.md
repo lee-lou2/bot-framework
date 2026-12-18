@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/hero.jpg" alt="Bot Framework" width="100%" />
+</p>
+
 # Bot Framework
 
 English | [한국어](README.ko.md)
@@ -6,11 +10,11 @@ English | [한국어](README.ko.md)
 
 Declare agents, skills, tools, and approval rules in a profile directory, and a single binary (`bot`) accepts CLI, Slack, Telegram, OpenAI-compatible HTTP requests, and scheduled triggers, executes them inside strict trust boundaries, and replies to the original conversation.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/runtime-architecture-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/diagrams/runtime-architecture-light.svg">
-  <img alt="Bot Framework runtime architecture" src="docs/diagrams/runtime-architecture-light.svg" width="100%">
-</picture>
+<div align="center">
+
+https://github.com/user-attachments/assets/d4cea447-3d2c-4f90-bda0-1de82a6ea919
+
+</div>
 
 ## Design Philosophy
 
@@ -22,6 +26,12 @@ Assume the model can hallucinate or be subverted by prompt injection, and preven
 - **Human approval for irreversible actions:** External writes and deletions (effects) bind to exact arguments on an approval card and require human confirmation. Models can never approve actions.
 
 ## Runtime Architecture
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/runtime-architecture-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/diagrams/runtime-architecture-light.svg">
+  <img alt="Bot Framework runtime architecture" src="docs/diagrams/runtime-architecture-light.svg" width="100%">
+</picture>
 
 Run all four roles on one host with `bot serve --role all`, or split them into separate processes via `--role`.
 

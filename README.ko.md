@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/hero.jpg" alt="Bot Framework" width="100%" />
+</p>
+
 # Bot Framework
 
 [English](README.md) | 한국어
@@ -6,11 +10,11 @@
 
 프로필 디렉터리에 에이전트, 스킬, 도구, 승인 규칙을 선언하면 단일 바이너리(`bot`)가 CLI, Slack, Telegram, OpenAI 호환 HTTP 요청, 스케줄 트리거를 수락해 엄격한 신뢰 경계 안에서 실행하고 원래 대화로 응답합니다.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/runtime-architecture-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/diagrams/runtime-architecture-light.svg">
-  <img alt="Bot Framework 런타임 아키텍처" src="docs/diagrams/runtime-architecture-light.svg" width="100%">
-</picture>
+<div align="center">
+
+https://github.com/user-attachments/assets/d4cea447-3d2c-4f90-bda0-1de82a6ea919
+
+</div>
 
 ## 설계 철학
 
@@ -22,6 +26,12 @@
 - **비가역 작업의 사람 승인:** 외부 쓰기와 삭제(이펙트)는 승인 카드의 정확한 인자에 바인딩되며 사람의 확인을 요구합니다. 모델은 어떤 작업도 승인할 수 없습니다.
 
 ## 런타임 아키텍처
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/runtime-architecture-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/diagrams/runtime-architecture-light.svg">
+  <img alt="Bot Framework 런타임 아키텍처" src="docs/diagrams/runtime-architecture-light.svg" width="100%">
+</picture>
 
 한 호스트에서 `bot serve --role all`로 네 역할을 함께 실행하거나 `--role`로 프로세스를 분리할 수 있습니다.
 
