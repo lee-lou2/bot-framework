@@ -7,6 +7,7 @@ pub mod lint;
 pub mod loader;
 pub mod model;
 pub mod relations;
+pub mod reload;
 pub mod sync;
 pub mod tokens;
 pub mod tree;
@@ -21,11 +22,14 @@ pub use model::{
     QueryRequest, QueryResponse, ReadDocResult, RelationExcerpt, ResolvedStrategy, ScopePolicy,
     SearchHit, Strategy, SyncMetadata, ValidityStatus,
 };
+pub use reload::{FolderFingerprint, ReloadOutcome, ReloadableKnowledge};
 pub use sync::{RemoteRecord, SyncDiff, SyncEntry, SyncState};
 pub use tree::{
     ChoiceOutcome, DecisionOracle, DecisionTreeCorpus, ItemScore, OracleError, TreeItem, TreeNode,
     TreeSearchResult,
 };
 
+#[cfg(test)]
+mod reload_tests;
 #[cfg(test)]
 mod tests;

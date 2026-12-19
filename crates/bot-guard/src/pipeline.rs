@@ -2,6 +2,7 @@
 
 use crate::{
     GuardError, Severity, Violation,
+    envelope::{EnvelopeError, EnvelopeSpec, parse_envelope},
     fact::{FactConfig, TrustedCorpus, verify_facts_with_user_context},
     input_route::{CompiledInputRoute, InputRouteMatch, InputRouteRule, evaluate_input_routes},
     leak::{CompiledLeaks, LeakConfig},
@@ -43,6 +44,10 @@ pub struct GuardConfig {
     /// sentence-repetition checks, and line-dropping salvage.
     #[serde(default)]
     pub structured_output: bool,
+    /// Optional nonce-envelope namespace (e.g. `"bot"` -> `<bot-internal-{nonce}>` / `<bot-customer-{nonce}>`).
+    /// Off by default; when set, raw model output is strictly parsed to strip internal reasoning before L1 checks.
+    #[serde(default)]
+    pub envelope_namespace: Option<String>,
     /// Fail-closed fallback message returned by `check_pre_send` if all remediation fails.
     #[serde(default = "default_fallback")]
     pub fallback_message: String,
@@ -112,6 +117,19 @@ impl GuardPipeline {
         for rule in &cfg.required_rules {
             compiled_required.push(CompiledRequiredRule::compile(rule)?);
         }
+        if let Some(ns) = &cfg.envelope_namespace {
+            let trimmed = ns.trim();
+            if trimmed.is_empty()
+                || !trimmed
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                return Err(GuardError::InvalidRule {
+                    code: "envelope_namespace".to_owned(),
+                    message: "must be non-empty ASCII alphanumeric, '-' or '_'".to_owned(),
+                });
+            }
+        }
         let compiled_reviewer = CompiledReviewer::compile(&cfg.reviewer)?;
         Ok(Self {
             cfg,
@@ -126,6 +144,68 @@ impl GuardPipeline {
 
     pub fn config(&self) -> &GuardConfig {
         &self.cfg
+    }
+
+    /// Returns the configured nonce-envelope namespace if envelope parsing is enabled.
+    pub fn envelope_namespace(&self) -> Option<&str> {
+        self.cfg
+            .envelope_namespace
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Extracts the customer-facing text from a nonce-tagged model reply when `envelope_namespace`
+    /// is configured; passes through unchanged when envelope mode is off.
+    pub fn extract_enveloped_customer(
+        &self,
+        raw: &str,
+        nonce: &str,
+    ) -> Result<String, EnvelopeError> {
+        match self.envelope_namespace() {
+            Some(ns) => Ok(parse_envelope(raw, &EnvelopeSpec::new(ns, nonce))?.customer),
+            None => Ok(raw.to_owned()),
+        }
+    }
+
+    /// Fail-closed enveloped pre-send gate: strips nonce-tagged internal reasoning (blocking on
+    /// missing, duplicate, overlapping, or foreign tags) before running all L1 checks.
+    pub fn check_enveloped_pre_send(
+        &self,
+        raw: &str,
+        nonce: &str,
+        corpus: &TrustedCorpus,
+        recent_turns: &[String],
+        user_messages: &[String],
+    ) -> PreSendVerdict {
+        let customer = match self.extract_enveloped_customer(raw, nonce) {
+            Ok(text) => text,
+            Err(err) => {
+                let code = match err {
+                    EnvelopeError::ForeignTagLeak(_) => "envelope_foreign_tag",
+                    _ => "envelope_invalid",
+                };
+                return PreSendVerdict::Block {
+                    fallback: self.cfg.fallback_message.clone(),
+                    violation_codes: vec![code.to_owned()],
+                };
+            }
+        };
+        let bubbles = split_bubbles_if_configured(&self.cfg, &customer);
+        let report = self.check_draft_with_context(&bubbles, corpus, recent_turns, user_messages);
+        if report.ok {
+            PreSendVerdict::Allow(customer)
+        } else {
+            PreSendVerdict::Block {
+                fallback: self.cfg.fallback_message.clone(),
+                violation_codes: report
+                    .violations
+                    .into_iter()
+                    .filter(|v| v.severity != Severity::Warn)
+                    .map(|v| v.code)
+                    .collect(),
+            }
+        }
     }
 
     /// Evaluates pre-LLM deterministic input fast-path routes before invoking a model.

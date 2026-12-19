@@ -141,7 +141,7 @@ async fn rejects_malformed_and_oversized_input() {
     let mut control = accept("personal", "r2", "hi");
     control.event.principal = PrincipalId("local:ow\u{0}ner".into());
     let mut huge = accept("personal", "r3", "hi");
-    huge.event.body = JsonPayload(format!("\"{}\"", "x".repeat(2 << 20)));
+    huge.event.body = JsonPayload(format!("\"{}\"", "x".repeat((8 << 20) + 1024)));
     let bad_args = tool_accept("personal", "r4", "agenda.list", "[1,2]");
     for bad in [empty_request, bad_body, control, huge, bad_args] {
         let result = db.store.accept(bad).await;

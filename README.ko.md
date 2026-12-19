@@ -121,7 +121,7 @@ bot validate && bot doctor                 # 설정 및 호스트 사전 요구 
 | 설계 및 아키텍처 | [설계 배경](docs/ko/why.md) · [아키텍처](docs/ko/architecture.md) · [용어집](docs/ko/glossary.md) · [로드맵](docs/ko/roadmap.md) |
 | 프로필 및 도구 | [프로필 명세](docs/ko/profile-spec.md) · [선언적 지식](docs/ko/knowledge.md) · [가드레일](docs/ko/guardrails.md) · [첫 번째 도구](docs/ko/first-tool.md) · [팀 템플릿](docs/ko/team-template.md) · [MCP 도구](docs/ko/plugins.md) |
 | 보안 및 복구 | [보안](docs/ko/security.md) · [인증 및 OAuth](docs/ko/auth.md) · [신뢰성](docs/ko/reliability.md) · [모델 이미지](docs/ko/model-image.md) |
-| 운영 및 확장 | [게이트웨이](docs/ko/gateway.md) · [관리자 및 관측성](docs/ko/admin.md) · [확장 가이드](docs/ko/extending.md) · [릴리스 체크리스트](docs/ko/release.md) |
+| 운영 및 확장 | [게이트웨이](docs/ko/gateway.md) · [관리자 및 관측성](docs/ko/admin.md) · [SDK 임베드](docs/ko/sdk.md) · [확장 가이드](docs/ko/extending.md) · [릴리스 체크리스트](docs/ko/release.md) |
 
 ## 라이선스
 

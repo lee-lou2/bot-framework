@@ -103,6 +103,10 @@ pub trait CallLedger: Send + Sync {
     fn context(&self, attempt: Attempt) -> Reply<'_, RunContext>;
     /// Reads an existing call after validating claim, generation, lease, and cancellation; read-only (no creation, consumption, or audit).
     fn lookup(&self, attempt: Attempt, call: CallId) -> Reply<'_, Option<CallRecord>>;
+    /// Returns broker-verified completed tool results (and succeeded direct child results) for `attempt` under a valid claim.
+    fn done_results(&self, _attempt: Attempt) -> Reply<'_, Vec<JsonPayload>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
     /// Reads a checkpoint under a valid normal claim (`Stale` if handed over/expired/cancelled, `Denied` for private DM).
     fn step(&self, attempt: Attempt, key: String) -> Reply<'_, Option<JsonPayload>>;
     /// Reads the profile's active revision under a valid normal claim (`None` if inactive, `Stale` if invalid, `Denied` for private DM).

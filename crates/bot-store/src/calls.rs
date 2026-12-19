@@ -202,6 +202,36 @@ impl Store {
         row.as_ref().map(record_of).transpose()
     }
 
+    pub(crate) async fn call_done_results(&self, at: &Attempt) -> R<Vec<JsonPayload>> {
+        let mut tx = self.pool.begin().await?;
+        self.check_pinned(&mut tx).await?;
+        fence(&mut tx, at).await?;
+        let mut out: Vec<JsonPayload> = sqlx::query_scalar(
+            "select result from bot_calls
+             where profile = $1 and run = $2 and state = 'done' and result is not null
+             order by finished_ms asc nulls last, call asc",
+        )
+        .bind(&at.profile.0)
+        .bind(&at.run.0)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .map(JsonPayload)
+        .collect();
+        let child_results: Vec<String> = sqlx::query_scalar(
+            "select result from bot_runs
+             where profile = $1 and parent = $2 and state = 'succeeded' and result is not null
+             order by updated_ms asc, id asc",
+        )
+        .bind(&at.profile.0)
+        .bind(&at.run.0)
+        .fetch_all(&mut *tx)
+        .await?;
+        out.extend(child_results.into_iter().map(JsonPayload));
+        tx.rollback().await?;
+        Ok(out)
+    }
+
     pub(crate) async fn call_step(&self, at: &Attempt, key: &str) -> R<Option<JsonPayload>> {
         ids_ok(&[key])?;
         let row = sqlx::query(

@@ -17,7 +17,7 @@ profiles/support/knowledge/
 ```
 
 - **오프라인 린트 (`bot validate`):** 엄격한 YAML 1.2 파서(중복 키·앵커·별칭·멀티문서 거부)로 `knowledge.yaml`과 문서 프론트매터를 파싱하고, 프로필 로컬 날짜 기준으로 부트 린트 규칙을 검사하며 디스크에 아무것도 쓰지 않습니다.
-- **부트 사이드카 (`bot serve`):** 읽기 전용 SQLite FTS5 사이드카 인덱스(`PRAGMA journal_mode = OFF`)를 `$BOT_INSTALLS/knowledge/`(미설정 시 프로세스별 임시 디렉터리)에 컴파일해 프로필 소스 디렉터리를 깨끗하게 유지합니다.
+- **부트 사이드카 (`bot serve`) 및 라이브 리로드 (`ReloadableKnowledge`):** `bot serve`는 읽기 전용 SQLite FTS5 사이드카 인덱스(`PRAGMA journal_mode = OFF`)를 `$BOT_INSTALLS/knowledge/`(미설정 시 프로세스별 임시 디렉터리)에 컴파일해 프로필 소스 디렉터리를 깨끗하게 유지합니다. 독립 Rust 임베더는 `ReloadableKnowledge`(`crates/bot-knowledge/src/reload.rs`)로 재시작 없이 콘텐츠 해시 기반 원자적 핫 리로드를 수행할 수 있습니다.
 
 ## `knowledge.yaml` 매니페스트 레퍼런스
 

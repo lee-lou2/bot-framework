@@ -4,6 +4,7 @@ use super::{
     Flow, Worker,
     calls::Ran,
     checkpoint::{self, Planned, TurnUsage},
+    compact::{compacted_request, has_children, model_error, step_usage},
     control::Control,
     interrupted,
     session::RunSession,
@@ -15,7 +16,8 @@ use crate::{
 };
 use bot_core::{
     attachments,
-    command::{Failure, Finish, JsonPayload, RunOutcome, Step, TokenUsage},
+    command::{Failure, Finish, JsonPayload, RunOutcome, Step},
+    guard::GuardResultMeta,
     id::{AgentId, Generation},
     port::Error,
     profile::{DEFAULT_TOOL_CALL_SECS, MAX_TOOL_CALL_SECS, Snapshot},
@@ -43,7 +45,13 @@ fn splits_attachments(ctx: &RunContext) -> bool {
         )
 }
 
-fn answer(ctx: &RunContext, text: &str, mut outcome: RunOutcome, usage_whole: bool) -> Flow {
+fn answer(
+    ctx: &RunContext,
+    text: &str,
+    mut outcome: RunOutcome,
+    usage_whole: bool,
+    guard_meta: Option<GuardResultMeta>,
+) -> Flow {
     let text = text.trim();
     if text.is_empty() {
         return Flow::Fail(Failure::Permanent("empty_answer"));
@@ -64,17 +72,15 @@ fn answer(ctx: &RunContext, text: &str, mut outcome: RunOutcome, usage_whole: bo
     if !usage_whole {
         outcome.usage = None;
     }
-    let primary = JsonPayload(json!({ "text": clipped }).to_string());
+    let answer_body = JsonPayload(json!({ "text": clipped }).to_string());
+    let result = match guard_meta {
+        None => answer_body.clone(),
+        Some(meta) => JsonPayload(json!({ "text": clipped, "guard": meta }).to_string()),
+    };
     let mut answers = Vec::with_capacity(1 + extra.len());
-    answers.push(primary.clone());
+    answers.push(answer_body);
     answers.extend(extra);
-    Flow::Done(
-        Finish {
-            result: primary,
-            answers,
-        },
-        outcome,
-    )
+    Flow::Done(Finish { result, answers }, outcome)
 }
 
 /// Stretches CLI loop idle/total budgets when the agent declares tools with `timeout_secs` above the 60s default.
@@ -132,9 +138,14 @@ impl Worker {
                         .kind(SpanKind::Internal)
                         .started_at(started)
                         .attr(key::BOT_GUARD_OUTCOME, "input_routed".to_owned())
-                        .attr(key::BOT_GUARD_CODES, hit.code);
+                        .attr(key::BOT_GUARD_CODES, hit.code.clone());
                     span.emit(rec);
-                    return answer(ctx, &clean, RunOutcome::default(), true);
+                    let meta = GuardResultMeta {
+                        outcome: "input_routed".to_owned(),
+                        route_code: Some(hit.code),
+                        ..Default::default()
+                    };
+                    return answer(ctx, &clean, RunOutcome::default(), true, Some(meta));
                 }
             }
         }
@@ -184,7 +195,7 @@ impl Worker {
             }
             None => None,
         };
-        let assembled = match context::assemble_with_knowledge(
+        let mut assembled = match context::assemble_with_knowledge(
             &ContextInput {
                 snapshot: &snapshot,
                 run: ctx,
@@ -205,8 +216,29 @@ impl Worker {
                 return Flow::Fail(Failure::Permanent("invalid_chat"));
             }
         };
+        let envelope_nonce = self
+            .guard
+            .as_ref()
+            .and_then(|g| g.envelope_namespace(&attempt.profile, &ctx.work.revision, &ctx.agent))
+            .map(|ns| {
+                let nonce = bot_core::guard::fresh_nonce();
+                assembled.system.push_str(&format!(
+                    "\n\n## Output Envelope\n\
+                     Wrap your private reasoning inside `<{ns}-internal-{nonce}>...</{ns}-internal-{nonce}>` \
+                     and wrap your final customer-facing reply inside `<{ns}-customer-{nonce}>...</{ns}-customer-{nonce}>`. \
+                     Include each tag pair exactly once and never emit tags inside the customer section."
+                ));
+                nonce
+            });
         let flow = self
-            .run_with_fallback(ctx, control, span, &snapshot, assembled)
+            .run_with_fallback(
+                ctx,
+                control,
+                span,
+                &snapshot,
+                assembled,
+                envelope_nonce.as_deref(),
+            )
             .await;
         if matches!(flow, Flow::Done(..)) {
             self.auto_capture_memory(ctx, &snapshot.revision, &query, &memory)
@@ -225,6 +257,7 @@ impl Worker {
         runner: &dyn ModelRunner,
         assembled: Assembled,
         attempt_index: usize,
+        envelope_nonce: Option<&str>,
     ) -> Flow {
         let alias = assembled.model.clone();
         // Dropping `grant` when this function exits revokes only this attempt's relay token.
@@ -255,14 +288,36 @@ impl Worker {
         self.model_span(span, attempt_index, &alias, meta.as_ref(), started, &result);
         match result {
             Ok(ModelStep::Final { text, outcome, .. }) => {
-                let verified = self
-                    .guard_reply(ctx, control, span, &assembled, &[], None, text)
+                let extra_results = if self.guard.as_ref().is_some_and(|g| {
+                    g.enabled(&ctx.attempt.profile, &ctx.work.revision, &ctx.agent)
+                }) {
+                    match self.deps.ledger.done_results(ctx.attempt.clone()).await {
+                        Ok(results) => results,
+                        Err(Error::Stale | Error::Denied | Error::Missing) => return Flow::Lost,
+                        Err(_) => return Flow::Fail(Failure::Transient("ledger_unavailable")),
+                    }
+                } else {
+                    Vec::new()
+                };
+                let (verified, guard_meta) = self
+                    .guard_reply(
+                        ctx,
+                        control,
+                        span,
+                        &assembled,
+                        &[],
+                        &extra_results,
+                        None,
+                        envelope_nonce,
+                        text,
+                    )
                     .await;
                 answer(
                     ctx,
                     &verified,
                     outcome,
                     ctx.attempt.generation == Generation(1),
+                    guard_meta,
                 )
             }
             Ok(ModelStep::Calls { .. }) => Flow::Fail(Failure::Permanent("invalid_model_output")),
@@ -270,6 +325,7 @@ impl Worker {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn step_run(
         &self,
         ctx: &RunContext,
@@ -278,6 +334,7 @@ impl Worker {
         snapshot: &Snapshot,
         runner: &dyn ModelRunner,
         assembled: Assembled,
+        envelope_nonce: Option<&str>,
     ) -> Flow {
         let Some(restored) = checkpoint::restore(&ctx.work.steps) else {
             return Flow::Fail(Failure::Permanent("corrupt_checkpoint"));
@@ -333,14 +390,16 @@ impl Worker {
                     );
                     match result {
                         Ok(ModelStep::Final { text, outcome, .. }) => {
-                            let verified = self
+                            let (verified, guard_meta) = self
                                 .guard_reply(
                                     ctx,
                                     control,
                                     span,
                                     &assembled,
                                     &exchanges,
+                                    &[],
                                     Some(runner),
+                                    envelope_nonce,
                                     text,
                                 )
                                 .await;
@@ -359,6 +418,7 @@ impl Worker {
                                     ..outcome
                                 },
                                 true,
+                                guard_meta,
                             );
                         }
                         Ok(ModelStep::Calls {
@@ -491,95 +551,6 @@ impl Worker {
         }
         span.emit(record);
     }
-}
-
-/// True only when a delegation call actually spawned a child (marked by a step keyed by its call ID).
-fn has_children(ctx: &RunContext, exchanges: &[Exchange]) -> bool {
-    exchanges
-        .iter()
-        .flat_map(|exchange| &exchange.calls)
-        .filter(|call| call.tool.0 == context::DELEGATE_TOOL)
-        .any(|call| ctx.work.steps.iter().any(|step| step.key == call.call.0))
-}
-
-/// Emits total measured usage only when every turn on a childless first-claim run reported counts.
-fn step_usage(
-    previous: &[TurnUsage],
-    turns: usize,
-    children: bool,
-    last: Option<TokenUsage>,
-    first_claim: bool,
-) -> Option<TokenUsage> {
-    if !first_claim || children || previous.len() != turns {
-        return None;
-    }
-    let mut total = last?;
-    for usage in previous {
-        let TurnUsage::Reported(turn) = usage else {
-            return None;
-        };
-        total.prompt = total.prompt.checked_add(turn.prompt)?;
-        total.completion = total.completion.checked_add(turn.completion)?;
-    }
-    Some(total)
-}
-
-fn model_error(control: &Control, error: ModelError) -> Flow {
-    match error {
-        ModelError::Cancelled if control.lost() => Flow::Lost,
-        ModelError::Cancelled if control.cancelled() => Flow::Fail(Failure::Permanent("cancelled")),
-        ModelError::Cancelled if control.shutdown() => Flow::Release,
-        ModelError::Cancelled => Flow::Fail(Failure::Transient("model_cancelled")),
-        ModelError::Parked => Flow::Parked,
-        ModelError::Lost => Flow::Lost,
-        other => Flow::Fail(other.failure()),
-    }
-}
-
-/// Builds a compacted in-memory retry projection when a multi-turn step request hits `context_limit`:
-/// drops older history turns before the current question (and its memory reference) and stubs
-/// earlier exchange tool outputs while keeping the latest exchange and tool-call/result pairs intact.
-fn compacted_request(
-    assembled: &Assembled,
-    exchanges: &[Exchange],
-    attempt: bot_core::id::Attempt,
-    limits: crate::model::Limits,
-    cancel: tokio::sync::watch::Receiver<bool>,
-) -> Option<crate::model::ModelRequest> {
-    const STUB: &str = r#"{"compacted":"earlier tool output omitted to fit context window"}"#;
-    let mut reduced = false;
-    let mut compact_assembled = assembled.clone();
-    // Preserve schemas already discovered via earlier `tool.search` exchanges before stubbing outputs.
-    compact_assembled.promote_discovered(exchanges);
-    let keep_tail = if compact_assembled.conversation.len() >= 2
-        && compact_assembled.conversation[compact_assembled.conversation.len() - 2]
-            .text
-            .starts_with(context::REFERENCE_HEADER)
-    {
-        2
-    } else {
-        1
-    };
-    if compact_assembled.conversation.len() > keep_tail {
-        let drop_n = compact_assembled.conversation.len() - keep_tail;
-        compact_assembled.conversation.drain(..drop_n);
-        reduced = true;
-    }
-    let mut compact_exchanges = exchanges.to_vec();
-    let stub_until = compact_exchanges.len().saturating_sub(1);
-    for exchange in &mut compact_exchanges[..stub_until] {
-        for call in &mut exchange.calls {
-            if let crate::model::CallEnd::Done(ref mut payload) = call.end
-                && payload.0.len() > STUB.len()
-            {
-                payload.0 = STUB.to_owned();
-                reduced = true;
-            }
-        }
-    }
-    reduced.then(|| {
-        compact_assembled.into_request(attempt, compact_exchanges, limits, cancel, None, None)
-    })
 }
 
 #[cfg(test)]

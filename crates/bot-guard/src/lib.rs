@@ -31,6 +31,7 @@ pub use pipeline::{GuardConfig, GuardPipeline, GuardReport, PreSendVerdict, Scru
 pub use required::{CompiledRequiredRule, RequiredRule, evaluate_required};
 pub use reviewer::{
     CompiledReviewer, CompiledReviewerDecision, CompiledReviewerPlan, ReviewerConfig, ReviewerMode,
+    ReviewerOnError,
 };
 pub use structure::{
     StructureConfig, TargetScript, scan_structure, strip_mild_markdown, trigram_jaccard,
@@ -62,5 +63,7 @@ pub struct Violation {
     pub rewrite_hint: String,
 }
 
+#[cfg(test)]
+mod hardening_tests;
 #[cfg(test)]
 mod tests;

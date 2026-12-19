@@ -17,7 +17,7 @@ profiles/support/knowledge/
 ```
 
 - **Offline lint (`bot validate`):** Parses `knowledge.yaml` and document front matter with strict YAML 1.2 (no duplicate keys, anchors, aliases, or multi-doc), checks boot lint rules against the profile's local date, and writes nothing to disk.
-- **Boot sidecar (`bot serve`):** Compiles read-only SQLite FTS5 sidecar indexes (`PRAGMA journal_mode = OFF`) under `$BOT_INSTALLS/knowledge/` (or a per-process temp dir when `BOT_INSTALLS` is unset) so profile source folders remain untouched.
+- **Boot sidecar (`bot serve`) & live reload (`ReloadableKnowledge`):** `bot serve` compiles read-only SQLite FTS5 sidecar indexes (`PRAGMA journal_mode = OFF`) under `$BOT_INSTALLS/knowledge/` (or a per-process temp dir when `BOT_INSTALLS` is unset) so profile source folders remain untouched. Standalone Rust embedders can use `ReloadableKnowledge` (`crates/bot-knowledge/src/reload.rs`) for content-hashed atomic hot reloads without restart.
 
 ## `knowledge.yaml` Manifest Reference
 

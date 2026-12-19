@@ -91,6 +91,7 @@ impl GuardPort for InputAndReviewerGuard {
             system: "Review".into(),
             prompt: "Audit".into(),
             timeout_secs: 12,
+            on_error: bot_core::guard::ReviewerOnError::FailOpen,
         })
     }
     fn parse_reviewer_reply(

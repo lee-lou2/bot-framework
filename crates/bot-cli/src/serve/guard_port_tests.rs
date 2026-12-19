@@ -216,3 +216,69 @@ fn pinned_v1_run_keeps_agent_guard_after_v2_flat_rename() {
         GuardVerdict::Allow(raw) => panic!("active v2 run bypassed guard: {raw}"),
     }
 }
+
+#[test]
+fn host_guard_wires_reviewer_on_error_envelope_and_foreign_scripts() {
+    let snap = Arc::new(single_agent_snapshot(
+        "support",
+        "r1",
+        r#"fallback_message: "Safe fallback."
+envelope_namespace: "acme"
+structure:
+  target_script: hangul
+  forbid_foreign_scripts: true
+reviewer:
+  mode: always
+  model: reviewer_alias
+  on_error: fail_closed
+"#,
+    ));
+    let catalog = Arc::new(OneProfile(BTreeMap::from([(
+        ProfileId("support".into()),
+        snap.clone(),
+    )])));
+    let guard = HostGuard::from_catalog_and_snapshots(catalog, &[snap]).unwrap();
+    let (pid, rev, aid) = (
+        ProfileId("support".into()),
+        Revision("r1".into()),
+        AgentId("main".into()),
+    );
+    assert_eq!(
+        guard.envelope_namespace(&pid, &rev, &aid).as_deref(),
+        Some("acme")
+    );
+    assert_eq!(
+        guard.fallback_message(&pid, &rev, &aid).as_deref(),
+        Some("Safe fallback.")
+    );
+    let raw = "<acme-internal-a1b2c3d4>secret</acme-internal-a1b2c3d4>\n<acme-customer-a1b2c3d4>정상 안내 문구입니다.</acme-customer-a1b2c3d4>";
+    assert_eq!(
+        guard
+            .extract_envelope(&pid, &rev, &aid, raw, "a1b2c3d4")
+            .unwrap(),
+        "정상 안내 문구입니다."
+    );
+    assert_eq!(
+        guard.extract_envelope(&pid, &rev, &aid, raw, "00000000"),
+        Err("envelope_invalid")
+    );
+    let ev = GuardEvidence::default();
+    let plan = guard
+        .reviewer_plan(&pid, &rev, &aid, "정상 안내 문구입니다.", &ev, false)
+        .expect("reviewer plan");
+    assert_eq!(plan.on_error, ReviewerOnError::FailClosed);
+    let leak_check = guard.check_draft(
+        &pid,
+        &rev,
+        &aid,
+        "주문 취소 절차 取消 안내해 드립니다.",
+        &ev,
+    );
+    assert!(
+        !leak_check.ok
+            && leak_check
+                .violation_codes
+                .iter()
+                .any(|c| c == "foreign_script_leak")
+    );
+}

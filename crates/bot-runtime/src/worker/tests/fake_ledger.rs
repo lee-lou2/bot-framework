@@ -69,6 +69,22 @@ impl CallLedger for FakeLedger {
             Ok(found)
         })
     }
+    fn done_results(&self, _: Attempt) -> Reply<'_, Vec<JsonPayload>> {
+        let down = self.down.load(std::sync::atomic::Ordering::SeqCst);
+        let results: Vec<JsonPayload> = lock(&self.calls)
+            .values()
+            .filter_map(|rec| match &rec.phase {
+                bot_core::ledger::CallPhase::Done(payload) => Some(payload.clone()),
+                _ => None,
+            })
+            .collect();
+        Box::pin(async move {
+            if down {
+                return Err(Error::Unavailable);
+            }
+            Ok(results)
+        })
+    }
     fn step(&self, _: Attempt, key: String) -> Reply<'_, Option<JsonPayload>> {
         let down = self.down.load(std::sync::atomic::Ordering::SeqCst);
         let found = lock(&self.steps).get(&key).cloned();

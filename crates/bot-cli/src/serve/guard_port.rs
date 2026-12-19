@@ -6,12 +6,15 @@
 use bot_core::{
     guard::{
         GuardCheckResult, GuardEvidence, GuardPort, GuardScrub, GuardVerdict, InputRouteHit,
-        ReviewerDecision, ReviewerPlan,
+        ReviewerDecision, ReviewerOnError, ReviewerPlan,
     },
     id::{AgentId, ProfileId, Revision},
     profile::{ProfileCatalog, Snapshot},
 };
-use bot_guard::{CompiledReviewerDecision, GuardConfig, GuardPipeline, Severity, TrustedCorpus};
+use bot_guard::{
+    CompiledReviewerDecision, EnvelopeError, GuardConfig, GuardPipeline,
+    ReviewerOnError as GuardReviewerOnError, Severity, TrustedCorpus,
+};
 use bot_profile::{ProfileSet, Registry};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -324,12 +327,64 @@ impl GuardPort for HostGuard {
         };
         let corpus = to_corpus(evidence);
         let plan = pipe.build_reviewer_plan(&evidence.user_messages, &corpus, draft, used_tools)?;
+        let on_error = match plan.on_error {
+            GuardReviewerOnError::FailOpen => ReviewerOnError::FailOpen,
+            GuardReviewerOnError::Abstain => ReviewerOnError::Abstain,
+            GuardReviewerOnError::FailClosed => ReviewerOnError::FailClosed,
+        };
         Some(ReviewerPlan {
             model: plan.model,
             system: plan.system,
             prompt: plan.prompt,
             timeout_secs: plan.timeout_secs,
+            on_error,
         })
+    }
+
+    fn envelope_namespace(
+        &self,
+        profile: &ProfileId,
+        revision: &Revision,
+        agent: &AgentId,
+    ) -> Option<String> {
+        let Resolved::Ready(pipe) = self.resolve(profile, revision, agent) else {
+            return None;
+        };
+        pipe.envelope_namespace().map(str::to_owned)
+    }
+
+    fn extract_envelope(
+        &self,
+        profile: &ProfileId,
+        revision: &Revision,
+        agent: &AgentId,
+        raw: &str,
+        nonce: &str,
+    ) -> Result<String, &'static str> {
+        match self.resolve(profile, revision, agent) {
+            Resolved::None => Ok(raw.to_owned()),
+            Resolved::Broken => Err("guard_unavailable"),
+            Resolved::Ready(pipe) => {
+                pipe.extract_enveloped_customer(raw, nonce)
+                    .map_err(|err| match err {
+                        EnvelopeError::ForeignTagLeak(_) => "envelope_foreign_tag",
+                        _ => "envelope_invalid",
+                    })
+            }
+        }
+    }
+
+    fn fallback_message(
+        &self,
+        profile: &ProfileId,
+        revision: &Revision,
+        agent: &AgentId,
+    ) -> Option<String> {
+        match self.resolve(profile, revision, agent) {
+            Resolved::None => None,
+            Resolved::Broken => Some(UNAVAILABLE_FALLBACK.to_owned()),
+            Resolved::Ready(pipe) => Some(pipe.config().fallback_message.clone()),
+        }
     }
 
     fn parse_reviewer_reply(

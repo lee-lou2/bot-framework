@@ -3,11 +3,13 @@
 mod agent;
 mod calls;
 mod checkpoint;
+mod compact;
 mod control;
 mod delivery;
 mod exec;
 mod fallback;
 mod guard;
+mod guard_evidence;
 mod memory;
 mod session;
 mod span;

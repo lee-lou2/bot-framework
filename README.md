@@ -121,7 +121,7 @@ See [First Tool](docs/first-tool.md), [Team Template](docs/team-template.md), an
 | Design & Architecture | [Why This Design](docs/why.md) · [Architecture](docs/architecture.md) · [Glossary](docs/glossary.md) · [Roadmap](docs/roadmap.md) |
 | Profiles & Tools | [Profile Spec](docs/profile-spec.md) · [Declarative Knowledge](docs/knowledge.md) · [Guardrails](docs/guardrails.md) · [First Tool](docs/first-tool.md) · [Team Template](docs/team-template.md) · [MCP Tools](docs/plugins.md) |
 | Security & Recovery | [Security](docs/security.md) · [Auth & OAuth](docs/auth.md) · [Reliability](docs/reliability.md) · [Model Image](docs/model-image.md) |
-| Operations & Extending | [Gateway](docs/gateway.md) · [Admin & Observability](docs/admin.md) · [Extending](docs/extending.md) · [Release Checklist](docs/release.md) |
+| Operations & Extending | [Gateway](docs/gateway.md) · [Admin & Observability](docs/admin.md) · [SDK Embedding](docs/sdk.md) · [Extending](docs/extending.md) · [Release Checklist](docs/release.md) |
 
 ## License
 

@@ -7,6 +7,7 @@ mod fake_runs;
 mod fakes;
 mod fallback;
 mod guard_extensions;
+mod guard_parity;
 mod knowledge_and_guard;
 mod lifecycle;
 mod memory_judge;

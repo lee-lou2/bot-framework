@@ -24,6 +24,19 @@ pub enum ReviewerMode {
     Always,
 }
 
+/// Failure policy when the optional L2 reviewer errors, times out, returns unparseable output, or hits circuit-breaker open.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewerOnError {
+    /// Proceed to the L1 pre-send gate (default, backwards-compatible).
+    #[default]
+    FailOpen,
+    /// Proceed to the L1 pre-send gate while explicitly tagging the turn as `abstained` in metadata and traces.
+    Abstain,
+    /// Block outbound delivery fail-closed with `fallback_message` and `reviewer_unavailable`.
+    FailClosed,
+}
+
 /// Declarative L2 cross-family reviewer section inside `guard.yaml`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReviewerConfig {
@@ -43,6 +56,9 @@ pub struct ReviewerConfig {
     /// Per-call timeout in seconds (clamped to `5..=120`; defaults to `30`).
     #[serde(default)]
     pub timeout_secs: Option<u64>,
+    /// Action taken if the reviewer call fails, times out, returns invalid output, or the breaker is open.
+    #[serde(default)]
+    pub on_error: ReviewerOnError,
 }
 
 /// Prepared prompt bundle sent to the configured reviewer model.
@@ -52,6 +68,7 @@ pub struct CompiledReviewerPlan {
     pub system: String,
     pub prompt: String,
     pub timeout_secs: u64,
+    pub on_error: ReviewerOnError,
 }
 
 /// Parsed structured reviewer verdict.
@@ -73,6 +90,7 @@ pub struct CompiledReviewer {
     trigger_on_tool_calls: bool,
     instructions: Option<String>,
     timeout_secs: u64,
+    on_error: ReviewerOnError,
 }
 
 impl CompiledReviewer {
@@ -133,6 +151,7 @@ impl CompiledReviewer {
             trigger_on_tool_calls: cfg.trigger_on_tool_calls,
             instructions,
             timeout_secs,
+            on_error: cfg.on_error,
         }))
     }
 
@@ -233,6 +252,7 @@ impl CompiledReviewer {
             system,
             prompt,
             timeout_secs: self.timeout_secs,
+            on_error: self.on_error,
         })
     }
 
@@ -312,6 +332,7 @@ mod tests {
             trigger_on_tool_calls: false,
             instructions: Some("Check coupon deductions.".into()),
             timeout_secs: Some(12),
+            on_error: ReviewerOnError::default(),
         };
         let rev = CompiledReviewer::compile(&cfg).unwrap().unwrap();
         assert!(!rev.should_review("안녕하세요", "무엇을 도와드릴까요?", false));

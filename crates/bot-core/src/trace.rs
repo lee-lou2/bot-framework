@@ -77,6 +77,7 @@ pub mod key {
     pub const BOT_ADMIN_VERDICT: Key = "bot.admin.verdict";
     pub const BOT_GUARD_OUTCOME: Key = "bot.guard.outcome";
     pub const BOT_GUARD_CODES: Key = "bot.guard.codes";
+    pub const BOT_GUARD_REVIEWER: Key = "bot.guard.reviewer";
     pub const ERROR_TYPE: Key = "error.type";
     pub const GEN_AI_OPERATION_NAME: Key = "gen_ai.operation.name";
     pub const GEN_AI_AGENT_NAME: Key = "gen_ai.agent.name";
@@ -126,7 +127,7 @@ pub mod key {
     ];
 
     /// Closed export allowlist; keys outside this set are dropped.
-    pub const ALLOWED: [Key; 44] = [
+    pub const ALLOWED: [Key; 45] = [
         BOT_PROFILE,
         BOT_AGENT,
         BOT_REQUEST_ID,
@@ -154,6 +155,7 @@ pub mod key {
         BOT_ADMIN_VERDICT,
         BOT_GUARD_OUTCOME,
         BOT_GUARD_CODES,
+        BOT_GUARD_REVIEWER,
         ERROR_TYPE,
         GEN_AI_OPERATION_NAME,
         GEN_AI_AGENT_NAME,

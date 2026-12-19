@@ -212,6 +212,10 @@ impl CallLedger for Store {
         reply!(async move { self.call_lookup(&attempt, &call).await })
     }
 
+    fn done_results(&self, attempt: Attempt) -> Reply<'_, Vec<JsonPayload>> {
+        reply!(async move { self.call_done_results(&attempt).await })
+    }
+
     fn active_revision(&self, attempt: Attempt) -> Reply<'_, Option<Revision>> {
         reply!(async move { self.call_active_revision(&attempt).await })
     }

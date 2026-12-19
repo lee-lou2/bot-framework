@@ -38,6 +38,7 @@ impl Worker {
         span: &RunSpan,
         snapshot: &Arc<Snapshot>,
         assembled: Assembled,
+        envelope_nonce: Option<&str>,
     ) -> Flow {
         let mut aliases = vec![assembled.model.clone()];
         aliases.extend(
@@ -66,6 +67,7 @@ impl Worker {
                         runner.as_ref(),
                         req_assembled,
                         index,
+                        envelope_nonce,
                     )
                     .await
                 }
@@ -77,6 +79,7 @@ impl Worker {
                         snapshot,
                         runner.as_ref(),
                         req_assembled,
+                        envelope_nonce,
                     )
                     .await
                 }

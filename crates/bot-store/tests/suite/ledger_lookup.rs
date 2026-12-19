@@ -2,8 +2,9 @@
 
 use crate::support::{private::*, *};
 use bot_core::{
+    command::JsonPayload,
     id::*,
-    ledger::{CallPhase, PrivateLedger, PrivateOutcome},
+    ledger::{CallPhase, FinishCall, Outcome, PrivateLedger, PrivateOutcome},
     port::*,
 };
 use std::collections::BTreeMap;
@@ -210,4 +211,39 @@ async fn active_revision_follows_the_published_set() {
             .unwrap(),
         None
     );
+}
+
+#[tokio::test]
+async fn done_results_returns_completed_calls_and_enforces_lease_fence() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let run = leased(&db, "a").await;
+    // Open call is not returned.
+    begin_call(&db, &run.attempt, "c_open").await;
+    // Completed call is returned.
+    begin_call(&db, &run.attempt, "c_done").await;
+    calls(&db)
+        .start(start_call(&run.attempt, "c_done", None))
+        .await
+        .unwrap();
+    calls(&db)
+        .finish(FinishCall {
+            attempt: run.attempt.clone(),
+            call: call("c_done"),
+            outcome: Outcome::Done(JsonPayload(r#"{"total":"$42"}"#.into())),
+        })
+        .await
+        .unwrap();
+
+    let results = calls(&db).done_results(run.attempt.clone()).await.unwrap();
+    assert_eq!(results.len(), 1);
+    assert!(results[0].0.contains("$42"));
+
+    // Expired lease is rejected with Stale.
+    db.expire_lease(&run.attempt.run).await;
+    assert!(matches!(
+        calls(&db).done_results(run.attempt.clone()).await,
+        Err(Error::Stale)
+    ));
 }

@@ -1,6 +1,13 @@
 //! Port trait bridging deterministic L1 hard-floor guardrails into worker draft verification and fail-closed pre-send gating.
 
 use crate::id::{AgentId, ProfileId, Revision};
+use serde::{Deserialize, Serialize};
+
+/// Generates a fresh 16-hex-character nonce for per-run output envelope isolation.
+pub fn fresh_nonce() -> String {
+    let hex = uuid::Uuid::new_v4().simple().to_string();
+    hex[..16].to_owned()
+}
 
 /// Evidence passed to L1 fact/link verification.
 /// `trusted_docs` and `trusted_tool_results` MUST contain ONLY verified system/tool evidence
@@ -49,6 +56,30 @@ pub struct InputRouteHit {
     pub response: String,
 }
 
+/// Failure policy when the optional L2 cross-family reviewer fails, times out, or hits breaker open.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewerOnError {
+    #[default]
+    FailOpen,
+    Abstain,
+    FailClosed,
+}
+
+/// PII-safe, fixed-vocabulary guard outcome metadata attached additively to `Finish.result["guard"]`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct GuardResultMeta {
+    pub outcome: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codes: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reviewer: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub envelope_stripped: bool,
+}
+
 /// Cross-family L2 reviewer prompt plan produced by `GuardPort::reviewer_plan`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReviewerPlan {
@@ -56,6 +87,7 @@ pub struct ReviewerPlan {
     pub system: String,
     pub prompt: String,
     pub timeout_secs: u64,
+    pub on_error: ReviewerOnError,
 }
 
 /// Parsed L2 reviewer decision returned by `GuardPort::parse_reviewer_reply`.
@@ -135,6 +167,38 @@ pub trait GuardPort: Send + Sync {
         _agent: &AgentId,
         _raw: &str,
     ) -> Option<ReviewerDecision> {
+        None
+    }
+
+    /// Optional nonce-envelope namespace when `envelope_namespace` is enabled on this guard.
+    fn envelope_namespace(
+        &self,
+        _profile: &ProfileId,
+        _revision: &Revision,
+        _agent: &AgentId,
+    ) -> Option<String> {
+        None
+    }
+
+    /// Strips nonce-tagged internal reasoning and extracts the customer section; fails closed with a fixed code on error.
+    fn extract_envelope(
+        &self,
+        _profile: &ProfileId,
+        _revision: &Revision,
+        _agent: &AgentId,
+        raw: &str,
+        _nonce: &str,
+    ) -> Result<String, &'static str> {
+        Ok(raw.to_owned())
+    }
+
+    /// Configured fail-closed fallback message when a guard blocks outside `check_pre_send` (e.g. envelope or fail-closed reviewer).
+    fn fallback_message(
+        &self,
+        _profile: &ProfileId,
+        _revision: &Revision,
+        _agent: &AgentId,
+    ) -> Option<String> {
         None
     }
 

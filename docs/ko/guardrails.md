@@ -10,7 +10,7 @@
 
 `(profile, agent)`에 가드가 활성화되어 있으면 워커는 최종 응답을 커밋하기 전에 `Worker::guard_reply`(`crates/bot-runtime/src/worker/guard.rs`)를 실행합니다.
 
-1. **신뢰 출처 전용 근거:** 검증된 지식 문서(`trusted_docs`)와 완료된 도구 결과(`trusted_tool_results`)만으로 `GuardEvidence`를 구성하며, 최근 어시스턴트 턴과 비신뢰 고객 발화(`user_messages`)를 엄격히 분리합니다.
+1. **신뢰 출처 전용 근거:** 검증된 지식 문서(`trusted_docs`)와 완료된 도구 결과(`trusted_tool_results`, 직접 API 러너의 단계 교환 및 VM CLI 러너의 호스트 `CallLedger` 완료 결과 포함)만으로 `GuardEvidence`를 구성하며, 최근 어시스턴트 턴과 비신뢰 고객 발화(`user_messages`)를 엄격히 분리합니다.
 2. **검증 전 정제 (`scrub`):** 선택적으로 가벼운 인라인 마크다운(`**bold**`, `` `code` ``, `# ` 제목)을 제거하면서 펜스 코드 블록·표는 구조 검사를 위해 보존하고, `\n\n` 다중 말풍선 구분을 유지하며, 근접 중복 문장(`trigram_jaccard >= near_dup_jaccard`)을 제거합니다.
 3. **초안 평가 (`check_draft`):** 우회 방지 정규화(NFKC, 제로폭·양방향 제어문자 제거, 키릴/그리스 유사문자 폴딩, 공백 축약)를 수행한 뒤 PII/시크릿, 내부 유출, 신뢰 출처 전용 팩트, 링크, 절 단위 정규식 정책, 구조를 스캔합니다.
 4. **도구 없는 1회 유도 재작성:** 단계 실행 러너에서 `check_draft`가 실패하면 워커는 `tools: []` 상태로 PII가 없는 고정 위반 코드와 힌트만 주입해 최대 **1회** 재작성 턴을 실행하고(중복 도구 부작용 0건 보장), 다시 정제·검증합니다.
@@ -23,16 +23,17 @@
 |---|---|---|
 | `strip_mild_markdown` | `false` | 구조 검사 전 `scrub` 단계에서 인라인 굵게, 인라인 코드, `# ` 제목을 결정론적으로 제거합니다. |
 | `structured_output` | `false` | JSON·YAML 등 구조화 출력이 깨지지 않도록 `scrub`(마크다운 제거·문장 중복 제거), `repeat_sentence`·`near_duplicate_reply` 검사, 줄 제거 `salvage`를 생략하고 원문을 보존합니다. |
+| `envelope_namespace` | `null` | 옵트인 실행별 논스 봉투 네임스페이스(`<{ns}-internal-{nonce}>` / `<{ns}-customer-{nonce}>`). 설정 시 워커가 16자리 16진 논스를 주입하고 L1 검사 전에 내부 추론을 제거하며, 태그 누락·중복·겹침·외부 태그 유출 시 fail-closed로 차단합니다(`envelope_invalid` / `envelope_foreign_tag`). |
 | `fallback_message` | `"We are checking the exact details and will follow up shortly."` | `check_pre_send`가 초안을 차단할 때 fail-closed로 반환하는 안전 문구. |
 | `pii` | *(모든 검사 활성)* | `literal_secrets`(`>= 8`자), `check_bearer_tokens`(`Bearer`, `sk`/`pk`/`xoxb`/`ghp`/`AIza` 등), `check_payment_cards`(Luhn 검증 13~19자리), `check_email`, `check_phone`, `extra_patterns`(`{code, pattern, severity, rewrite_hint}`), `known_allowed_values`(근거 차감 허용). |
 | `leaks` | *(아래 기본값)* | `forbidden_tags`(기본 `system`, `tool_call`, `tool_result`, `function_calls`, `antml`), `tool_names`, `model_names`, `staff_names`, `internal_terms`(기본 `system prompt`, `시스템 프롬프트`), `id_patterns`, `check_raw_json`(`true`), `check_iso_timestamp`(`true`), `check_template_placeholders`(`true`, `{{...}}`). |
 | `facts` | `check_currency: true`, `allow_derived_arithmetic: true` | `TrustedCorpus` 기준 근거 검증기: `check_currency`(한국어 복합 원화 단위 `조`/`억`/`만`/`천`/`백` 포함), `allow_derived_arithmetic`(신뢰 금액 간 1단계 `a + b` / `|a - b|`), `allow_ratio_arithmetic`(`false`, 신뢰 `%` 토큰·비율 JSON 필드의 1단계 비율 계산 옵트인), `allow_user_stated_currency`(`false`), `check_periods`(`false`), `check_numbers`(`false`, `min_digits: 2`), `exempt_numbers`, `untrusted_injection_texts`(비신뢰 텍스트에만 존재하는 `>= 4`자리 숫자를 되풀이하면 `tainted_injection_compliance`). |
 | `links` | `allow_grounded_urls: true` | `allowed_host_suffixes`(정확한 호스트 또는 서브도메인 접미사), `allow_grounded_urls`(`TrustedCorpus`에 원문으로 존재하는 URL 허용), `forbid_all_links`(`false`, 허용 목록과 무관하게 모든 URL 차단). 기형·제어문자 URL 거부. |
-| `structure` | `min_target_script_ratio: 0.55`, `near_dup_jaccard: 0.78` | `max_bubbles`(`\n\n` 기준 분할), `max_chars`, `max_sentences`, `forbid_markdown_tables_fences`(`false`), `max_list_items`, `target_script`(`hangul` 또는 `latin`), `min_target_script_ratio`, `near_dup_jaccard`, `recent_bot_turns`, `answered_slot_patterns`(`repeat_question`). |
+| `structure` | `min_target_script_ratio: 0.55`, `near_dup_jaccard: 0.78` | `max_bubbles`(`\n\n` 기준 분할), `max_chars`, `max_sentences`, `forbid_markdown_tables_fences`(`false`), `max_list_items`, `target_script`(`hangul` 또는 `latin`), `min_target_script_ratio`, `forbid_foreign_scripts`(`false`, 라틴 브랜드명은 유지하면서 히라가나·가타카나·한자·키릴·아랍 등 외국 문자 혼입을 하드 차단), `near_dup_jaccard`, `recent_bot_turns`, `answered_slot_patterns`(`repeat_question`). |
 | `patterns[]` | `[]` | 절 단위 선언적 정규식 규칙: `code`, `severity`(`hard` / `salvageable` / `warn`), `pattern`, `after_neg`(일치 뒤 거절 창), `before_cond`(일치 앞 조건부 창), `safe_context`(문장 전체 예외), `window_chars`(`40`, `8..=200` 범위 제한), `rewrite_hint`. |
 | `input_routes[]` | `[]` | 모델 호출 전에 정규화된 사용자 입력으로 평가하는 결정론적 사전 라우트: `code`, `pattern`, 선택 `exclude_pattern`, `response`. 첫 일치가 `response`를 즉시 커밋합니다(`bot.guard.outcome = "input_routed"`). |
 | `required_rules[]` | `[]` | 조건부 필수 고지 규칙: `code`, `severity`, `when_input` / `when_draft`(하나 이상 필수), `require_pattern`, 선택 `safe_context`, `rewrite_hint`. 트리거가 일치하면 필수 안내 문구 포함을 강제합니다. |
-| `reviewer` | `mode: off` | L1 통과 후 실행하는 선택적 교차 계열 L2 근거 리뷰어: `mode`(`off` / `risk` / `always`), `model`(`host.json` `models.<profile>` 대조 검증), `risk_input_pattern`, `risk_draft_pattern`, `trigger_on_tool_calls`, `instructions`, `timeout_secs`(기본 `30`, `5..=120` 제한). 수정안은 반드시 L1 정제·구제·`check_pre_send`를 다시 통과하며, 일시 오류는 L1 기준으로 페일오픈되고 연속 3회 실패 시 60초 회로차단기가 열립니다. |
+| `reviewer` | `mode: off` | L1 통과 후 실행하는 선택적 교차 계열 L2 근거 리뷰어: `mode`(`off` / `risk` / `always`), `model`(`host.json` `models.<profile>` 대조 검증), `risk_input_pattern`, `risk_draft_pattern`, `trigger_on_tool_calls`, `instructions`, `timeout_secs`(기본 `30`, `5..=120` 제한), `on_error`(`fail_open` 기본 / `abstain` / `fail_closed`). 수정안은 반드시 L1 정제·구제·`check_pre_send`를 다시 통과하며, 연속 3회 일시 실패 시 60초 회로차단기가 열리고 `on_error` 정책을 따릅니다. |
 
 ## 금액 근거 검증과 보상 약속 차단
 
@@ -60,4 +61,4 @@ structure:
   forbid_markdown_tables_fences: true
 ```
 
-관련 문서: [프로필 명세](profile-spec.md) · [선언적 지식](knowledge.md) · [아키텍처](architecture.md) · [보안](security.md) · [관리자 및 관측성](admin.md)
+관련 문서: [프로필 명세](profile-spec.md) · [선언적 지식](knowledge.md) · [SDK 임베드](sdk.md) · [아키텍처](architecture.md) · [보안](security.md) · [관리자 및 관측성](admin.md)

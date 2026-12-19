@@ -42,6 +42,10 @@ pub struct StructureConfig {
     pub target_script: Option<TargetScript>,
     #[serde(default = "default_script_ratio")]
     pub min_target_script_ratio: f64,
+    /// When true and `target_script` is set, rejects stray foreign-script characters
+    /// (e.g., Hiragana/Katakana/Han/Cyrillic/Arabic in Hangul output) while keeping Latin brand names.
+    #[serde(default)]
+    pub forbid_foreign_scripts: bool,
     #[serde(default = "default_jaccard")]
     pub near_dup_jaccard: f64,
     #[serde(default)]
@@ -69,6 +73,7 @@ impl Default for StructureConfig {
             max_list_items: None,
             target_script: None,
             min_target_script_ratio: 0.55,
+            forbid_foreign_scripts: false,
             near_dup_jaccard: 0.78,
             recent_bot_turns: Vec::new(),
             answered_slot_patterns: Vec::new(),
@@ -291,7 +296,38 @@ pub(crate) fn scan_structure_for_output(
                 rewrite_hint: "Respond in the expected customer language.".to_owned(),
             });
         }
+        if cfg.forbid_foreign_scripts && has_foreign_script(&joined, script) {
+            out.push(Violation {
+                code: "foreign_script_leak".to_owned(),
+                severity: Severity::Hard,
+                detail: "unexpected_foreign_script".to_owned(),
+                rewrite_hint:
+                    "Remove stray foreign-script characters and write strictly in the target language."
+                        .to_owned(),
+            });
+        }
     }
 
     out
+}
+
+fn is_cjk_jp_cyr_arab(c: char) -> bool {
+    matches!(
+        c,
+        '\u{3040}'..='\u{309F}' // Hiragana
+            | '\u{30A0}'..='\u{30FA}' // Katakana (excludes U+30FB middle dot)
+            | '\u{30FC}'..='\u{30FF}'
+            | '\u{3400}'..='\u{4DBF}' // CJK Extension A
+            | '\u{4E00}'..='\u{9FFF}' // CJK Unified Ideographs
+            | '\u{F900}'..='\u{FAFF}' // CJK Compatibility Ideographs
+            | '\u{0400}'..='\u{04FF}' // Cyrillic
+            | '\u{0600}'..='\u{06FF}' // Arabic
+    )
+}
+
+fn has_foreign_script(text: &str, target: TargetScript) -> bool {
+    text.chars().any(|c| match target {
+        TargetScript::Hangul => is_cjk_jp_cyr_arab(c),
+        TargetScript::Latin => ('가'..='힣').contains(&c) || is_cjk_jp_cyr_arab(c),
+    })
 }
