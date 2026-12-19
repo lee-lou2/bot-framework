@@ -22,7 +22,7 @@ pub use model::{
     QueryRequest, QueryResponse, ReadDocResult, RelationExcerpt, ResolvedStrategy, ScopePolicy,
     SearchHit, Strategy, SyncMetadata, ValidityStatus,
 };
-pub use reload::{FolderFingerprint, ReloadOutcome, ReloadableKnowledge};
+pub use reload::{FolderFingerprint, KnowledgeSnapshot, ReloadOutcome, ReloadableKnowledge};
 pub use sync::{RemoteRecord, SyncDiff, SyncEntry, SyncState};
 pub use tree::{
     ChoiceOutcome, DecisionOracle, DecisionTreeCorpus, ItemScore, OracleError, TreeItem, TreeNode,

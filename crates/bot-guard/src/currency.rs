@@ -63,31 +63,25 @@ pub(crate) fn has_korean_scale(raw: &str) -> bool {
         || raw.contains('백')
 }
 
-/// Returns true when a bare `원` match is immediately followed by Korean compound-noun suffixes
-/// that turn `<N>원` into a non-currency word (e.g., `1원칙`, `1원룸`, `3원색`, `2원화`) without
-/// exempting real currency copulas (`10,000원입니다`, `5,000원대`, `10,000원화`).
+/// Returns true when a bare small integer (`1..=10`, no comma or Korean scale unit) + `원` is
+/// immediately followed by an unambiguous Korean non-currency compound suffix (e.g., `1원칙`,
+/// `1원룸`, `2원화`, `3원색`, `1원피스`) while never exempting real currency expressions such as
+/// `5,000원정도`, `10,000원입니다`, `5,000원대`, or `10,000원화`.
 pub(crate) fn is_non_currency_korean_noun(clean: &str, raw: &str, end: usize) -> bool {
-    const ALWAYS_NON_CURRENCY: &[&str] = &[
-        "칙", "룸", "소", "색", "형", "본", "고", "자", "생", "판", "문", "산지", "단", "료", "통",
-        "점", "반", "주", "기", "시", "격", "거리", "서", "천", "초", "활", "정", "조", "피스",
-        "데이", "터치", "클릭", "스톱", "웨이",
+    const NON_CURRENCY_COMPOUNDS: &[&str] = &[
+        "칙", "룸", "소", "색", "산지", "피스", "데이", "터치", "클릭", "스톱", "웨이", "화",
     ];
-    if !raw.ends_with('원') || has_korean_scale(raw) {
+    if !raw.ends_with('원') || has_korean_scale(raw) || raw.contains(',') {
+        return false;
+    }
+    let Some(val) = parse_currency_int(raw) else {
+        return false;
+    };
+    if !(1..=10).contains(&val) {
         return false;
     }
     let after = &clean[end..];
-    if ALWAYS_NON_CURRENCY.iter().any(|s| after.starts_with(s)) {
-        return true;
-    }
-    // `2원화`, `3원화` (dualization/tripartition) when bare small integer without comma or scale.
-    if after.starts_with('화')
-        && !raw.contains(',')
-        && let Some(val) = parse_currency_int(raw)
-        && (1..=10).contains(&val)
-    {
-        return true;
-    }
-    false
+    NON_CURRENCY_COMPOUNDS.iter().any(|s| after.starts_with(s))
 }
 
 /// Parses a matched currency token into an integer value, supporting compound Korean KRW units

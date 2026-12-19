@@ -433,3 +433,23 @@ async fn opt_in_nonce_envelope_strips_internal_reasoning_and_blocks_missing_tags
         serde_json::json!(["envelope_invalid"])
     );
 }
+
+#[tokio::test]
+async fn vm_loop_and_non_step_reviewer_enforce_fail_closed_on_error() {
+    let loop_model = LoopModel::new("Standard delivery takes 2 business days.");
+    let mut r = rig(loop_model);
+    r.worker = r.worker.with_guard(Arc::new(EvidenceCheckingGuard {
+        enable_reviewer: true,
+        on_error: ReviewerOnError::FailClosed,
+        ..Default::default()
+    }));
+    assert_eq!(r.worker.execute(agent_run("r1")).await, Outcome::Succeeded);
+    let (res, _) = finish_json(&r);
+    assert_eq!(res["text"], "Safe fallback.");
+    assert_eq!(res["guard"]["outcome"], "blocked");
+    assert_eq!(res["guard"]["reviewer"], "failed_closed");
+    assert_eq!(
+        res["guard"]["codes"],
+        serde_json::json!(["reviewer_unavailable"])
+    );
+}

@@ -12,7 +12,7 @@ use crate::{
 };
 use bot_core::{
     command::JsonPayload,
-    guard::{GuardResultMeta, GuardVerdict, ReviewerDecision, ReviewerOnError},
+    guard::{GuardPort, GuardResultMeta, GuardVerdict, ReviewerDecision, ReviewerOnError},
     state::RunContext,
     trace::{SpanKind, key, now_nano},
 };
@@ -23,6 +23,7 @@ use std::{
 
 pub(crate) use super::guard_evidence::ReviewerBreaker;
 
+pub(super) const OUTPUT_ENVELOPE_MARKER: &str = "\n\n## Output Envelope\n";
 const MIN_REVIEWER_TIMEOUT_SECS: u64 = 5;
 const MAX_REVIEWER_TIMEOUT_SECS: u64 = 120;
 const DEFAULT_FALLBACK: &str = "We are checking the exact details and will follow up shortly.";
@@ -51,9 +52,53 @@ fn record_reviewer_failure(
     }
 }
 
+/// Returns true if `text` contains any `<...-(internal|customer)...>` envelope-shaped tag.
+fn contains_envelope_tag(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(open) = rest.find('<') {
+        rest = &rest[open + 1..];
+        let Some(close) = rest.find('>') else {
+            break;
+        };
+        let tag = rest[..close].trim().trim_start_matches('/');
+        if tag.contains("-internal") || tag.contains("-customer") {
+            return true;
+        }
+        rest = &rest[close + 1..];
+    }
+    false
+}
+
+/// Extracts or verifies customer-only text from a guided rewrite when nonce envelopes are active.
+/// If the model re-wrapped its output in valid envelope tags, extracts only the customer section;
+/// if any malformed or cross-namespace envelope tag remains, rejects the rewrite fail-closed.
+fn sanitize_enveloped_rewrite(
+    guard: &dyn GuardPort,
+    ctx: &RunContext,
+    envelope_nonce: Option<&str>,
+    revised: String,
+) -> Option<String> {
+    let Some(nonce) = envelope_nonce else {
+        return Some(revised);
+    };
+    let profile = &ctx.attempt.profile;
+    let rev = &ctx.work.revision;
+    let agent = &ctx.agent;
+    if guard.envelope_namespace(profile, rev, agent).is_none() {
+        return Some(revised);
+    }
+    if contains_envelope_tag(&revised) {
+        return guard
+            .extract_envelope(profile, rev, agent, &revised, nonce)
+            .ok();
+    }
+    Some(revised)
+}
+
 impl Worker {
-    /// Runs a single zero-tool guided rewrite on the primary model, stripping inline images from
-    /// copied history so repairs remain fast and free of duplicate side effects.
+    /// Runs a single zero-tool guided rewrite on the primary model, stripping inline images and
+    /// any `## Output Envelope` instruction so repairs produce clean customer-facing text only.
     #[allow(clippy::too_many_arguments)]
     async fn run_guided_rewrite(
         &self,
@@ -62,6 +107,7 @@ impl Worker {
         assembled: &Assembled,
         exchanges: &[Exchange],
         model: &dyn ModelRunner,
+        envelope_nonce: Option<&str>,
         candidate: &str,
         repair_prompt: &str,
     ) -> Option<String> {
@@ -97,10 +143,20 @@ impl Worker {
             text: repair_prompt.to_owned(),
             images: Vec::new(),
         });
+        let system = if envelope_nonce.is_some() {
+            assembled
+                .system
+                .split(OUTPUT_ENVELOPE_MARKER)
+                .next()
+                .unwrap_or(&assembled.system)
+                .to_owned()
+        } else {
+            assembled.system.clone()
+        };
         let req = ModelRequest {
             attempt: ctx.attempt.clone(),
             model: assembled.model.clone(),
-            system: assembled.system.clone(),
+            system,
             conversation: rewrite_conv,
             tools: Vec::new(),
             exchanges: Vec::new(),
@@ -219,113 +275,198 @@ impl Worker {
                     assembled,
                     exchanges,
                     model,
+                    envelope_nonce,
                     &candidate,
                     &report.repair_prompt,
                 )
                 .await
+            && let Some(clean_revised) =
+                sanitize_enveloped_rewrite(guard.as_ref(), ctx, envelope_nonce, revised)
         {
             rewrote = true;
-            candidate = guard.scrub(profile, rev, agent, &revised).text;
+            candidate = guard.scrub(profile, rev, agent, &clean_revised).text;
             report = guard.check_draft(profile, rev, agent, &candidate, &evidence);
         }
 
-        // 3. Optional cross-family L2 reviewer when L1 passes; any revision re-enters the unified L1 check.
+        // 3. Optional cross-family L2 reviewer when L1 passes (runs for both Step and VM Loop primary turns).
         let used_tools = !exchanges.is_empty() || !extra_tool_results.is_empty();
         if report.ok
-            && let Some(model) = runner
             && !control.stopped()
             && let Some(plan) =
                 guard.reviewer_plan(profile, rev, agent, &candidate, &evidence, used_tools)
-            && let Some(rev_runner) = self.deps.models.runner(profile, &plan.model)
-            && rev_runner.kind() == RunnerKind::Step
         {
-            let breaker_key = format!("{}:{}", profile.0, plan.model);
-            let now = Instant::now();
-            if !self.reviewer_breaker.allow(&breaker_key, now) {
-                tracing::warn!(
-                    profile = %profile.0,
-                    agent = %agent.0,
-                    model = %plan.model,
-                    on_error = ?plan.on_error,
-                    "l2 reviewer circuit breaker open"
-                );
-                record_reviewer_failure(
-                    plan.on_error,
-                    &mut reviewer_status,
-                    &mut reviewer_blocked,
-                    true,
-                );
-            } else {
-                let rev_timeout = Duration::from_secs(
-                    plan.timeout_secs
-                        .clamp(MIN_REVIEWER_TIMEOUT_SECS, MAX_REVIEWER_TIMEOUT_SECS),
-                );
-                let rev_req = ModelRequest {
-                    attempt: ctx.attempt.clone(),
-                    model: plan.model.clone(),
-                    system: plan.system,
-                    conversation: vec![Message {
-                        role: Role::User,
-                        speaker: None,
-                        text: plan.prompt,
-                        images: Vec::new(),
-                    }],
-                    tools: Vec::new(),
-                    exchanges: Vec::new(),
-                    limits: Limits {
-                        total: self.cfg.limits.total.min(rev_timeout),
-                        idle: self.cfg.limits.idle.min(rev_timeout),
-                    },
-                    cancel: control.signal(),
-                    builtin: BTreeSet::new(),
-                    relay: None,
-                    session: None,
-                };
-                match rev_runner.step(rev_req).await {
-                    Ok(ModelStep::Final { text: rev_text, .. }) => {
-                        self.reviewer_breaker.record_success(&breaker_key);
-                        match guard.parse_reviewer_reply(profile, rev, agent, &rev_text) {
-                            Some(ReviewerDecision::Pass) => {
-                                reviewer_status = Some("passed");
-                            }
-                            Some(ReviewerDecision::Revise { issues, fix_hint }) => {
-                                let issue_tag = if issues.is_empty() {
-                                    "reviewer_fix".to_owned()
-                                } else {
-                                    issues.join(",")
-                                };
-                                let repair = format!(
-                                    "Revise the draft to fix these independent review findings:\n- [{issue_tag}] {fix_hint}\n\n\
-                                     Output ONLY the revised customer-facing reply itself — no preamble, explanation, or notes about what was changed."
-                                );
-                                if let Some(revised) = self
-                                    .run_guided_rewrite(
-                                        ctx, control, assembled, exchanges, model, &candidate,
-                                        &repair,
-                                    )
-                                    .await
-                                {
-                                    let scrubbed = guard.scrub(profile, rev, agent, &revised).text;
-                                    let recheck = guard
-                                        .check_draft(profile, rev, agent, &scrubbed, &evidence);
-                                    if recheck.ok || !recheck.has_hard_violation {
-                                        candidate = scrubbed;
-                                        report = recheck;
-                                        reviewer_revised = true;
-                                        reviewer_status = Some("revised");
-                                    } else {
-                                        reviewer_status = Some("revise_rejected");
+            let rev_runner = self
+                .deps
+                .models
+                .runner(profile, &plan.model)
+                .filter(|r| r.kind() == RunnerKind::Step);
+            match rev_runner {
+                None => {
+                    tracing::warn!(
+                        profile = %profile.0,
+                        agent = %agent.0,
+                        model = %plan.model,
+                        on_error = ?plan.on_error,
+                        "l2 reviewer model missing or non-step runner"
+                    );
+                    record_reviewer_failure(
+                        plan.on_error,
+                        &mut reviewer_status,
+                        &mut reviewer_blocked,
+                        false,
+                    );
+                }
+                Some(rev_runner) => {
+                    let breaker_key = format!("{}:{}", profile.0, plan.model);
+                    let now = Instant::now();
+                    if !self.reviewer_breaker.allow(&breaker_key, now) {
+                        tracing::warn!(
+                            profile = %profile.0,
+                            agent = %agent.0,
+                            model = %plan.model,
+                            on_error = ?plan.on_error,
+                            "l2 reviewer circuit breaker open"
+                        );
+                        record_reviewer_failure(
+                            plan.on_error,
+                            &mut reviewer_status,
+                            &mut reviewer_blocked,
+                            true,
+                        );
+                    } else {
+                        let rev_timeout = Duration::from_secs(
+                            plan.timeout_secs
+                                .clamp(MIN_REVIEWER_TIMEOUT_SECS, MAX_REVIEWER_TIMEOUT_SECS),
+                        );
+                        let rev_req = ModelRequest {
+                            attempt: ctx.attempt.clone(),
+                            model: plan.model.clone(),
+                            system: plan.system,
+                            conversation: vec![Message {
+                                role: Role::User,
+                                speaker: None,
+                                text: plan.prompt,
+                                images: Vec::new(),
+                            }],
+                            tools: Vec::new(),
+                            exchanges: Vec::new(),
+                            limits: Limits {
+                                total: self.cfg.limits.total.min(rev_timeout),
+                                idle: self.cfg.limits.idle.min(rev_timeout),
+                            },
+                            cancel: control.signal(),
+                            builtin: BTreeSet::new(),
+                            relay: None,
+                            session: None,
+                        };
+                        match rev_runner.step(rev_req).await {
+                            Ok(ModelStep::Final { text: rev_text, .. }) => {
+                                self.reviewer_breaker.record_success(&breaker_key);
+                                match guard.parse_reviewer_reply(profile, rev, agent, &rev_text) {
+                                    Some(ReviewerDecision::Pass) => {
+                                        reviewer_status = Some("passed");
                                     }
-                                } else {
-                                    reviewer_status = Some("revise_failed");
+                                    Some(ReviewerDecision::Revise { issues, fix_hint }) => {
+                                        if let Some(model) = runner {
+                                            let issue_tag = if issues.is_empty() {
+                                                "reviewer_fix".to_owned()
+                                            } else {
+                                                issues.join(",")
+                                            };
+                                            let repair = format!(
+                                                "Revise the draft to fix these independent review findings:\n- [{issue_tag}] {fix_hint}\n\n\
+                                                 Output ONLY the revised customer-facing reply itself — no preamble, explanation, or notes about what was changed."
+                                            );
+                                            if let Some(revised) = self
+                                                .run_guided_rewrite(
+                                                    ctx,
+                                                    control,
+                                                    assembled,
+                                                    exchanges,
+                                                    model,
+                                                    envelope_nonce,
+                                                    &candidate,
+                                                    &repair,
+                                                )
+                                                .await
+                                                && let Some(clean_revised) =
+                                                    sanitize_enveloped_rewrite(
+                                                        guard.as_ref(),
+                                                        ctx,
+                                                        envelope_nonce,
+                                                        revised,
+                                                    )
+                                            {
+                                                let scrubbed = guard
+                                                    .scrub(profile, rev, agent, &clean_revised)
+                                                    .text;
+                                                let recheck = guard.check_draft(
+                                                    profile, rev, agent, &scrubbed, &evidence,
+                                                );
+                                                if recheck.ok || !recheck.has_hard_violation {
+                                                    candidate = scrubbed;
+                                                    report = recheck;
+                                                    reviewer_revised = true;
+                                                    reviewer_status = Some("revised");
+                                                } else {
+                                                    reviewer_status = Some("revise_rejected");
+                                                }
+                                            } else {
+                                                reviewer_status = Some("revise_failed");
+                                            }
+                                        } else {
+                                            // Loop/VM primary runner cannot execute a zero-tool step rewrite.
+                                            record_reviewer_failure(
+                                                plan.on_error,
+                                                &mut reviewer_status,
+                                                &mut reviewer_blocked,
+                                                false,
+                                            );
+                                        }
+                                    }
+                                    None => {
+                                        tracing::warn!(
+                                            profile = %profile.0,
+                                            agent = %agent.0,
+                                            on_error = ?plan.on_error,
+                                            "l2 reviewer returned unparseable verdict"
+                                        );
+                                        record_reviewer_failure(
+                                            plan.on_error,
+                                            &mut reviewer_status,
+                                            &mut reviewer_blocked,
+                                            false,
+                                        );
+                                    }
                                 }
                             }
-                            None => {
+                            Ok(ModelStep::Calls { .. }) => {
                                 tracing::warn!(
                                     profile = %profile.0,
                                     agent = %agent.0,
                                     on_error = ?plan.on_error,
-                                    "l2 reviewer returned unparseable verdict"
+                                    "l2 reviewer unexpectedly returned tool calls"
+                                );
+                                record_reviewer_failure(
+                                    plan.on_error,
+                                    &mut reviewer_status,
+                                    &mut reviewer_blocked,
+                                    false,
+                                );
+                            }
+                            Err(err) => {
+                                let tripped = err.transient()
+                                    && self
+                                        .reviewer_breaker
+                                        .record_transient_failure(&breaker_key, Instant::now());
+                                tracing::warn!(
+                                    profile = %profile.0,
+                                    agent = %agent.0,
+                                    code = err.code(),
+                                    transient = err.transient(),
+                                    breaker_tripped = tripped,
+                                    on_error = ?plan.on_error,
+                                    "l2 reviewer failed"
                                 );
                                 record_reviewer_failure(
                                     plan.on_error,
@@ -335,41 +476,6 @@ impl Worker {
                                 );
                             }
                         }
-                    }
-                    Ok(ModelStep::Calls { .. }) => {
-                        tracing::warn!(
-                            profile = %profile.0,
-                            agent = %agent.0,
-                            on_error = ?plan.on_error,
-                            "l2 reviewer unexpectedly returned tool calls"
-                        );
-                        record_reviewer_failure(
-                            plan.on_error,
-                            &mut reviewer_status,
-                            &mut reviewer_blocked,
-                            false,
-                        );
-                    }
-                    Err(err) => {
-                        let tripped = err.transient()
-                            && self
-                                .reviewer_breaker
-                                .record_transient_failure(&breaker_key, Instant::now());
-                        tracing::warn!(
-                            profile = %profile.0,
-                            agent = %agent.0,
-                            code = err.code(),
-                            transient = err.transient(),
-                            breaker_tripped = tripped,
-                            on_error = ?plan.on_error,
-                            "l2 reviewer failed"
-                        );
-                        record_reviewer_failure(
-                            plan.on_error,
-                            &mut reviewer_status,
-                            &mut reviewer_blocked,
-                            false,
-                        );
                     }
                 }
             }

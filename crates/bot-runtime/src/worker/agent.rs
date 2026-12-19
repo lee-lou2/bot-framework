@@ -222,9 +222,9 @@ impl Worker {
             .and_then(|g| g.envelope_namespace(&attempt.profile, &ctx.work.revision, &ctx.agent))
             .map(|ns| {
                 let nonce = bot_core::guard::fresh_nonce();
+                assembled.system.push_str(super::guard::OUTPUT_ENVELOPE_MARKER);
                 assembled.system.push_str(&format!(
-                    "\n\n## Output Envelope\n\
-                     Wrap your private reasoning inside `<{ns}-internal-{nonce}>...</{ns}-internal-{nonce}>` \
+                    "Wrap your private reasoning inside `<{ns}-internal-{nonce}>...</{ns}-internal-{nonce}>` \
                      and wrap your final customer-facing reply inside `<{ns}-customer-{nonce}>...</{ns}-customer-{nonce}>`. \
                      Include each tag pair exactly once and never emit tags inside the customer section."
                 ));

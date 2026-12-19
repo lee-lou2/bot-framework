@@ -82,12 +82,10 @@ pub fn parse_envelope(raw: &str, spec: &EnvelopeSpec) -> Result<ParsedEnvelope, 
         return Err(EnvelopeError::OverlappingSections);
     }
 
-    // Reject any stale, forged, or foreign namespace envelope tags inside customer text.
-    let foreign_re = Regex::new(&format!(
-        r"(?i)</?{}-(?:internal|customer)(?:-[a-z0-9]+)?\s*>",
-        regex::escape(&spec.namespace)
-    ))
-    .map_err(|_| EnvelopeError::InvalidSpec)?;
+    // Reject any stale, forged, or cross-namespace envelope tags inside customer text.
+    let foreign_re =
+        Regex::new(r"(?i)</?[a-z0-9][a-z0-9_-]*-(?:internal|customer)(?:-[a-z0-9]+)?\s*>")
+            .map_err(|_| EnvelopeError::InvalidSpec)?;
     if let Some(m) = foreign_re.find(&customer) {
         return Err(EnvelopeError::ForeignTagLeak(m.as_str().to_owned()));
     }

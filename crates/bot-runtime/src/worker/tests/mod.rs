@@ -6,6 +6,7 @@ mod fake_ledger;
 mod fake_runs;
 mod fakes;
 mod fallback;
+mod guard_envelope;
 mod guard_extensions;
 mod guard_parity;
 mod knowledge_and_guard;

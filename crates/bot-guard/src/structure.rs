@@ -311,23 +311,35 @@ pub(crate) fn scan_structure_for_output(
     out
 }
 
-fn is_cjk_jp_cyr_arab(c: char) -> bool {
+fn is_latin_letter(c: char) -> bool {
+    c.is_ascii_alphabetic()
+        || matches!(
+            c,
+            '\u{00C0}'..='\u{00D6}'
+                | '\u{00D8}'..='\u{00F6}'
+                | '\u{00F8}'..='\u{024F}'
+                | '\u{1E00}'..='\u{1EFF}'
+        )
+}
+
+fn is_hangul_letter(c: char) -> bool {
     matches!(
         c,
-        '\u{3040}'..='\u{309F}' // Hiragana
-            | '\u{30A0}'..='\u{30FA}' // Katakana (excludes U+30FB middle dot)
-            | '\u{30FC}'..='\u{30FF}'
-            | '\u{3400}'..='\u{4DBF}' // CJK Extension A
-            | '\u{4E00}'..='\u{9FFF}' // CJK Unified Ideographs
-            | '\u{F900}'..='\u{FAFF}' // CJK Compatibility Ideographs
-            | '\u{0400}'..='\u{04FF}' // Cyrillic
-            | '\u{0600}'..='\u{06FF}' // Arabic
+        '\u{AC00}'..='\u{D7A3}' | '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}'
     )
 }
 
+/// Allowlist-based foreign-script check: any alphabetic character outside the allowed script family
+/// (including CJK/Han supplemental planes like U+20BB7, Hiragana, Katakana, Lao, Thai, Cyrillic,
+/// Arabic, Greek, Hebrew, Devanagari, etc.) is rejected.
 fn has_foreign_script(text: &str, target: TargetScript) -> bool {
-    text.chars().any(|c| match target {
-        TargetScript::Hangul => is_cjk_jp_cyr_arab(c),
-        TargetScript::Latin => ('가'..='힣').contains(&c) || is_cjk_jp_cyr_arab(c),
+    text.chars().any(|c| {
+        if !c.is_alphabetic() {
+            return false;
+        }
+        match target {
+            TargetScript::Hangul => !(is_hangul_letter(c) || is_latin_letter(c)),
+            TargetScript::Latin => !is_latin_letter(c),
+        }
     })
 }
