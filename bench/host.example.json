@@ -25,7 +25,7 @@
   "providers": {
     "sonnet": {
       "kind": "anthropic-api",
-      "model": "claude-sonnet-5-5",
+      "model": "claude-sonnet-5-6",
       "endpoint": "http://127.0.0.1:18796",
       "secret": "anthropic-key",
       "max_tokens": 2048,

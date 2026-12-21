@@ -222,16 +222,16 @@ def run_cli_case(runner: str, case: dict, sys_prompt: str, work_tmp: pathlib.Pat
                         "baseUrl": "http://127.0.0.1:18796",
                         "api": "anthropic-messages",
                         "apiKey": local_token,
-                        "models": [{"id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5", "reasoning": False,
+                        "models": [{"id": "claude-sonnet-5-6", "name": "Claude Sonnet 5.6", "reasoning": False,
                                     "input": ["text"], "contextWindow": 200000, "maxTokens": 4096}],
                     }
                 }
             }))
-            (pdir / "settings.json").write_text(json.dumps({"defaultProvider": "bench-anth", "defaultModel": "claude-sonnet-5-5"}))
+            (pdir / "settings.json").write_text(json.dumps({"defaultProvider": "bench-anth", "defaultModel": "claude-sonnet-5-6"}))
             env = dict(os.environ, PI_CODING_AGENT_DIR=str(pdir), PI_OFFLINE="1", PI_TELEMETRY="0")
             r = subprocess.run(
                 ["pi", "-p", "--no-session", "--no-mcp", "--tools", "read,grep,find,ls",
-                 "--provider", "bench-anth", "--model", "claude-sonnet-5-5",
+                 "--provider", "bench-anth", "--model", "claude-sonnet-5-6",
                  "--system-prompt", scoped_sys, case["prompt"]],
                 cwd=str(DOCS_DIR), env=env, capture_output=True, text=True, timeout=90,
             )
@@ -242,7 +242,7 @@ def run_cli_case(runner: str, case: dict, sys_prompt: str, work_tmp: pathlib.Pat
             sp_file = work_tmp / f"sys_{case['id']}.txt"
             sp_file.write_text(scoped_sys, encoding="utf-8")
             r = subprocess.run(
-                ["claude", "-p", "--model", "claude-sonnet-5-5",
+                ["claude", "-p", "--model", "claude-sonnet-5-6",
                  "--system-prompt-file", str(sp_file),
                  "--allowed-tools", "Read,Glob,Grep",
                  "--permission-mode", "bypassPermissions",
