@@ -12,7 +12,7 @@ Declare agents, skills, tools, and approval rules in a profile directory, and a 
 
 <div align="center">
 
-https://github.com/user-attachments/assets/8dd06fd7-588e-49d7-9cd9-841e8f96f356
+https://github.com/user-attachments/assets/9bc32e36-8ae6-472c-aafb-e2ecee36b919
 
 </div>
 
