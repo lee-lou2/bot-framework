@@ -10,6 +10,7 @@ use crate::{
     sandbox::{BoxRead, BoxWrite, Pipe},
     text::json_quote,
 };
+use bot_core::{command::JsonPayload, pictures};
 use serde_json::{Map, Value};
 use std::time::Duration;
 use tokio::{
@@ -27,6 +28,9 @@ pub mod wire;
 pub const SUPPORTED: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 /// Maximum byte length of a single JSON-RPC line from the server.
 pub const MAX_FRAME: usize = 1 << 20;
+/// A local server's line may also hold the pictures one call can hand over.
+pub const MAX_STDIO_FRAME: usize =
+    MAX_FRAME + pictures::MAX_PER_CALL * pictures::MAX_BYTES.div_ceil(3) * 4;
 const MAX_SKIPPED: usize = 256;
 const MAX_PAGES: usize = 16;
 const MAX_LISTED: usize = 4096;
@@ -91,7 +95,7 @@ impl Session {
     }
 
     async fn frame(&mut self) -> Result<Value, McpError> {
-        let line = match read_line(&mut self.read, MAX_FRAME).await {
+        let line = match read_line(&mut self.read, MAX_STDIO_FRAME).await {
             Ok(Some(line)) => line,
             Ok(None) => return Err(McpError::Closed),
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
@@ -242,20 +246,39 @@ pub const PASS_KEY: &str = "bot/pass";
 /// Sentinel emitted in `_meta` when `bot/pass` arrives with extra `_meta` keys so the broker rejects it as `invalid_pass`.
 pub const EXTRA_KEY: &str = "bot/extra";
 
+/// An `image` content item addressed to the person, still base64 and unchecked.
+#[derive(Debug, Eq, PartialEq)]
+pub struct UserImage {
+    pub mime: String,
+    pub data: String,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub struct Output {
     pub is_error: bool,
     pub texts: Vec<String>,
+    /// Images whose audience includes the person; the model never sees them.
+    pub images: Vec<UserImage>,
     pub structured: Option<Value>,
     /// Top-level `_meta["bot/wake"]`, stripped before forwarding to the model and converted to a schedule.
     pub wake: Option<Value>,
     /// Top-level `_meta["bot/pass"]`, stripped before forwarding to the model and validated in call context.
     pub pass: Option<Value>,
-    /// True when `_meta` held keys other than `bot/wake` / `bot/pass`; emitted as `EXTRA_KEY` only alongside `pass`.
+    /// True when `_meta` held keys other than `bot/wake` / `bot/pass`, or the result carried images; emitted as
+    /// `EXTRA_KEY` only alongside `pass`.
     pub meta_extra: bool,
 }
 
-/// Accepts only `{content: [{type: "text", text}], isError?, structuredContent?}` and rejects other shapes as `result_shape`.
+/// Whether an item says it is meant for the person (`annotations.audience` includes `user`).
+fn for_person(item: &Map<String, Value>) -> bool {
+    item.get("annotations")
+        .and_then(|a| a.get("audience"))
+        .and_then(Value::as_array)
+        .is_some_and(|audience| audience.iter().any(|who| who == "user"))
+}
+
+/// Accepts only `{content, isError?, structuredContent?}` whose content holds `text` items and images meant for the
+/// person; any other shape is refused as `result_shape`.
 pub fn parse_result(value: &Value) -> Result<Output, &'static str> {
     const SHAPE: &str = "result_shape";
     let obj = value.as_object().ok_or(SHAPE)?;
@@ -264,22 +287,28 @@ pub fn parse_result(value: &Value) -> Result<Output, &'static str> {
         Some(Value::Bool(flag)) => *flag,
         Some(_) => return Err(SHAPE),
     };
-    let mut texts = Vec::new();
+    let (mut texts, mut images) = (Vec::new(), Vec::new());
     for item in obj.get("content").and_then(Value::as_array).ok_or(SHAPE)? {
         let item = item.as_object().ok_or(SHAPE)?;
-        if item.get("type").and_then(Value::as_str) != Some("text") {
-            return Err(SHAPE);
+        let field = |name: &str| item.get(name).and_then(Value::as_str).ok_or(SHAPE);
+        match item.get("type").and_then(Value::as_str) {
+            Some("text") => texts.push(field("text")?.to_owned()),
+            Some("image") if for_person(item) => images.push(UserImage {
+                mime: field("mimeType")?.to_owned(),
+                data: field("data")?.to_owned(),
+            }),
+            _ => return Err(SHAPE),
         }
-        texts.push(
-            item.get("text")
-                .and_then(Value::as_str)
-                .ok_or(SHAPE)?
-                .to_owned(),
-        );
     }
     Ok(Output {
         is_error,
+        meta_extra: !images.is_empty()
+            || obj
+                .get("_meta")
+                .and_then(Value::as_object)
+                .is_some_and(|meta| meta.keys().any(|key| key != WAKE_KEY && key != PASS_KEY)),
         texts,
+        images,
         structured: obj.get("structuredContent").cloned(),
         wake: obj
             .get("_meta")
@@ -291,10 +320,6 @@ pub fn parse_result(value: &Value) -> Result<Output, &'static str> {
             .and_then(Value::as_object)
             .and_then(|meta| meta.get(PASS_KEY))
             .cloned(),
-        meta_extra: obj
-            .get("_meta")
-            .and_then(Value::as_object)
-            .is_some_and(|meta| meta.keys().any(|key| key != WAKE_KEY && key != PASS_KEY)),
     })
 }
 
@@ -335,6 +360,14 @@ pub fn payload(output: &Output) -> Option<String> {
         map.insert("_meta".into(), Value::Object(meta));
     }
     canonicalize(&Value::Object(map))
+}
+
+/// Ends a canonical result's content with one more text item: the host's lines that stand in for pictures.
+pub fn append_text(payload: &JsonPayload, text: &str) -> Option<JsonPayload> {
+    let mut value = parse(&payload.0)?;
+    let content = value.get_mut("content")?.as_array_mut()?;
+    content.push(serde_json::json!({"type": "text", "text": text}));
+    canonicalize(&value).map(JsonPayload)
 }
 
 /// Fixed error payload returned to the model on JSON-RPC errors without forwarding server text.
