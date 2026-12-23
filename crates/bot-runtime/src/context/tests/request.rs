@@ -556,3 +556,26 @@ fn only_a_quiet_run_is_told_that_it_may_stay_silent() {
         "a delegated agent always reports back"
     );
 }
+
+#[test]
+fn a_run_a_schedule_fired_is_told_when_it_was_due() {
+    let snap = snapshot();
+    let mut run = run_context("main", &FULL, "stand-up");
+    run.work.input = JsonPayload(
+        serde_json::json!({"text": "stand-up", "scheduled_for_ms": 1_795_478_400_000_i64})
+            .to_string(),
+    );
+    let section = |run: &RunContext| build(&snap, run, &[], &[]).system;
+    assert!(
+        !section(&run).contains("scheduled_for"),
+        "a message cannot claim a due time"
+    );
+    for origin in [RunOrigin::Schedule, RunOrigin::Wake] {
+        run.origin = origin;
+        let fired = section(&run);
+        assert!(
+            fired.contains("- scheduled_for: 2026-11-24(Tue) 09:00 (Asia/Seoul)\n"),
+            "{fired}"
+        );
+    }
+}

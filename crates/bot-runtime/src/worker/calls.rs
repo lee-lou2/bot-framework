@@ -130,6 +130,19 @@ impl Worker {
         )
     }
 
+    /// The word for a call the broker refused to run: how its approval ended, else a plain block.
+    pub(super) async fn denial_word(&self, attempt: &Attempt, call: &CallId) -> &'static str {
+        match self
+            .deps
+            .ledger
+            .approval_end(attempt.clone(), call.clone())
+            .await
+        {
+            Ok(Some(end)) => end.word(),
+            _ => "denied",
+        }
+    }
+
     pub(super) async fn run_planned_call(
         &self,
         ctx: &RunContext,
@@ -191,6 +204,13 @@ impl Worker {
                     CallResult::Awaiting(_) | CallResult::Held(_) | CallResult::Passed,
                 )) => Ran::Parked,
                 Ok(ModelCall::Refused(reason)) => Ran::Refused(reason),
+                Err(CallError::Denied) => {
+                    let end = match self.denial_word(&ctx.attempt, &call.call).await {
+                        "denied" => CallEnd::Denied,
+                        word => CallEnd::Failed(word.into()),
+                    };
+                    return Ok(Ran::End(end));
+                }
                 Err(error) => return end_or_stop(error),
             }
         };

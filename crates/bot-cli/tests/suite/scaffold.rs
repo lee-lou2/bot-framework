@@ -388,10 +388,8 @@ fn scaffolded_skills_validate_and_reach_model_prompts_without_front_matter() {
     };
     use bot_profile::{HostCatalog, Limits, load};
     use bot_runtime::context::{ContextInput, assemble};
-    use std::{
-        collections::BTreeSet,
-        time::{Duration, UNIX_EPOCH},
-    };
+    use std::collections::BTreeSet;
+    use std::time::{Duration, UNIX_EPOCH};
 
     let work = tempfile::tempdir().unwrap();
     assert!(init(work.path(), "demo", "team").status.success());
@@ -514,6 +512,7 @@ fn scaffolded_skills_validate_and_reach_model_prompts_without_front_matter() {
             history: &[],
             history_cut: false,
             memory: &[],
+            preferences: &[],
             now: UNIX_EPOCH + Duration::from_secs(1_795_487_400),
         })
         .unwrap();

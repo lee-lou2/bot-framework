@@ -31,8 +31,8 @@ mod input;
 pub(crate) use input::current_input;
 pub use input::{explicit_user_text, query_text, raw_user_text};
 mod memory;
-pub use memory::REFERENCE_HEADER;
 pub(crate) use memory::is_reference;
+pub use memory::{PREFERENCES_HEADER, REFERENCE_HEADER};
 mod request;
 mod surroundings;
 
@@ -54,6 +54,8 @@ pub struct ContextInput<'a> {
     pub history_cut: bool,
     /// Visibility-filtered memory hits from the store.
     pub memory: &'a [MemoryHit],
+    /// The requester's own private `core` entries, only in their DM or CLI.
+    pub preferences: &'a [MemoryHit],
     pub now: SystemTime,
 }
 
@@ -436,6 +438,10 @@ pub fn assemble_with_knowledge(
     if effective.contains(bot_core::builtin::MEMORY_SAVE_TOOL) {
         sections.push(memory::TOOL_GUIDANCE.to_owned());
     }
+    let preferences = memory::preferences(input.preferences);
+    if preferences.is_some() {
+        sections.push(memory::PREFERENCES_NOTICE.to_owned());
+    }
     if let Some(kctx) = knowledge_ctx {
         if let Some(guide) = kctx
             .guide
@@ -474,7 +480,7 @@ pub fn assemble_with_knowledge(
     sections.extend(past.notice());
     // Keep recalled memory, chat messages, and tool results out of system instructions; place bodies in untrusted user blocks below.
     let references = [
-        memory::reference(input.memory),
+        memory::reference(input.memory, input.preferences),
         actions::reference(turns, input.now, &snapshot.timezone),
         surroundings::reference(snapshot, run, turns, input.now),
     ];
@@ -503,7 +509,8 @@ pub fn assemble_with_knowledge(
             conversation
         }
     };
-    for reference in references {
+    // Last, so the preferences sit right before the question.
+    for reference in references.into_iter().chain([preferences]) {
         memory::place(&mut conversation, reference);
     }
     let mut trusted_knowledge: Vec<String> = docs.iter().map(|d| d.text.clone()).collect();

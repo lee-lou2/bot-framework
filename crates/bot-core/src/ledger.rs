@@ -97,12 +97,32 @@ pub struct FinishCall {
 }
 
 /// Store derives audit actor, target, and verdict from authenticated requests and state transitions.
+/// How an approval that left a call unexecuted ended; every other block has no such reason.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ApprovalEnd {
+    Rejected,
+    Expired,
+}
+
+impl ApprovalEnd {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Rejected => "rejected",
+            Self::Expired => "expired",
+        }
+    }
+}
+
 pub trait CallLedger: Send + Sync {
     /// Actor-bound, read-only policy context while parked. Returned attempt has no live claim.
     fn approval_context(&self, nonce: ApprovalId, actor: PrincipalId) -> Reply<'_, RunContext>;
     fn context(&self, attempt: Attempt) -> Reply<'_, RunContext>;
     /// Reads an existing call after validating claim, generation, lease, and cancellation; read-only (no creation, consumption, or audit).
     fn lookup(&self, attempt: Attempt, call: CallId) -> Reply<'_, Option<CallRecord>>;
+    /// Why a blocked call's approval ended it; `None` when the approver's answer or the card's lapse did not.
+    fn approval_end(&self, _: Attempt, _: CallId) -> Reply<'_, Option<ApprovalEnd>> {
+        Box::pin(async { Ok(None) })
+    }
     /// Returns broker-verified completed tool results (and succeeded direct child results) for `attempt` under a valid claim.
     fn done_results(&self, _attempt: Attempt) -> Reply<'_, Vec<JsonPayload>> {
         Box::pin(async { Ok(Vec::new()) })

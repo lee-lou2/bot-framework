@@ -237,7 +237,8 @@ impl SessionPort for RunSession {
                     tool: recorded,
                     ..
                 }) if recorded == tool => {
-                    return Ok(Some(ToolOutput::notice("denied")));
+                    let word = self.worker.denial_word(&self.ctx.attempt, &call).await;
+                    return Ok(Some(ToolOutput::notice(word)));
                 }
                 _ => {
                     return Ok(self
@@ -253,7 +254,10 @@ impl SessionPort for RunSession {
             {
                 Ok(Called::Done(payload)) => Ok(Some(ToolOutput::from_payload(&payload.0))),
                 Ok(Called::Parked) => Ok(None),
-                Err(CallError::Denied) => Ok(Some(ToolOutput::notice("denied"))),
+                Err(CallError::Denied) => {
+                    let word = self.worker.denial_word(&self.ctx.attempt, &call).await;
+                    Ok(Some(ToolOutput::notice(word)))
+                }
                 Err(CallError::Missing) => Ok(Some(ToolOutput::notice("unknown_tool"))),
                 Err(CallError::Invalid) => Ok(Some(ToolOutput::notice("invalid"))),
                 Err(CallError::Conflict) => Ok(Some(ToolOutput::notice("conflict"))),
@@ -364,6 +368,8 @@ impl SessionPort for RunSession {
                     "invalid_args" => "invalid",
                     "unknown_tool" => "unknown_tool",
                     "child_cancelled" => "child_cancelled",
+                    "rejected" => "rejected",
+                    "expired" => "expired",
                     _ => "child_failed",
                 })),
                 Ok(Ran::Parked) => Ok(Slot::Parked),

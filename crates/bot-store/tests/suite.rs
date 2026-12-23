@@ -30,6 +30,8 @@ mod api_broker_approval;
 mod api_card_set;
 #[path = "suite/api_status.rs"]
 mod api_status;
+#[path = "suite/approval_end.rs"]
+mod approval_end;
 #[path = "suite/approval_expiry_locks.rs"]
 mod approval_expiry_locks;
 #[path = "suite/audit.rs"]
@@ -110,8 +112,14 @@ mod ledger_lookup;
 mod memory;
 #[path = "suite/memory_auto.rs"]
 mod memory_auto;
+#[path = "suite/memory_forget.rs"]
+mod memory_forget;
 #[path = "suite/memory_hybrid.rs"]
 mod memory_hybrid;
+#[path = "suite/memory_preferences.rs"]
+mod memory_preferences;
+#[path = "suite/memory_recall.rs"]
+mod memory_recall;
 #[path = "suite/memory_scope.rs"]
 mod memory_scope;
 #[path = "suite/memory_share.rs"]
@@ -158,6 +166,10 @@ mod schedule;
 mod schedule_create_approval;
 #[path = "suite/schedule_destination.rs"]
 mod schedule_destination;
+#[path = "suite/schedule_due_time.rs"]
+mod schedule_due_time;
+#[path = "suite/schedule_list.rs"]
+mod schedule_list;
 #[path = "suite/schedule_seal.rs"]
 mod schedule_seal;
 #[path = "suite/share_flow.rs"]

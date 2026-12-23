@@ -6,7 +6,7 @@ use bot_core::{
     port::Error,
     schedule::{CloseReason, DueSchedule, NextOccurrence, Timing, UnreadableSchedule},
 };
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 const NOW: fn() -> SystemTime = || utc(2026, 11, 24, 10, 0);
 
@@ -53,8 +53,7 @@ fn ids(fires: &[(String, SystemTime)]) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn a_schedule_that_moves_forward_when_it_fires_gets_one_turn_per_pass_so_the_others_are_not_starved()
- {
+async fn a_long_backlog_is_one_run_beside_the_others_and_the_next_pass_starts_over() {
     let users = FakeUsers::new(
         NOW(),
         vec![
@@ -70,59 +69,18 @@ async fn a_schedule_that_moves_forward_when_it_fires_gets_one_turn_per_pass_so_t
         s.tick_users().await.unwrap();
     }
     let first = fired(&users);
+    assert_eq!(ids(&first), ["r-every-minute", "h-one-shot", "z-one-shot"]);
     assert_eq!(
-        ids(&first),
-        ["r-every-minute", "h-one-shot", "z-one-shot"],
-        "one turn per schedule in the first pass"
+        first[0].1,
+        utc(2026, 11, 24, 10, 0),
+        "the latest of thirty missed minutes"
     );
-    assert_eq!(first[0].1, utc(2026, 11, 24, 9, 31), "oldest due first");
-    s.tick_users().await.unwrap();
+    let tick = s.tick_users().await.unwrap();
     assert!(
         users.asked.lock().unwrap().last().unwrap().is_none(),
         "next pass restarts from the beginning"
     );
-    let all = fired(&users);
-    assert_eq!(
-        ids(&all),
-        [
-            "r-every-minute",
-            "h-one-shot",
-            "z-one-shot",
-            "r-every-minute"
-        ]
-    );
-    assert_eq!(
-        all[3].1,
-        utc(2026, 11, 24, 9, 32),
-        "continues remaining occurrences oldest first"
-    );
-}
-
-#[tokio::test]
-async fn a_fired_schedule_with_more_due_occurrences_asks_for_the_next_pass_right_away_oldest_first()
-{
-    let users = FakeUsers::new(NOW(), vec![overdue_every_minute()]);
-    *users.fires.lock().unwrap() = Some(RunId("run".into()));
-    *users.moves.lock().unwrap() = true;
-    let s = scheduler(&users, Some(snapshot(&["local:owner"], true)), 100);
-    let mut ticks = 0;
-    loop {
-        let tick = s.tick_users().await.unwrap();
-        ticks += 1;
-        assert!(ticks <= 40, "ticks did not converge");
-        if !tick.backlog {
-            break;
-        }
-    }
-    let fires = fired(&users);
-    assert_eq!(fires.len(), 30, "caught up all 30 overdue occurrences");
-    for (i, (_, at)) in fires.iter().enumerate() {
-        assert_eq!(
-            *at,
-            utc(2026, 11, 24, 9, 31) + Duration::from_secs(60 * i as u64),
-            "occurrence #{i}"
-        );
-    }
+    assert_eq!((tick.fired, tick.backlog), (0, false));
 }
 
 #[tokio::test]
@@ -291,7 +249,7 @@ async fn an_unreadable_row_is_closed_with_the_reason_the_store_gave() {
 }
 
 #[tokio::test]
-async fn the_remaining_due_occurrences_survive_the_page_boundary_and_are_told_when_the_pass_ends() {
+async fn a_held_row_stops_neither_the_others_nor_the_pass() {
     let mut held = one_shot("z-held", 58);
     held.spec.destination = Some(bot_core::schedule::DeliveryTarget {
         binding: bot_core::id::BindingId("slack".into()),
@@ -308,28 +266,12 @@ async fn the_remaining_due_occurrences_survive_the_page_boundary_and_are_told_wh
     *users.fires.lock().unwrap() = Some(RunId("run".into()));
     *users.moves.lock().unwrap() = true;
     let s = scheduler(&users, Some(snapshot(&["local:owner"], true)), 1);
-    let (mut backlogs, mut ticks) = (Vec::new(), 0);
-    loop {
-        let tick = s.tick_users().await.unwrap();
-        ticks += 1;
-        backlogs.push(tick.backlog);
-        assert!(ticks <= 200, "ticks did not converge");
-        if !tick.backlog {
-            break;
-        }
+    let mut backlogs = Vec::new();
+    for _ in 0..3 {
+        backlogs.push(s.tick_users().await.unwrap().backlog);
     }
-    assert_eq!(&backlogs[..3], [true, true, true], "{backlogs:?}");
-    let fires = fired(&users);
-    let recurring: Vec<_> = fires
-        .iter()
-        .filter(|(id, _)| id == "r-every-minute")
-        .collect();
-    assert_eq!(recurring.len(), 30, "{}", fires.len());
-    assert_eq!(ids(&fires).iter().filter(|id| **id == "h-ok").count(), 1);
-    assert!(
-        !ids(&fires).contains(&"z-held"),
-        "held schedule must not fire"
-    );
+    assert_eq!(backlogs, [true, true, false]);
+    assert_eq!(ids(&fired(&users)), ["r-every-minute", "h-ok"]);
     assert_eq!(
         users
             .due
@@ -338,8 +280,6 @@ async fn the_remaining_due_occurrences_survive_the_page_boundary_and_are_told_wh
             .iter()
             .map(|d| d.id.0.clone())
             .collect::<Vec<_>>(),
-        ["z-held"],
-        "no overdue healthy schedule should remain before resting"
+        ["z-held"]
     );
-    assert!(!backlogs[backlogs.len() - 1] && backlogs[..backlogs.len() - 1].iter().all(|b| *b));
 }

@@ -6,10 +6,12 @@
 //! malformed identifiers or attachment refs cannot forge prompt headings or instructions.
 
 use bot_core::{
+    intake::SCHEDULED_FOR_MS,
     profile::{Adapter, Snapshot},
     state::{ConversationKind, RunContext, RunOrigin},
 };
 use serde_json::Value;
+use std::time::{Duration, UNIX_EPOCH};
 
 const MAX_ATTACHMENTS_SHOWN: usize = 16;
 const MAX_FIELD_CHARS: usize = 320;
@@ -107,6 +109,24 @@ fn push_attachments(lines: &mut Vec<String>, attachments: &[String]) {
         ));
     } else {
         lines.push(format!("- attachments: {}", shown.join(", ")));
+    }
+}
+
+/// When the schedule that fired this run meant it to happen; only host-built payloads of those runs carry it.
+fn push_due(lines: &mut Vec<String>, snapshot: &Snapshot, run: &RunContext) {
+    if !matches!(run.origin, RunOrigin::Schedule | RunOrigin::Wake) {
+        return;
+    }
+    let due = serde_json::from_str::<Value>(&run.work.input.0)
+        .ok()
+        .and_then(|body| body.get(SCHEDULED_FOR_MS)?.as_u64());
+    if let Some(ms) = due {
+        let at = UNIX_EPOCH + Duration::from_millis(ms);
+        push(
+            lines,
+            "scheduled_for",
+            &super::clock(at, &snapshot.timezone),
+        );
     }
 }
 
@@ -264,6 +284,7 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
             push(&mut lines, "requester", &run.principal.0);
         }
     }
+    push_due(&mut lines, snapshot, run);
     push_silence(&mut lines, run);
     lines.join("\n")
 }

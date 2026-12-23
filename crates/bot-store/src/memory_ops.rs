@@ -56,6 +56,35 @@ pub(crate) async fn lock_owner_quota(tx: &mut Tx<'_>, profile: &str, owner: &str
     Ok(())
 }
 
+/// Blanks every version of a note: the row, the ones it superseded, and the ones that replaced it, so forgetting it
+/// leaves no body behind under any id.
+pub(crate) async fn wipe_versions(
+    tx: &mut crate::db::Tx<'_>,
+    profile: &str,
+    id: &MemoryId,
+    owner: &str,
+) -> R<()> {
+    sqlx::query(
+        "with recursive chain (id, superseded_by) as (
+             select id, superseded_by from bot_memories where profile = $1 and id = $2
+             union
+             select m.id, m.superseded_by from bot_memories m
+             join chain c on m.superseded_by = c.id or m.id = c.superseded_by
+             where m.profile = $1 and m.owner = $3
+         )
+         update bot_memories
+         set body = '', embedding_model = null, embedding_dim = null, embedding_f16 = null,
+             deleted_ms = bot_now_ms(), updated_ms = bot_now_ms()
+         where profile = $1 and id in (select id from chain) and deleted_ms is null",
+    )
+    .bind(profile)
+    .bind(&id.0)
+    .bind(owner)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 impl Store {
     pub(crate) async fn memory_save(&self, s: StartCall, spec: MemorySave) -> R<MemorySaved> {
         let at = &s.attempt;
@@ -346,16 +375,7 @@ impl Store {
             return Err(Error::Denied.into());
         }
 
-        sqlx::query(
-            "update bot_memories
-             set body = '', embedding_model = null, embedding_dim = null, embedding_f16 = null,
-                 deleted_ms = bot_now_ms(), updated_ms = bot_now_ms()
-             where profile = $1 and id = $2",
-        )
-        .bind(&run.profile)
-        .bind(&id.0)
-        .execute(&mut *tx)
-        .await?;
+        wipe_versions(&mut tx, &run.profile, &id, &principal).await?;
 
         let result_json = json!({ "id": id.0 }).to_string();
         finish_call(&mut tx, &s, &result_json, approval_nonce.as_deref()).await?;

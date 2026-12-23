@@ -14,6 +14,11 @@ pub const MAX_MEMORY_TEXT_BYTES: usize = 8 * 1024;
 pub const MAX_MEMORY_QUERY_BYTES: usize = 1024;
 /// Per-owner active non-seed memory quota within a single profile.
 pub const MAX_ACTIVE_MEMORIES_PER_OWNER: i64 = 500;
+/// Caps the standing preferences put in front of every 1:1 turn.
+pub const MAX_PREFERENCES: usize = 10;
+pub const MAX_PREFERENCE_BYTES: usize = 2 * 1024;
+/// Most entries one listing (a `memory.search` without a query) returns.
+pub const MAX_MEMORY_LIST: usize = 50;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum MemoryKind {

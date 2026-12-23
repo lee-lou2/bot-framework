@@ -28,6 +28,7 @@ pub use cli::{CliConfig, CliKind, CliModel};
 pub use codex::CodexRunner;
 pub use demo::DemoModel;
 pub use driver::{Event, Output, Parser, classify, is_transient};
+pub(crate) use exchange::{BLOCKED, approval_text};
 pub use exchange::{CallEnd, DoneCall, Exchange};
 pub use prompt::DEFAULT_RESULT_CHARS;
 pub use relay::{RelayChannel, RelayGrant, TOKEN_ENV};

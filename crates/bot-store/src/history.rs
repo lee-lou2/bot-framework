@@ -1,6 +1,7 @@
 //! Prior turns of a conversation: what was asked, how it ended, and which tools ran for it.
 
 use crate::{
+    approvals::approval_end,
     calls::risk_from,
     codec::*,
     db::{R, Store, Tx, ms_to_time},
@@ -9,6 +10,7 @@ use crate::{
 use bot_core::{
     command::{Ending, PastCall, PastOutcome, Turn},
     id::*,
+    ledger::ApprovalEnd,
     schedule::quiet_completion,
     state::Risk,
 };
@@ -104,8 +106,10 @@ async fn calls_behind(
     roots: &[String],
 ) -> R<HashMap<String, Vec<PastCall>>> {
     let rows = sqlx::query(
-        "select r.root, c.tool, c.state, c.risk, c.result
+        "select r.root, c.tool, c.state, c.risk, c.result, c.finished_ms,
+                a.state as approval_state, a.approver, a.decided_by, a.expires_ms
          from bot_calls c join bot_runs r on r.profile = c.profile and r.id = c.run
+         left join bot_approvals a on a.nonce = c.approval
          where r.profile = $1 and r.root = any($2) and c.state in ('started', 'done', 'denied', 'held')
          order by c.created_ms, c.call",
     )
@@ -124,7 +128,11 @@ async fn calls_behind(
             tool: ToolId(row.get("tool")),
             outcome: match row.get("state") {
                 "done" => PastOutcome::Done,
-                "denied" => PastOutcome::Denied,
+                "denied" => match approval_end(&row) {
+                    Some(ApprovalEnd::Rejected) => PastOutcome::Rejected,
+                    Some(ApprovalEnd::Expired) => PastOutcome::Expired,
+                    None => PastOutcome::Denied,
+                },
                 _ => PastOutcome::Unconfirmed,
             },
             receipt: row

@@ -387,7 +387,7 @@ async fn a_private_attempt_cannot_use_any_general_path() {
     );
     assert!(
         memories(&db)
-            .search(at.clone(), "x".into())
+            .search_hybrid(at.clone(), bot_core::memory::MemoryQuery::lexical("x"))
             .await
             .is_err_and(|e| denied(&e))
     );

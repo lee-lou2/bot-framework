@@ -135,19 +135,7 @@ impl FakeUsers {
         let Some(row) = due.iter().position(|s| same(&s.profile, &s.id)) else {
             return;
         };
-        match &command.next {
-            NextOccurrence::Fire {
-                at,
-                next: Some(next),
-                ..
-            } if *next <= self.now => {
-                due[row].cursor = *at;
-                due[row].at = *next;
-            }
-            _ => {
-                due.remove(row);
-            }
-        }
+        due.remove(row);
     }
 }
 
@@ -366,7 +354,7 @@ fn a_one_shot_fires_with_the_scopes_it_still_has_and_waits_if_early() {
 }
 
 #[test]
-fn a_cron_schedule_waits_for_a_future_first_occurrence_then_fires_oldest_first() {
+fn a_cron_schedule_waits_for_a_future_first_occurrence_then_merges_missed_ones_into_the_latest() {
     let snap = snapshot(&["local:owner"], true);
     let daily = cron("0 9 * * *", "UTC");
     let (_, next) = plan(
@@ -381,8 +369,12 @@ fn a_cron_schedule_waits_for_a_future_first_occurrence_then_fires_oldest_first()
         utc(2026, 11, 24, 10, 0),
     );
     let (at, after, _) = fire(next);
-    assert_eq!(at, utc(2026, 11, 22, 9, 0));
-    assert_eq!(after, Some(utc(2026, 11, 23, 9, 0)));
+    assert_eq!(
+        at,
+        utc(2026, 11, 24, 9, 0),
+        "22nd and 23rd are not replayed"
+    );
+    assert_eq!(after, Some(utc(2026, 11, 25, 9, 0)));
 }
 
 #[test]

@@ -506,7 +506,7 @@ async fn resume_recalls_and_settles_broker_turns_into_stdin_exchanges_and_parks_
     assert!(content.contains("Standup"), "{content}");
     assert!(content.contains("`agenda.delete`"), "{content}");
     assert!(
-        content.contains("Not executed: approval denied or blocked."),
+        content.contains("Blocked by a rule; not executed."),
         "{content}"
     );
 

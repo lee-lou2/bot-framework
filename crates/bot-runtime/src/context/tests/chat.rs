@@ -220,6 +220,7 @@ fn a_body_that_is_not_a_verified_conversation_is_never_read_as_ordinary_input() 
             history: &[],
             history_cut: false,
             memory: &[],
+            preferences: &[],
             now: now(),
         });
         assert_eq!(got.unwrap_err(), ContextError::InvalidChat, "{body}");
@@ -237,6 +238,7 @@ fn a_body_that_is_not_a_verified_conversation_is_never_read_as_ordinary_input() 
             history: &[],
             history_cut: false,
             memory: &[],
+            preferences: &[],
             now: now(),
         })
         .unwrap_err(),

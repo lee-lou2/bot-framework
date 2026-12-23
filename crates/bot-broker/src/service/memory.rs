@@ -202,7 +202,9 @@ impl BrokerService {
             .limiter
             .admit(&flow.attempt.profile, &flow.ctx.principal)
             .map_err(|_| Error::RateLimited)?;
-        let embedding = match &self.embedder {
+        // A listing asks for one extra entry to tell whether more exist.
+        let listing = parsed.query.trim().is_empty();
+        let embedding = match self.embedder.as_ref().filter(|_| !listing) {
             Some(embedder) => match embedder.embed(&flow.attempt.profile, &parsed.query).await {
                 Ok(emb) => emb,
                 Err(Error::Stale) => return Err(Error::Stale),
@@ -225,10 +227,11 @@ impl BrokerService {
             ),
         };
         self.parts.ledger.start(start).await?;
+        let asked = parsed.limit + usize::from(listing);
         let query = MemoryQuery {
-            text: parsed.query,
+            text: if listing { String::new() } else { parsed.query },
             embedding,
-            limit: parsed.limit,
+            limit: u32::try_from(asked).unwrap_or(u32::MAX),
         };
         match self
             .parts
@@ -236,7 +239,9 @@ impl BrokerService {
             .search_hybrid(flow.attempt.clone(), query)
             .await
         {
-            Ok(hits) => {
+            Ok(mut hits) => {
+                let more = listing && hits.len() > parsed.limit;
+                hits.truncate(parsed.limit);
                 let items: Vec<Value> = hits
                     .into_iter()
                     .map(|h| {
@@ -250,7 +255,11 @@ impl BrokerService {
                         })
                     })
                     .collect();
-                let payload = JsonPayload(json!({ "hits": items }).to_string());
+                let mut body = json!({ "hits": items });
+                if more {
+                    body["more"] = Value::Bool(true);
+                }
+                let payload = JsonPayload(body.to_string());
                 self.finish(&flow, Outcome::Done(payload.clone())).await?;
                 self.still_current(&flow).await?;
                 Ok(CallResult::Done(payload))
