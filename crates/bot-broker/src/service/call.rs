@@ -183,6 +183,9 @@ impl BrokerService {
         if req.call.0 == bot_core::schedule::DELIVER_CALL {
             return self.refuse_reserved_call(&req.attempt, &req.tool).await;
         }
+        if bot_core::builtin::closed_to_brief(&req.tool.0) {
+            self.keep_from_brief(&req).await?;
+        }
         if req.tool.0 == super::share::SHARE_TOOL {
             return self.share_flow(req, note).await;
         }

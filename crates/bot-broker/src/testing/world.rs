@@ -97,6 +97,7 @@ fn blank_agent(parent: Option<AgentId>) -> Agent {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        context: Default::default(),
         guard_yaml: None,
     }
 }
@@ -313,6 +314,17 @@ impl SnapshotBuilder {
     pub fn agent_scopes(mut self, path: &str, scopes: &[&str]) -> Self {
         self = self.agent(path);
         self.agent_scopes.insert(AgentId(path.into()), set(scopes));
+        self
+    }
+
+    /// `context: brief` on the agent.
+    pub fn brief(mut self, path: &str) -> Self {
+        self = self.agent(path);
+        self.snapshot
+            .agents
+            .get_mut(&AgentId(path.into()))
+            .expect("agent")
+            .context = bot_core::profile::AgentContext::Brief;
         self
     }
 
