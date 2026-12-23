@@ -7,7 +7,7 @@ use crate::{
     input_route::{CompiledInputRoute, InputRouteMatch, InputRouteRule, evaluate_input_routes},
     leak::{CompiledLeaks, LeakConfig},
     link::{LinkConfig, scan_links},
-    normalize::{NormalizedText, split_units},
+    normalize::{NormalizedText, join_kept, split_units},
     pattern::{CompiledPatternRule, PatternRule, evaluate_patterns},
     pii::{CompiledPii, PiiConfig},
     required::{CompiledRequiredRule, RequiredRule, evaluate_required},
@@ -280,8 +280,8 @@ impl GuardPipeline {
                     continue;
                 }
                 let units = split_units(line);
-                let mut kept_line: Vec<String> = Vec::with_capacity(units.len());
-                for unit in units {
+                let mut keep = vec![true; units.len()];
+                for (unit, keep) in units.iter().zip(&mut keep) {
                     let short = unit.text.chars().count() < 6;
                     if !unit.is_list_block && !short {
                         let dup_of_prev = seen_all.iter().any(|k| {
@@ -289,6 +289,7 @@ impl GuardPipeline {
                         });
                         if dup_of_prev {
                             applied.push("near_duplicate".to_owned());
+                            *keep = false;
                             continue;
                         }
                         let card_echo = card_texts.iter().any(|card| {
@@ -296,16 +297,17 @@ impl GuardPipeline {
                         });
                         if card_echo {
                             applied.push("card_echo".to_owned());
+                            *keep = false;
                             continue;
                         }
                     }
                     if !short {
                         seen_all.push(unit.text.clone());
                     }
-                    kept_line.push(unit.text);
                 }
+                let kept_line = join_kept(line, &units, &keep);
                 if !kept_line.is_empty() {
-                    kept_lines.push(kept_line.join(" "));
+                    kept_lines.push(kept_line);
                 }
             }
             if !kept_lines.is_empty() {
@@ -440,21 +442,32 @@ impl GuardPipeline {
         if units.len() <= 1 {
             return None;
         }
-        let mut kept = Vec::new();
-        for unit in units {
-            let check =
-                self.check_draft_with_context(&[unit.text.as_str()], corpus, &[], user_messages);
-            if check.ok {
-                kept.push(unit.text);
-            }
-        }
-        if kept.is_empty() {
+        let passes = |candidate: &str| {
+            let bubbles = split_bubbles_if_configured(&self.cfg, candidate);
+            self.check_draft_with_context(&bubbles, corpus, &[], user_messages)
+                .ok
+        };
+        let keep: Vec<bool> = units
+            .iter()
+            .map(|unit| {
+                self.check_draft_with_context(&[&unit.text], corpus, &[], user_messages)
+                    .ok
+            })
+            .collect();
+        if !keep.contains(&true) {
             return None;
         }
-        let candidate = kept.join(" ");
-        let cand_bubbles = split_bubbles_if_configured(&self.cfg, &candidate);
-        let recheck = self.check_draft_with_context(&cand_bubbles, corpus, &[], user_messages);
-        recheck.ok.then_some(candidate)
+        let candidate = join_kept(text, &units, &keep);
+        if passes(&candidate) {
+            return Some(candidate);
+        }
+        // One paragraph may still satisfy limits (such as `max_bubbles`) that the original layout exceeds.
+        let kept = units.iter().zip(&keep).filter(|(_, keep)| **keep);
+        let flat = kept
+            .map(|(unit, _)| unit.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        passes(&flat).then_some(flat)
     }
 
     /// Final fail-closed pre-send gate: re-runs all checks and swaps to `fallback_message` on any failure,
@@ -487,107 +500,5 @@ fn split_bubbles_if_configured<'a>(cfg: &GuardConfig, text: &'a str) -> Vec<&'a 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn structured_output_preserves_multi_item_json_through_scrub_and_checks() {
-        let cfg = GuardConfig {
-            strip_mild_markdown: true,
-            structured_output: true,
-            facts: FactConfig {
-                check_currency: false,
-                ..Default::default()
-            },
-            leaks: LeakConfig {
-                check_raw_json: false,
-                check_iso_timestamp: false,
-                check_template_placeholders: false,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let pipe = GuardPipeline::compile(cfg).unwrap();
-        let raw_json = r#"{
-  "reasoning": "Missing store **defect** policy; draft `needs_edit`.",
-  "mode": "draft_needs_edit",
-  "suggestions": [
-    {
-      "label": "First option",
-      "reply_text": "Hello customer. We are checking the photos now.",
-      "can_send_directly": false,
-      "confidence": 0.6,
-      "basis": [
-        {"type": "order_fact", "id": "ticket.has_photos", "title": "Photos attached"}
-      ],
-      "warnings": ["Confirm store policy before sending."]
-    },
-    {
-      "label": "Second option",
-      "reply_text": "Hello customer. Please confirm delivery date.",
-      "can_send_directly": false,
-      "confidence": 0.55,
-      "basis": [
-        {"type": "order_fact", "id": "ticket.has_photos", "title": "Photos attached"}
-      ],
-      "warnings": ["Confirm store policy before sending."]
-    }
-  ],
-  "conflict_alerts": [],
-  "conflict_item_codes": [],
-  "missing_knowledge": ["Defect return shipping policy"]
-}"#;
-        let scrubbed = pipe.scrub(raw_json, &[]);
-        assert_eq!(scrubbed.text, raw_json);
-        assert!(scrubbed.applied_codes.is_empty());
-        assert!(serde_json::from_str::<serde_json::Value>(&scrubbed.text).is_ok());
-
-        let report = pipe.check_draft(&[&scrubbed.text], &TrustedCorpus::default());
-        assert!(
-            report.ok,
-            "structured_output JSON should pass check_draft: {:?}",
-            report.violations
-        );
-        assert_eq!(
-            pipe.check_pre_send(&scrubbed.text, &TrustedCorpus::default()),
-            PreSendVerdict::Allow(raw_json.to_owned())
-        );
-
-        // Security invariant: structured_output must STILL fail-closed on secrets/leaks and refuse line-dropping salvage.
-        let leaked_json = r#"{"reasoning":"ok","reply_text":"Bearer sk-secret-token-1234567890"}"#;
-        let leaked_report = pipe.check_draft(&[leaked_json], &TrustedCorpus::default());
-        assert!(!leaked_report.ok && leaked_report.has_hard_violation());
-        assert_eq!(
-            pipe.salvage_with_context(leaked_json, &TrustedCorpus::default(), &[]),
-            None
-        );
-        assert!(matches!(
-            pipe.check_pre_send(leaked_json, &TrustedCorpus::default()),
-            PreSendVerdict::Block { .. }
-        ));
-    }
-
-    #[test]
-    fn salvage_collapses_bubble_overflow_instead_of_blocking() {
-        let mut cfg = GuardConfig::default();
-        cfg.structure.max_bubbles = Some(4);
-        let pipe = GuardPipeline::compile(cfg).unwrap();
-        let five_bubbles = "First paragraph here.\n\nSecond paragraph here.\n\nThird paragraph here.\n\nFourth paragraph here.\n\nFifth paragraph here.";
-
-        let initial_bubbles = split_bubbles_if_configured(pipe.config(), five_bubbles);
-        assert_eq!(initial_bubbles.len(), 5);
-        assert!(
-            !pipe
-                .check_draft(&initial_bubbles, &TrustedCorpus::default())
-                .ok
-        );
-
-        let salvaged = pipe
-            .salvage_with_context(five_bubbles, &TrustedCorpus::default(), &[])
-            .expect("bubble overflow should salvage cleanly");
-        let after = split_bubbles_if_configured(pipe.config(), &salvaged);
-        assert_eq!(after.len(), 4);
-        assert!(salvaged.contains("Fifth paragraph here."));
-        assert!(pipe.check_draft(&after, &TrustedCorpus::default()).ok);
-    }
-}
+#[path = "pipeline_tests.rs"]
+mod tests;

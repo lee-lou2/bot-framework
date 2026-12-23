@@ -2,7 +2,7 @@
 
 use crate::{
     Severity, Violation,
-    normalize::{NormalizedText, split_sentences},
+    normalize::{NormalizedText, has_question_mark, split_sentences, url_spans},
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -94,13 +94,35 @@ pub fn strip_mild_markdown(text: &str) -> String {
                 .trim_start_matches('#')
                 .strip_prefix(' ')
                 .map_or(line, |rest| rest);
-            let s1 = bold_re().replace_all(no_heading, "$1$2");
+            let s1 = strip_outside_urls(bold_re(), no_heading);
             let s2 = code_re().replace_all(&s1, "$1");
             md_link_re().replace_all(&s2, "$1 ($2)").into_owned()
         };
         lines.push(cleaned);
     }
     lines.join("\n")
+}
+
+/// Replaces each match with its captured text unless a delimiter belongs to a URL (`…/a__b__c`).
+fn strip_outside_urls(re: &Regex, line: &str) -> String {
+    let urls = url_spans(line);
+    let in_url = |at: usize| urls.iter().any(|url| url.contains(&at));
+    let mut out = String::with_capacity(line.len());
+    let (mut copied, mut from) = (0usize, 0usize);
+    while let Some(caps) = re.captures_at(line, from) {
+        let (Some(whole), Some(inner)) = (caps.get(0), caps.iter().skip(1).flatten().next()) else {
+            break;
+        };
+        if in_url(whole.start()) || in_url(whole.end() - 1) {
+            from = whole.start() + 1;
+            continue;
+        }
+        out.push_str(&line[copied..whole.start()]);
+        out.push_str(inner.as_str());
+        (copied, from) = (whole.end(), whole.end());
+    }
+    out.push_str(&line[copied..]);
+    out
 }
 
 /// Computes character-trigram Jaccard similarity on compact normalized strings.
@@ -255,7 +277,7 @@ pub(crate) fn scan_structure_for_output(
     if !cfg.answered_slot_patterns.is_empty() {
         let question_sents: Vec<&String> = sentences
             .iter()
-            .filter(|s| s.contains('?') || s.ends_with("가요") || s.ends_with("나요"))
+            .filter(|s| has_question_mark(s) || s.ends_with("가요") || s.ends_with("나요"))
             .collect();
         for pat in &cfg.answered_slot_patterns {
             if let Ok(re) = Regex::new(pat)

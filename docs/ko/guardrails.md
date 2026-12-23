@@ -11,10 +11,10 @@
 `(profile, agent)`에 가드가 활성화되어 있으면 워커는 최종 응답을 커밋하기 전에 `Worker::guard_reply`(`crates/bot-runtime/src/worker/guard.rs`)를 실행합니다.
 
 1. **신뢰 출처 전용 근거:** 검증된 지식 문서(`trusted_docs`)와 완료된 도구 결과(`trusted_tool_results`, 직접 API 러너의 단계 교환 및 VM CLI 러너의 호스트 `CallLedger` 완료 결과 포함)만으로 `GuardEvidence`를 구성하며, 최근 어시스턴트 턴과 비신뢰 고객 발화(`user_messages`)를 엄격히 분리합니다.
-2. **검증 전 정제 (`scrub`):** 선택적으로 가벼운 인라인 마크다운(`**bold**`, `` `code` ``, `# ` 제목)을 제거하면서 펜스 코드 블록·표는 구조 검사를 위해 보존하고, `\n\n` 다중 말풍선 구분을 유지하며, 근접 중복 문장(`trigram_jaccard >= near_dup_jaccard`)을 제거합니다.
+2. **검증 전 정제 (`scrub`):** 선택적으로 가벼운 인라인 마크다운(`**bold**`, `` `code` ``, `# ` 제목)을 제거하면서 펜스 코드 블록·표는 구조 검사를 위해 보존하고, `\n\n` 다중 말풍선 구분을 유지하며, 근접 중복 문장(`trigram_jaccard >= near_dup_jaccard`)을 제거합니다. 그 밖의 글자는 원문 그대로 두고(줄 앞뒤 공백만 정리), URL은 `?`·`!`·`.`에서 절대 나누지 않습니다.
 3. **초안 평가 (`check_draft`):** 우회 방지 정규화(NFKC, 제로폭·양방향 제어문자 제거, 키릴/그리스 유사문자 폴딩, 공백 축약)를 수행한 뒤 PII/시크릿, 내부 유출, 신뢰 출처 전용 팩트, 링크, 절 단위 정규식 정책, 구조를 스캔합니다.
 4. **도구 없는 1회 유도 재작성:** 단계 실행 러너에서 `check_draft`가 실패하면 워커는 `tools: []` 상태로 PII가 없는 고정 위반 코드와 힌트만 주입해 최대 **1회** 재작성 턴을 실행하고(중복 도구 부작용 0건 보장), 다시 정제·검증합니다.
-5. **문장 구제 (`salvage`):** `hard` 위반이 **0건**(`salvageable` 이슈만 존재)일 때만 위반 문장을 제거하고 남은 메시지가 깨끗하게 재검증을 통과할 때 채택합니다.
+5. **문장 구제 (`salvage`):** `hard` 위반이 **0건**(`salvageable` 이슈만 존재)일 때만 위반 문장을 제거하고 남은 메시지가 깨끗하게 재검증을 통과할 때 채택합니다. 한 문단으로 합쳐야만 `structure` 한도를 지키는 경우가 아니면 원래 줄바꿈을 유지합니다.
 6. **Fail-closed 전송 전 게이트 (`check_pre_send`):** 응답 커밋 직전에 모든 검사를 다시 실행합니다. 실패가 남으면 외부 출력 텍스트를 `fallback_message`로 치환하고 PII가 없는 `worker.guard` 스팬 속성(`bot.guard.outcome`: `ok` / `rewritten_ok` / `blocked`, `bot.guard.codes`)만 기록합니다.
 
 ## `guard.yaml` 설정 레퍼런스
