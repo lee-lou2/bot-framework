@@ -1,4 +1,5 @@
 //! Tool-executing broker assembly (sandboxed MCP runner, schedules, and `LiveManager`).
+use super::access::AccessCatalog;
 use super::{
     decide::LiveInstalled,
     manage::{LiveManager, LiveManagerParts},
@@ -31,6 +32,7 @@ pub struct ToolDeps<'a> {
     pub host: &'a HostFile,
     pub settings: &'a Settings,
     pub registry: Arc<Registry>,
+    pub catalog: Arc<AccessCatalog>,
     pub store: Arc<Store>,
     pub raw_store: Arc<Store>,
     pub live_revision: Arc<RwLock<Revision>>,
@@ -59,6 +61,7 @@ pub async fn build(deps: ToolDeps<'_>) -> Result<Tools, String> {
         host,
         settings,
         registry,
+        catalog,
         store,
         raw_store,
         live_revision,
@@ -96,7 +99,7 @@ pub async fn build(deps: ToolDeps<'_>) -> Result<Tools, String> {
     let tool_runner = runner.clone();
     let mut service = BrokerService::new(
         Parts {
-            catalog: registry.clone() as Arc<dyn ProfileCatalog>,
+            catalog: catalog.clone() as Arc<dyn ProfileCatalog>,
             ledger,
             effects: store.clone() as Arc<dyn EffectJournal>,
             memory: store.clone() as Arc<dyn MemoryStore>,
@@ -111,7 +114,8 @@ pub async fn build(deps: ToolDeps<'_>) -> Result<Tools, String> {
     )
     .with_schedules(schedules)
     .with_replies(replies)
-    .with_routes(routes);
+    .with_routes(routes)
+    .with_access(catalog);
     if let Some(embedder) = embedder {
         service = service.with_embedder(embedder);
     }

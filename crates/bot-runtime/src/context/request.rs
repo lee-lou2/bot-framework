@@ -286,5 +286,9 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
     }
     push_due(&mut lines, snapshot, run);
     push_silence(&mut lines, run);
+    // Information only: tools and the broker enforce it. Titles are one validated line each, so no truncation.
+    if let Some(access) = bot_core::access::summary(snapshot, &run.principal) {
+        lines.push(format!("- access: {access}"));
+    }
     lines.join("\n")
 }

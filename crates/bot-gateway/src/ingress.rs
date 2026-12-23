@@ -12,6 +12,7 @@ use crate::{
     trigger,
 };
 use bot_core::{
+    access::{AccessStore, held_scopes},
     command::{Accept, AcceptExtras, Envelope, HttpRoute, JsonPayload, Target},
     id::{PrincipalId, ProfileId, RequestId, Revision, RunId},
     intake::{PrivateDecision, PrivateIntake, RequestKey},
@@ -77,6 +78,8 @@ pub struct Ingress {
     tracer: Arc<dyn Tracer>,
     active: Option<Arc<dyn ActiveCheck>>,
     follow_ups: Option<Arc<FollowUps>>,
+    /// Where non-members who addressed the bot are noted, for profiles that manage access by feature.
+    access: Option<Arc<dyn AccessStore>>,
 }
 
 #[derive(Default)]
@@ -119,6 +122,7 @@ impl Ingress {
             tracer: Arc::new(NoopTracer),
             active: None,
             follow_ups: None,
+            access: None,
         }
     }
 
@@ -343,15 +347,16 @@ impl Ingress {
         if let Err(wait) = self.entrance_limiter.check(&entrance_key) {
             return Admission::Rejected(Rejection::RateLimited(wait));
         }
-        let Some(roles) = snapshot.members.get(&inbound.principal) else {
+        if !snapshot.members.contains_key(&inbound.principal) {
             tracing::debug!(profile = %profile.0, binding = %route.binding_id.0, "rejected unregistered principal");
+            self.knocked(snapshot, &inbound).await;
             return Admission::Rejected(Rejection::Unregistered);
-        };
+        }
         let principal_key = format!("{}/{}", profile.0, inbound.principal.0);
         if let Err(wait) = self.principal_limiter.check(&principal_key) {
             return Admission::Rejected(Rejection::RateLimited(wait));
         }
-        let scopes = requester_scopes(snapshot, roles);
+        let scopes = held_scopes(snapshot, &inbound.principal);
         let envelope = trigger::envelope_json(route.binding_id, &inbound);
         let chosen = trigger::select(route.triggers, route.binding_id, &inbound.event, &envelope);
         if let Some(bound) = chosen {
@@ -545,16 +550,6 @@ fn plan_of(bound: &BoundTrigger, envelope: &Value) -> Option<Plan> {
     Some(Plan { target, respond })
 }
 
-fn requester_scopes(snapshot: &Snapshot, roles: &BTreeSet<String>) -> BTreeSet<String> {
-    roles
-        .iter()
-        .filter_map(|role| snapshot.roles.get(role))
-        .flatten()
-        .filter(|scope| snapshot.policy.scopes.contains(*scope))
-        .cloned()
-        .collect()
-}
-
 /// Service principals (HTTP tokens) cannot approve actions.
 fn approver_of(principal: &PrincipalId) -> Option<PrincipalId> {
     principal.is_human().then(|| principal.clone())
@@ -574,6 +569,7 @@ fn rejection_of(error: Error) -> Rejection {
 mod api;
 mod chain;
 mod follow_up;
+mod knock;
 mod private;
 pub use api::{ApiInbound, ApiRelease, ApiVerdict, CHAT_PATH};
 pub(crate) use follow_up::FollowUps;

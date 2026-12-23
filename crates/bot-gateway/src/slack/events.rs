@@ -125,7 +125,8 @@ impl SlackGateway {
         let catch_all = matches!(msg.real, Real::SlackChannels { .. });
         msg.body["text"] = json!(msg.text);
         let mut attachments = Vec::new();
-        // Look around only for registered members of this profile so non-members trigger zero Slack API calls.
+        // Look around only for registered members of this profile so non-members trigger zero Slack API calls
+        // (only a stranger's name is read, and only where a profile with features can let them in by it).
         if routes.find(&msg.real).is_some_and(|route| {
             route.snapshot.id == install.profile
                 && route.snapshot.members.contains_key(&msg.principal)
@@ -166,6 +167,9 @@ impl SlackGateway {
                     msg.body[key] = value;
                 }
             }
+        }
+        if msg.called {
+            self.name_stranger(install, routes, &mut msg).await;
         }
         let inbound = Inbound {
             real: msg.real,
@@ -353,6 +357,10 @@ impl SlackGateway {
         if matched.catch_all {
             // Skip `conversations.info` lookup for non-members.
             if !matched.snapshot.members.contains_key(&principal) {
+                if matches!(pick, Pick::Mention) {
+                    self.note_stranger(install, matched.snapshot, &principal, &msg.user)
+                        .await;
+                }
                 return true;
             }
             let Some(verdict) = self.check_channel(install, &msg.channel).await else {

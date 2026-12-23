@@ -3,6 +3,7 @@
 //! The random operator secret stays in memory and is delivered only to an interactive terminal or a
 //! caller-specified 0600 file (`BOT_ADMIN_TOKEN_FILE`) — never piped stdout.
 
+use super::access::AccessCatalog;
 use super::{token_file::TokenFile, trace::Observe};
 use crate::host::HostFile;
 use bot_admin::{
@@ -16,7 +17,6 @@ use bot_core::{
     profile::ProfileCatalog,
 };
 use bot_gateway::{host::resolve_uid, identity};
-use bot_profile::Registry;
 use bot_store::Store;
 use std::{
     future::Future,
@@ -30,7 +30,7 @@ use tokio_util::sync::CancellationToken;
 
 pub struct Deps {
     pub host: Arc<HostFile>,
-    pub registry: Arc<Registry>,
+    pub catalog: Arc<AccessCatalog>,
     pub store: Arc<Store>,
     pub observe: Arc<Observe>,
     pub uid: u32,
@@ -126,7 +126,7 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
             act: deps.store.clone() as Arc<dyn AdminAct>,
             broker: deps.decisions.clone(),
             auth: Arc::new(auth),
-            profiles: deps.registry.clone() as Arc<dyn ProfileCatalog>,
+            profiles: deps.catalog.clone() as Arc<dyn ProfileCatalog>,
         },
     )
     .ok_or("Admin UI has no accepted operator identity")?;

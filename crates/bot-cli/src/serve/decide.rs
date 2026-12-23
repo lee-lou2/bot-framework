@@ -1,4 +1,5 @@
 //! Approval-only broker wrapper for gateway and admin roles that do not run tools.
+use super::access::AccessCatalog;
 use bot_broker::{
     ports::{Ran, ToolJob, ToolRunner},
     seal::JcsSealer,
@@ -14,7 +15,7 @@ use bot_core::{
     schedule::{ScheduleRoutes, ScheduledReplies, UserSchedules},
     trace::Tracer,
 };
-use bot_profile::{Registry, SchemaValidator};
+use bot_profile::SchemaValidator;
 use bot_store::Store;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -125,7 +126,7 @@ impl Broker for Decisions {
 }
 
 pub fn broker(
-    registry: Arc<Registry>,
+    catalog: Arc<AccessCatalog>,
     store: Arc<Store>,
     installed: LiveInstalled,
     tracer: Arc<dyn Tracer>,
@@ -136,7 +137,7 @@ pub fn broker(
     let replies = store.clone() as Arc<dyn ScheduledReplies>;
     let service = BrokerService::new(
         Parts {
-            catalog: registry.clone() as Arc<dyn ProfileCatalog>,
+            catalog: catalog.clone() as Arc<dyn ProfileCatalog>,
             ledger: ledger.clone(),
             effects: store.clone() as Arc<dyn EffectJournal>,
             memory: store.clone() as Arc<dyn MemoryStore>,
@@ -151,11 +152,12 @@ pub fn broker(
     )
     .with_schedules(schedules)
     .with_replies(replies)
-    .with_routes(routes);
+    .with_routes(routes)
+    .with_access(catalog.clone());
     Arc::new(Decisions {
         inner: Arc::new(service),
         ledger,
-        catalog: registry as Arc<dyn ProfileCatalog>,
+        catalog: catalog.clone() as Arc<dyn ProfileCatalog>,
         installed,
     })
 }
