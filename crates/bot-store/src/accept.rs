@@ -336,10 +336,10 @@ impl Store {
                 }
                 let st = text(r, "state");
                 if matches!(st.as_str(), "ready" | "leased" | "waiting" | "retry") {
-                    active_agent = Some(text(r, "agent"));
-                    if r.get::<Option<String>, _>("wait_kind").as_deref() == Some("approval") {
-                        waiting_approval = true;
-                    }
+                    let wait = r.get::<Option<String>, _>("wait_kind");
+                    // Nobody is working while an operator hold parks the deepest child.
+                    active_agent = (wait.as_deref() != Some("hold")).then(|| text(r, "agent"));
+                    waiting_approval |= wait.as_deref() == Some("approval");
                     break;
                 }
             }

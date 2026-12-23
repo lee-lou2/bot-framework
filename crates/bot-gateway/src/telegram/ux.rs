@@ -4,6 +4,7 @@
 use super::{api::Raw, creds::Credentials, send::Target};
 use bot_core::{
     id::{ProfileId, RunId},
+    intake::RunProgress,
     port::RunStore,
     state::RunState,
 };
@@ -97,6 +98,16 @@ impl ReplyTargets {
             .get(run)
             .copied()
     }
+}
+
+/// True while the bot itself is working, including through a delegated child, but not while a person must act.
+fn shows_typing(progress: &RunProgress) -> bool {
+    !progress.waiting_approval
+        && match progress.state {
+            RunState::Ready | RunState::Leased => true,
+            RunState::Waiting => progress.active_agent.is_some(),
+            _ => false,
+        }
 }
 
 pub(crate) struct TelegramUx {
@@ -200,9 +211,9 @@ impl TelegramUx {
                 final_state = Some(progress.state);
                 break;
             }
-            let active = matches!(progress.state, RunState::Ready | RunState::Leased)
-                && !progress.waiting_approval;
-            if active && last_typing.is_none_or(|t| t.elapsed() >= self.typing_every) {
+            if shows_typing(&progress)
+                && last_typing.is_none_or(|t| t.elapsed() >= self.typing_every)
+            {
                 self.send_typing(&info).await;
                 last_typing = Some(Instant::now());
             }

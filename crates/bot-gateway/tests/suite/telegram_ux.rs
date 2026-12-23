@@ -1,5 +1,7 @@
 //! Telegram progress feedback tests: failure notices and the typing indicator across run states.
-use crate::support::telegram::{GROUP_ID, TelegramRig, USER_ID, dm_message, group_message};
+use crate::support::telegram::{
+    FakeTelegram, GROUP_ID, TelegramRig, USER_ID, dm_message, group_message,
+};
 use axum::http::StatusCode;
 use bot_core::{id::RunId, state::RunState};
 use serde_json::{Value, json};
@@ -142,4 +144,36 @@ async fn an_unsent_notice_is_retried_but_an_uncertain_one_is_not() {
     assert!(rig.tg.until(|tg| tg.calls("sendMessage").len() >= 3).await);
     settle().await;
     assert_eq!(rig.tg.calls("sendMessage").len(), 3, "it may have arrived");
+}
+
+#[tokio::test]
+async fn typing_continues_for_a_delegated_child_and_pauses_when_people_must_act() {
+    let mut rig = TelegramRig::start(json!({})).await;
+    rig.receive(vec![dm_message(10, "research this")]).await;
+    let run = watched(&rig).await.remove(0);
+    for (case, child, approval, typing) in [
+        ("child working", Some("main/research"), false, true),
+        (
+            "child awaiting approval",
+            Some("main/research"),
+            true,
+            false,
+        ),
+        ("run awaiting approval", None, true, false),
+        ("operator hold", None, false, false),
+        ("child working again", Some("main/research"), false, true),
+    ] {
+        rig.store
+            .set_progress_detail(&run, RunState::Waiting, child, None);
+        rig.store.set_waiting_approval(&run, approval);
+        settle().await;
+        let before = rig.tg.calls("sendChatAction").len();
+        if typing {
+            let resumed = |tg: &FakeTelegram| tg.calls("sendChatAction").len() > before;
+            assert!(rig.tg.until(resumed).await, "{case}");
+        } else {
+            settle().await;
+            assert_eq!(rig.tg.calls("sendChatAction").len(), before, "{case}");
+        }
+    }
 }
