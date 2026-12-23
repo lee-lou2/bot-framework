@@ -6,7 +6,7 @@ mod process_support;
 mod skill_authoring_support;
 
 use bot_gateway::testing::slack::{Scripted, dm_frame};
-use pictures_support::{Call, Rig};
+use pictures_support::{Call, PictureBot};
 use serde_json::{Value, json};
 use skill_authoring_support::Turn;
 use std::time::Duration;
@@ -35,18 +35,11 @@ fn shape(posts: &[Call]) -> Vec<(&str, String, Option<String>)> {
         .collect()
 }
 
-macro_rules! rig {
-    () => {
-        match Rig::start().await {
-            Some(rig) => rig,
-            None => return,
-        }
-    };
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_picture_is_a_photo_captioned_with_the_answer() {
-    let mut rig = rig!();
+    let Some(mut rig) = PictureBot::start().await else {
+        return;
+    };
     rig.llm.push([take("one", 1), say("Here is the page.")]);
     rig.say("show me the page");
     rig.settle(1).await;
@@ -62,7 +55,7 @@ async fn one_picture_is_a_photo_captioned_with_the_answer() {
     assert!(posts[0].body.contains("filename=\"picture-1.png\""));
 
     let seen = rig.llm.take_seen();
-    let results = Rig::tool_results(&seen);
+    let results = PictureBot::tool_results(&seen);
     assert!(
         results.contains("[picture 1 goes to the person with your reply]"),
         "{results}"
@@ -79,7 +72,9 @@ async fn one_picture_is_a_photo_captioned_with_the_answer() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn several_pictures_or_a_long_answer_send_the_text_first() {
-    let mut rig = rig!();
+    let Some(mut rig) = PictureBot::start().await else {
+        return;
+    };
     rig.llm.push([take("two", 2), say("Both pages.")]);
     rig.say("show me both");
     rig.settle(1).await;
@@ -108,7 +103,9 @@ async fn several_pictures_or_a_long_answer_send_the_text_first() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_child_agents_picture_reaches_the_person() {
-    let mut rig = rig!();
+    let Some(mut rig) = PictureBot::start().await else {
+        return;
+    };
     rig.llm.push([
         call(
             "delegate",
@@ -133,7 +130,9 @@ async fn a_child_agents_picture_reaches_the_person() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_chat_schedule_and_a_wake_deliver_their_pictures() {
-    let mut rig = rig!();
+    let Some(mut rig) = PictureBot::start().await else {
+        return;
+    };
     // Far enough ahead that a slow machine still creates it in the future.
     let at = (chrono::Utc::now() + chrono::Duration::seconds(15))
         .format("%Y-%m-%dT%H:%M:%SZ")
@@ -200,7 +199,9 @@ async fn a_chat_schedule_and_a_wake_deliver_their_pictures() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stopped_request_sends_no_picture() {
-    let mut rig = rig!();
+    let Some(mut rig) = PictureBot::start().await else {
+        return;
+    };
     rig.llm.push([
         take("stopped", 1),
         Turn::Slow {
@@ -233,7 +234,9 @@ async fn a_stopped_request_sends_no_picture() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_rate_limited_upload_is_retried_without_repeating_anything() {
-    let mut rig = rig!();
+    let Some(mut rig) = PictureBot::start().await else {
+        return;
+    };
     rig.tg.fail_next(
         "sendPhoto",
         429,
@@ -261,7 +264,9 @@ async fn a_rate_limited_upload_is_retried_without_repeating_anything() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn slack_gets_the_file_and_keeps_the_text_without_the_upload_scope() {
-    let mut rig = rig!();
+    let Some(mut rig) = PictureBot::start().await else {
+        return;
+    };
     rig.llm.push([take("slack", 1), say("**Done**")]);
     rig.slack
         .push(dm_frame(

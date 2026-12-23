@@ -124,7 +124,7 @@ fn write_profile(dir: &Path) {
     put("skills/capture/tools.yaml", TOOLS);
 }
 
-pub struct Rig {
+pub struct PictureBot {
     pub llm: FakeLlm,
     pub tg: FakeTelegram,
     pub slack: FakeSlack,
@@ -135,13 +135,13 @@ pub struct Rig {
     _dir: tempfile::TempDir,
 }
 
-impl Drop for Rig {
+impl Drop for PictureBot {
     fn drop(&mut self) {
         self.stop.cancel();
     }
 }
 
-impl Rig {
+impl PictureBot {
     /// `None` without PostgreSQL, `srt`, or `python3`.
     pub async fn start() -> Option<Self> {
         let schema = Schema::create()?;
