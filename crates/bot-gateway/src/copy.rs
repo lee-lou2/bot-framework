@@ -75,7 +75,7 @@ pub const TEXTS: &[&str] = &[
     "Could not confirm approval DM delivery; request closed.",
 ];
 
-/// Replacements by English text. Tool IDs, argument names, and risk or reason codes on cards can be renamed the same way.
+/// Replacements by English text. Tool IDs, argument names, risk or reason codes, and principals on cards can be renamed the same way.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(transparent)]
 pub struct Copy(BTreeMap<String, String>);
@@ -84,7 +84,7 @@ fn is_identifier(key: &str) -> bool {
     key.starts_with(|c: char| c.is_ascii_lowercase())
         && key
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/' | b':'))
 }
 
 impl Copy {

@@ -119,7 +119,9 @@ pub(crate) fn view(card: &Card, copy: &Copy) -> View {
             // The title already names the tool, and an approver who asked needs no second line.
             LABEL_TOOL if copy.say(value) == value && card.title.ends_with(value.as_str()) => {}
             LABEL_APPROVER if find(LABEL_REQUESTER) == Some(value.as_str()) => {}
-            LABEL_RISK => push(&mut facts, copy.say(label), copy.say(value)),
+            LABEL_RISK | LABEL_REQUESTER | LABEL_APPROVER => {
+                push(&mut facts, copy.say(label), copy.say(value));
+            }
             LABEL_REASON => {
                 let reasons: Vec<&str> = value.split(", ").map(|code| copy.say(code)).collect();
                 push(&mut facts, copy.say(label), &reasons.join(", "));
@@ -209,14 +211,14 @@ mod tests {
         );
         let own = copy(
             json!({"Approval request": "승인 요청", "chat.post": "슬랙에 글 올리기", "Recipient": "받는 곳",
-            "private_recall": "개인 메모를 읽음", "Risk": "위험", "irreversible": "되돌릴 수 없음"}),
+            "private_recall": "개인 메모를 읽음", "Risk": "위험", "irreversible": "되돌릴 수 없음", "slack:home/U1": "Alex"}),
         );
         let text = view(&card, &own).text();
         assert!(
             text.starts_with("승인 요청: 슬랙에 글 올리기\n받는 곳: #news\n"),
             "{text}"
         );
-        assert!(text.contains("\nTool: chat.post\n위험: 되돌릴 수 없음\nReason: 되돌릴 수 없음, 개인 메모를 읽음\n"), "{text}");
+        assert!(text.contains("\nTool: chat.post\n위험: 되돌릴 수 없음\nReason: 되돌릴 수 없음, 개인 메모를 읽음\nRequester: Alex\n"), "{text}");
     }
 
     #[test]
