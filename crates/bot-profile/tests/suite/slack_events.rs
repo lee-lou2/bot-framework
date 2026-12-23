@@ -1,7 +1,11 @@
 //! Tests for Slack channel binding `events` declarations, defaults, trigger compatibility, and revision binding.
 
 use crate::support::{Files, append, base, codes, edit, snapshot};
-use bot_core::{id::BindingId, profile::Adapter, slack::SlackEvent};
+use bot_core::{
+    id::{BindingId, ProfileId},
+    profile::Adapter,
+    slack::SlackEvent,
+};
 use std::collections::BTreeSet;
 
 const TEAM: &str = "{id: team, adapter: slack, workspace: home, channel: planning, agent: main}";
