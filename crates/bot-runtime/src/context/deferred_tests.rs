@@ -142,7 +142,8 @@ fn auto_exposure_defers_above_threshold_and_slashes_upfront_schemas() {
         now: SystemTime::UNIX_EPOCH,
     })
     .unwrap();
-    assert_eq!(at_ctx.tools.len(), AUTO_DEFER_THRESHOLD);
+    let builtins = 1; // request.stop, which `run` covers
+    assert_eq!(at_ctx.tools.len(), AUTO_DEFER_THRESHOLD + builtins);
     assert!(at_ctx.deferred_tools.is_empty());
     assert!(!at_ctx.system.contains("## Deferred Tools"));
 
@@ -158,8 +159,8 @@ fn auto_exposure_defers_above_threshold_and_slashes_upfront_schemas() {
         now: SystemTime::UNIX_EPOCH,
     })
     .unwrap();
-    assert_eq!(large_ctx.tools.len(), 1);
-    assert_eq!(large_ctx.tools[0].id.0, TOOL_SEARCH_TOOL);
+    let upfront: Vec<&str> = large_ctx.tools.iter().map(|t| t.id.0.as_str()).collect();
+    assert_eq!(upfront, [TOOL_SEARCH_TOOL, "request.stop"]);
     assert_eq!(large_ctx.deferred_tools.len(), 115);
     assert!(large_ctx.system.contains("## Deferred Tools"));
     assert!(
@@ -183,7 +184,7 @@ fn discovered_tools_activate_deterministically_and_ignore_unlisted_ids() {
         now: SystemTime::UNIX_EPOCH,
     })
     .unwrap();
-    assert_eq!(assembled.tools.len(), 1);
+    assert_eq!(assembled.tools.len(), 2);
     let exchange = Exchange {
         text: String::new(),
         calls: vec![DoneCall {
@@ -206,5 +207,5 @@ fn discovered_tools_activate_deterministically_and_ignore_unlisted_ids() {
         None,
     );
     let ids: Vec<&str> = req.tools.iter().map(|t| t.id.0.as_str()).collect();
-    assert_eq!(ids, vec![TOOL_SEARCH_TOOL, "ops.tool-002"]);
+    assert_eq!(ids, vec![TOOL_SEARCH_TOOL, "request.stop", "ops.tool-002"]);
 }

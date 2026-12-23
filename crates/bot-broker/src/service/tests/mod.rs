@@ -22,6 +22,7 @@ mod remote;
 mod revision;
 mod schedule;
 mod secret_check;
+mod stop;
 mod tool_search;
 mod unrouted;
 mod wake;

@@ -229,8 +229,8 @@ fn tools_are_filtered_by_request_agent_and_policy_scopes() {
     let full = build(&snap, &run_context("main", &FULL, "x"), &[], &[]);
     assert_eq!(
         ids(&full),
-        ["agenda.delete", "agenda.list", "delegate"],
-        "sorted by ID with delegate last"
+        ["agenda.delete", "agenda.list", "request.stop", "delegate"],
+        "skills by ID, then built-ins, delegate last"
     );
     let read = full.tools.iter().find(|t| t.id.0 == "agenda.list").unwrap();
     assert_eq!(
@@ -253,7 +253,7 @@ fn tools_are_filtered_by_request_agent_and_policy_scopes() {
         &[],
         &[],
     );
-    assert_eq!(ids(&reader), ["agenda.list", "delegate"]);
+    assert_eq!(ids(&reader), ["agenda.list", "request.stop", "delegate"]);
 
     let mut narrow = snapshot();
     narrow
@@ -263,13 +263,13 @@ fn tools_are_filtered_by_request_agent_and_policy_scopes() {
         .scopes = scopes(&["run", "calendar.read"]);
     assert_eq!(
         ids(&build(&narrow, &run_context("main", &FULL, "x"), &[], &[])),
-        ["agenda.list", "delegate"]
+        ["agenda.list", "request.stop", "delegate"]
     );
 
     let mut capped = snapshot();
     capped.policy.scopes = scopes(&["run"]);
     let out = build(&capped, &run_context("main", &FULL, "x"), &[], &[]);
-    assert_eq!(ids(&out), ["delegate"]);
+    assert_eq!(ids(&out), ["request.stop", "delegate"]);
     assert!(
         !out.system.contains("## Skills"),
         "skills with no visible tools are omitted from instructions"

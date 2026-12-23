@@ -37,9 +37,12 @@ async fn deferred_tool_search_activates_discovered_schema_on_the_next_turn() {
     let requests = model.requests();
     assert_eq!(requests.len(), 3);
     let t0_ids: Vec<&str> = requests[0].tools.iter().map(|t| t.id.0.as_str()).collect();
-    assert_eq!(t0_ids, vec!["tool.search", "delegate"]);
+    assert_eq!(t0_ids, vec!["tool.search", "request.stop", "delegate"]);
     let t1_ids: Vec<&str> = requests[1].tools.iter().map(|t| t.id.0.as_str()).collect();
-    assert_eq!(t1_ids, vec!["tool.search", "delegate", "agenda.list"]);
+    assert_eq!(
+        t1_ids,
+        vec!["tool.search", "request.stop", "delegate", "agenda.list"]
+    );
 }
 
 #[tokio::test]

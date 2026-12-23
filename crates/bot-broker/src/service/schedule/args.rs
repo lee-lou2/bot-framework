@@ -16,10 +16,11 @@ use bot_core::{
     id::{BindingId, ScheduleId},
     port::Error,
     schedule::{
-        DeliveryTarget, ScheduleSpec, ScheduleSummary, Timing, task_preview,
+        DeliveryTarget, ScheduleSpec, ScheduleSummary, TASK_PREVIEW_CHARS, Timing,
         utc::{format_utc, parse_utc},
     },
     state::{Conversation, ConversationKind},
+    text::preview,
 };
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
@@ -223,7 +224,7 @@ pub(super) fn render_list(list: &[ScheduleSummary], zone: &str) -> Option<JsonPa
                 entry.insert("next".into(), local(next, zone).into());
             }
             match &item.task {
-                Some(task) => entry.insert("task".into(), task_preview(task).into()),
+                Some(task) => entry.insert("task".into(), preview(task, TASK_PREVIEW_CHARS).into()),
                 None => entry.insert("elsewhere".into(), true.into()),
             };
             match &item.timing {

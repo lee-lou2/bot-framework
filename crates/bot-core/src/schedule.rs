@@ -64,13 +64,6 @@ pub struct ScheduleSpec {
 /// Characters of an instruction a list or a create receipt shows.
 pub const TASK_PREVIEW_CHARS: usize = 120;
 
-pub fn task_preview(instruction: &str) -> String {
-    match instruction.char_indices().nth(TASK_PREVIEW_CHARS) {
-        Some((end, _)) => format!("{}…", &instruction[..end]),
-        None => instruction.to_owned(),
-    }
-}
-
 /// Intentionally omits destinations and originating conversations; `task` is the instruction only where the caller may
 /// see it (their DM or CLI, or the conversation that made the schedule).
 #[derive(Clone, Debug)]

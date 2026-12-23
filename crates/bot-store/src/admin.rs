@@ -156,9 +156,8 @@ impl Store {
             target.get::<Option<String>, _>("parent").as_deref(),
         )
         .await?;
-        let nodes = lock_subtree(&mut tx, &profile.0, &run.0).await?;
         let mut audits = Vec::new();
-        let touched = cancel_locked(&mut tx, &nodes, actor, &mut audits).await?;
+        let touched = cancel_tree(&mut tx, &profile.0, &run.0, actor, &mut audits).await?;
         let verdict = if touched == 0 {
             "no_effect".to_owned()
         } else {
@@ -175,6 +174,19 @@ impl Store {
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// Cancels `run` and its children: waiting and queued ones end now, running ones stop before their next effect.
+/// Returns how many it touched; a caller holding `run`'s parent has locked it first.
+pub(crate) async fn cancel_tree(
+    tx: &mut Tx<'_>,
+    profile: &str,
+    run: &str,
+    actor: &PrincipalId,
+    audits: &mut Vec<OwnedEntry>,
+) -> R<usize> {
+    let nodes = lock_subtree(tx, profile, run).await?;
+    cancel_locked(tx, &nodes, actor, audits).await
 }
 
 async fn move_dead_run(tx: &mut Tx<'_>, profile: &str, run: &str) -> R<bool> {

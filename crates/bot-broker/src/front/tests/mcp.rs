@@ -61,7 +61,7 @@ async fn mcp_negotiates_and_lists_only_the_agents_declared_tools_with_safe_names
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["echo_drop", "echo_say"]);
+    assert_eq!(names, ["echo_drop", "echo_say", "request_stop"]);
     assert!(names.iter().all(|n| {
         n.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -525,7 +525,10 @@ async fn tools_list_filters_skills_and_builtins_by_effective_scopes_and_agent_ce
         "main",
         &all,
     ));
-    assert_eq!(tool_names(&rpc(&r, list).await.body), ["echo_say"]);
+    assert_eq!(
+        tool_names(&rpc(&r, list).await.body),
+        ["echo_say", "request_stop"]
+    );
     r.catalog.publish(
         snapshot("personal", "r1")
             .role("owner", &all)
@@ -547,7 +550,10 @@ async fn tools_list_filters_skills_and_builtins_by_effective_scopes_and_agent_ce
         "main",
         &["run", "echo.use"],
     ));
-    assert_eq!(tool_names(&rpc(&r, list).await.body), ["echo_say"]);
+    assert_eq!(
+        tool_names(&rpc(&r, list).await.body),
+        ["echo_say", "request_stop"]
+    );
     r.catalog.publish(
         snapshot("personal", "r1")
             .role("owner", &all)
@@ -578,10 +584,13 @@ async fn tools_list_filters_skills_and_builtins_by_effective_scopes_and_agent_ce
         &manage,
     ));
     r.catalog.publish(with_manage(false));
-    assert_eq!(tool_names(&rpc(&r, list).await.body), ["echo_say"]);
+    assert_eq!(
+        tool_names(&rpc(&r, list).await.body),
+        ["echo_say", "request_stop"]
+    );
     r.catalog.publish(with_manage(true));
     assert_eq!(
         tool_names(&rpc(&r, list).await.body),
-        ["echo_say", "skill_inspect"]
+        ["echo_say", "request_stop", "skill_inspect"]
     );
 }

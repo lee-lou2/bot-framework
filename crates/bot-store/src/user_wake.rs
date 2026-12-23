@@ -11,7 +11,9 @@ use crate::{
         timed, within_limit,
     },
 };
-use bot_core::{command::JsonPayload, id::*, ledger::CallPhase, port::Error, schedule::*};
+use bot_core::{
+    command::JsonPayload, id::*, ledger::CallPhase, port::Error, schedule::*, text::preview,
+};
 use serde_json::{Value, json};
 use sqlx::Row;
 
@@ -54,7 +56,7 @@ pub(crate) async fn same_time(
             if !row.get::<bool, _>("shown") {
                 item["elsewhere"] = true.into();
             } else if origin.tainted || !row.get::<bool, _>("origin_private_read") {
-                item["task"] = task_preview(row.get("instruction")).into();
+                item["task"] = preview(row.get("instruction"), TASK_PREVIEW_CHARS).into();
             }
             item
         })
