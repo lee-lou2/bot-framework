@@ -161,14 +161,22 @@ impl Worker {
                     .await
             }
         };
-        let (history_res, memory_res) =
-            tokio::join!(history_fut, self.recall_memory(attempt, query.clone()));
+        let (history_res, memory_res, preferences_res) = tokio::join!(
+            history_fut,
+            self.recall_memory(attempt, query.clone()),
+            self.deps.memory.preferences(attempt.clone())
+        );
         let mut history = match history_res {
             Ok(turns) => turns,
             Err(Error::Stale | Error::Denied | Error::Missing) => return Flow::Lost,
             Err(_) => return Flow::Fail(Failure::Transient("history_unavailable")),
         };
         let memory = match memory_res {
+            Ok(hits) => hits,
+            Err(Error::Stale | Error::Denied | Error::Missing) => return Flow::Lost,
+            Err(_) => Vec::new(),
+        };
+        let preferences = match preferences_res {
             Ok(hits) => hits,
             Err(Error::Stale | Error::Denied | Error::Missing) => return Flow::Lost,
             Err(_) => Vec::new(),
@@ -206,6 +214,7 @@ impl Worker {
                 history: &history,
                 history_cut,
                 memory: &memory,
+                preferences: &preferences,
                 now,
             },
             knowledge_ctx.as_ref(),
@@ -246,7 +255,15 @@ impl Worker {
             )
             .await;
         if matches!(flow, Flow::Done(..)) {
-            self.auto_capture_memory(ctx, &snapshot.revision, &query, &memory)
+            // Preferences too, so a restated one supersedes instead of piling up.
+            let mut known = memory;
+            known.extend(
+                preferences
+                    .into_iter()
+                    .filter(|p| !known.iter().any(|m| m.id == p.id))
+                    .collect::<Vec<_>>(),
+            );
+            self.auto_capture_memory(ctx, &snapshot.revision, &query, &known)
                 .await;
         }
         flow

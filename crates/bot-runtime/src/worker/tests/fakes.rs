@@ -232,12 +232,17 @@ impl DelegationStore for FakeDelegation {
 pub(super) struct FakeMemory {
     pub hits: Mutex<Vec<MemoryHit>>,
     pub asked: Mutex<Vec<bot_core::memory::MemoryQuery>>,
+    pub preferred: Mutex<Vec<MemoryHit>>,
     pub fail: Mutex<bool>,
     pub auto_saved: Mutex<Vec<bot_core::memory::MemorySave>>,
     pub auto_forgotten: Mutex<Vec<MemoryId>>,
 }
 
 impl MemoryStore for FakeMemory {
+    fn preferences(&self, _: Attempt) -> Reply<'_, Vec<MemoryHit>> {
+        let preferred = lock(&self.preferred).clone();
+        Box::pin(async move { Ok(preferred) })
+    }
     fn search_hybrid(
         &self,
         _: Attempt,

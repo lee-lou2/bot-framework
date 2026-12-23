@@ -13,7 +13,7 @@ pub mod preapproval;
 pub mod private;
 pub mod schedule;
 
-pub use memory::{forget_memory, replace_active, resume_dead, save_memory};
+pub use memory::{forget_memory, replace_active, resume_dead, save_memory, save_memory_as};
 
 use bot_core::{command::*, id::*, ledger::*, state::*};
 use bot_store::{Config, Store};

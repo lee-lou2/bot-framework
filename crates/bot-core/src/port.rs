@@ -99,6 +99,11 @@ pub trait MemoryStore: Send + Sync {
         attempt: Attempt,
         query: crate::memory::MemoryQuery,
     ) -> Reply<'_, Vec<MemoryHit>>;
+    /// The requester's own private `core` entries (standing preferences), newest first and capped; empty outside
+    /// their DM or CLI.
+    fn preferences(&self, _attempt: Attempt) -> Reply<'_, Vec<MemoryHit>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
     /// Fetches one entry under `search_hybrid` visibility rules, recording `private_memory_read` before returning private content.
     fn preview(&self, attempt: Attempt, id: MemoryId) -> Reply<'_, MemoryPreview>;
     /// Atomically verifies approval, owner, quota, and idempotency, then persists (or deduplicates/supersedes)

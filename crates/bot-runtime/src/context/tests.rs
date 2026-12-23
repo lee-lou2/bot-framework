@@ -176,6 +176,7 @@ fn build<'a>(
         history,
         history_cut: false,
         memory,
+        preferences: &[],
         now: now(),
     })
     .unwrap()
@@ -186,6 +187,7 @@ const FULL: [&str; 3] = ["run", "calendar.read", "calendar.delete"];
 mod builtin;
 mod chat;
 mod history;
+mod preferences;
 mod request;
 mod surroundings;
 
@@ -441,6 +443,7 @@ fn bad_runs_are_rejected_and_into_request_wires_every_field() {
         history: &[],
         history_cut: false,
         memory: &[],
+        preferences: &[],
         now: now(),
     };
     assert_eq!(
@@ -459,6 +462,7 @@ fn bad_runs_are_rejected_and_into_request_wires_every_field() {
         history: &[],
         history_cut: false,
         memory: &[],
+        preferences: &[],
         now: now(),
     };
     assert_eq!(assemble(&input).unwrap_err(), ContextError::NotAnAgentRun);
@@ -498,6 +502,7 @@ fn static_system_prefix_stays_byte_identical_across_timestamps_and_requests() {
         history: &[],
         history_cut: false,
         memory: &[],
+        preferences: &[],
         now: UNIX_EPOCH + std::time::Duration::from_secs(1_795_487_400),
     })
     .unwrap();
@@ -507,6 +512,7 @@ fn static_system_prefix_stays_byte_identical_across_timestamps_and_requests() {
         history: &[],
         history_cut: false,
         memory: &[],
+        preferences: &[],
         now: UNIX_EPOCH + std::time::Duration::from_secs(1_795_487_460),
     })
     .unwrap();
@@ -555,6 +561,7 @@ fn current_time_includes_reference_clock_framing_with_and_without_knowledge() {
         history: &[],
         history_cut: false,
         memory: &[],
+        preferences: &[],
         now: now(),
     };
     let plain = assemble(&input).unwrap();

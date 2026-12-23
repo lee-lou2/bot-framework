@@ -112,6 +112,8 @@ mod memory;
 mod memory_auto;
 #[path = "suite/memory_hybrid.rs"]
 mod memory_hybrid;
+#[path = "suite/memory_preferences.rs"]
+mod memory_preferences;
 #[path = "suite/memory_recall.rs"]
 mod memory_recall;
 #[path = "suite/memory_scope.rs"]

@@ -8,6 +8,7 @@ use crate::{
 use bot_core::{
     command::{MemoryHit, MemoryPreview, MemorySeed},
     id::*,
+    memory::{MAX_PREFERENCE_BYTES, MAX_PREFERENCES},
     port::Error,
     state::Visibility,
 };
@@ -139,6 +140,49 @@ impl Store {
             })
             .collect();
         if hits.iter().any(|h| h.visibility == Visibility::Private) {
+            flag_private(&mut tx, at, &me.get::<String, _>("root")).await?;
+        }
+        tx.commit().await?;
+        Ok(hits)
+    }
+
+    /// The requester's own private `core` entries, newest first within the preference caps; only in their DM or
+    /// CLI, so no one else's note can act as a standing instruction.
+    pub(crate) async fn memory_preferences(&self, at: &Attempt) -> R<Vec<MemoryHit>> {
+        let (mut tx, me) = begin_read(self, at).await?;
+        let (principal, kind, agent): (String, String, String) =
+            (me.get("principal"), me.get("conv_kind"), me.get("agent"));
+        if !matches!(kind.as_str(), "direct" | "cli") {
+            return Ok(Vec::new());
+        }
+        let rows = sqlx::query(
+            "select id, body from bot_memories m
+             where m.profile = $1 and m.deleted_ms is null and m.superseded_by is null and m.agent = any($2)
+               and m.owner = $3 and m.visibility = 'private' and m.kind = 'core' and octet_length(m.body) <= $4
+             order by m.updated_ms desc, m.id desc
+             limit $5",
+        )
+        .bind(&at.profile.0)
+        .bind(lineage(&agent))
+        .bind(&principal)
+        .bind(MAX_PREFERENCE_BYTES as i32)
+        .bind(MAX_PREFERENCES as i64)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut room = MAX_PREFERENCE_BYTES;
+        let hits: Vec<MemoryHit> = rows
+            .iter()
+            .filter_map(|r| {
+                let text: String = r.get("body");
+                room = room.checked_sub(text.len())?;
+                Some(MemoryHit {
+                    id: MemoryId(r.get("id")),
+                    visibility: Visibility::Private,
+                    text,
+                })
+            })
+            .collect();
+        if !hits.is_empty() {
             flag_private(&mut tx, at, &me.get::<String, _>("root")).await?;
         }
         tx.commit().await?;

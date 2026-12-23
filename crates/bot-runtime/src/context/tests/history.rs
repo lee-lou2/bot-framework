@@ -198,6 +198,7 @@ fn a_request_that_got_no_answer_says_so_and_cut_history_is_admitted() {
             history,
             history_cut,
             memory: &[],
+            preferences: &[],
             now: now(),
         })
         .unwrap()

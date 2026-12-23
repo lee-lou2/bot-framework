@@ -4,10 +4,10 @@ use super::fakes::*;
 use crate::context::MAX_MEMORY_ITEMS;
 use crate::worker::Outcome;
 use bot_core::{
-    command::{JsonPayload, Target},
-    id::AgentId,
+    command::{JsonPayload, MemoryHit, Target},
+    id::{AgentId, MemoryId},
     memory::MAX_MEMORY_QUERY_BYTES,
-    state::RunContext,
+    state::{RunContext, Visibility},
 };
 use serde_json::json;
 
@@ -52,4 +52,20 @@ async fn a_message_without_words_recalls_nothing_and_a_long_one_keeps_both_ends(
         text.starts_with("FIRST") && text.ends_with("LAST"),
         "{text}"
     );
+}
+
+#[tokio::test]
+async fn standing_preferences_reach_the_model_ahead_of_the_question() {
+    let model = ScriptedModel::new(vec![say("Okay")]);
+    let r = rig(model.clone());
+    lock(&r.memory.preferred).push(MemoryHit {
+        id: MemoryId("p1".into()),
+        visibility: Visibility::Private,
+        text: "Answer in Korean".into(),
+    });
+    assert_eq!(r.worker.execute(said("r1", "hi")).await, Outcome::Succeeded);
+    let request = model.requests().remove(0);
+    let block = &request.conversation[request.conversation.len() - 2];
+    assert!(block.text.contains("Answer in Korean"), "{:?}", block.text);
+    assert!(request.system.contains("## Saved Preferences"));
 }
