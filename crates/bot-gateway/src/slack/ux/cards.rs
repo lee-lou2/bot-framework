@@ -1,4 +1,5 @@
 //! Pure progress/stop card copy and authorization helpers (no external I/O).
+use crate::copy::Copy;
 use bot_core::{id::PrincipalId, intake::RunProgress, profile::Snapshot, state::RunState};
 use serde_json::{Value, json};
 
@@ -16,7 +17,6 @@ const STEPS: [&str; 4] = [
     "Drafting reply",
     "Sending",
 ];
-const STOP_NOTE: &str = "If the buttons are not visible, mention me in this thread with \"stop\".";
 const AUTO_SEND_NOTICE: &str = "Sent automatically";
 
 /// Lowercase letters and digits only, so case, spaces, and punctuation do not matter.
@@ -52,7 +52,7 @@ fn elapsed_label(secs: u64) -> String {
     }
 }
 
-fn stepper(step: usize, stopped: bool) -> String {
+fn stepper(step: usize, stopped: bool, copy: &Copy) -> String {
     let now = if stopped { "🟥" } else { "🟨" };
     STEPS
         .iter()
@@ -65,7 +65,7 @@ fn stepper(step: usize, stopped: bool) -> String {
             } else {
                 "⬜"
             };
-            format!("{mark} {name}")
+            format!("{mark} {}", copy.say(name))
         })
         .collect::<Vec<_>>()
         .join("  ›  ")
@@ -77,40 +77,26 @@ pub(super) fn stop_card_blocks(
     elapsed_s: u64,
     stopped: bool,
     run_id: Option<&str>,
+    copy: &Copy,
 ) -> (Vec<Value>, String) {
-    let bar = stepper(step, stopped);
-    let (title, body, note) = if stopped {
-        let did = match step {
-            0 | 1 => "No output was discarded.",
-            2 => "The draft reply was discarded and nothing was posted.",
-            _ => "The completed reply was discarded and nothing was posted.",
-        };
+    let bar = stepper(step, stopped, copy);
+    let time = elapsed_label(elapsed_s);
+    let state = copy.fill(
+        "{doing} · {time} elapsed",
+        &[("doing", doing), ("time", &time)],
+    );
+    let (title, note) = if stopped {
         (
             "🛑 Stopped",
-            format!(
-                "{bar}\n\nStopped at: {doing} · {} elapsed",
-                elapsed_label(elapsed_s)
-            ),
-            format!("{did} Mention me again if you need this later."),
+            "Nothing was posted. Ask again if you still need it.",
         )
     } else {
-        let will = match step {
-            0 | 1 => "Stopping now won't discard any output yet.",
-            2 => "Stopping now will discard the draft reply and post nothing.",
-            _ => "Stopping now will discard the completed reply — it's almost done.",
-        };
-        (
-            "⏳ Task in progress",
-            format!(
-                "{bar}\n\n{doing} · {} elapsed\n\n{will}",
-                elapsed_label(elapsed_s)
-            ),
-            STOP_NOTE.to_owned(),
-        )
+        ("⏳ Task in progress", "Stopping now discards the reply.")
     };
+    let title = copy.say(title);
     let mut blocks = vec![
         json!({"type": "header", "text": {"type": "plain_text", "text": title, "emoji": true}}),
-        json!({"type": "section", "text": {"type": "mrkdwn", "text": body}}),
+        json!({"type": "section", "text": {"type": "mrkdwn", "text": format!("{bar}\n\n{state}")}}),
     ];
     if let Some(id) = run_id
         && !stopped
@@ -122,13 +108,13 @@ pub(super) fn stop_card_blocks(
                     "type": "button",
                     "action_id": STOP_CONFIRM,
                     "style": "danger",
-                    "text": {"type": "plain_text", "text": "Stop here", "emoji": true},
+                    "text": {"type": "plain_text", "text": copy.say("Stop here"), "emoji": true},
                     "value": id
                 },
                 {
                     "type": "button",
                     "action_id": STOP_CONTINUE,
-                    "text": {"type": "plain_text", "text": "Continue", "emoji": true},
+                    "text": {"type": "plain_text", "text": copy.say("Continue"), "emoji": true},
                     "value": id
                 }
             ]
@@ -136,59 +122,48 @@ pub(super) fn stop_card_blocks(
     }
     blocks.push(json!({
         "type": "context",
-        "elements": [{"type": "mrkdwn", "text": note}]
+        "elements": [{"type": "mrkdwn", "text": copy.say(note)}]
     }));
     (blocks, format!("{title} — {doing}"))
 }
 
-/// Maps `RunProgress` to `(step, optional_stream_card_title, stop_card_activity)`.
+/// Maps `RunProgress` to `(step, whether a progress card shows it, activity)`.
 pub(super) fn describe_progress(
     progress: &RunProgress,
     elapsed_s: u64,
-) -> (usize, Option<String>, String) {
+    copy: &Copy,
+) -> (usize, bool, String) {
+    let say = |text: &str| copy.say(text).to_owned();
     if progress.cancel_requested {
-        return (2, Some("Stopping...".into()), "Stopping".into());
+        return (2, true, say("Stopping"));
     }
     if progress.waiting_approval {
-        return (
-            2,
-            Some("Waiting for approval".into()),
-            "Waiting for approval".into(),
-        );
+        return (2, true, say("Waiting for approval"));
     }
     if let Some(tool) = &progress.active_tool {
+        let tool = copy.say(tool);
         return (
             2,
-            Some(format!("Running tool: {tool}")),
-            format!("Running tool ({tool})"),
+            true,
+            copy.fill("Running tool: {tool}", &[("tool", tool)]),
         );
     }
     if let Some(agent) = &progress.active_agent {
-        let short = agent.rsplit('/').next().unwrap_or(agent);
+        let agent = copy.say(agent.rsplit('/').next().unwrap_or(agent));
         return (
             2,
-            Some(format!("Working as {short}")),
-            format!("Working as {short}"),
+            true,
+            copy.fill("Working as {agent}", &[("agent", agent)]),
         );
     }
     match progress.state {
-        RunState::Ready => (0, None, "Waiting in queue".into()),
-        RunState::Retry => (
-            2,
-            Some("Temporarily blocked; retrying".into()),
-            "Retrying".into(),
-        ),
-        RunState::Waiting => (
-            2,
-            Some("Waiting on sub-task".into()),
-            "Waiting on sub-task".into(),
-        ),
-        RunState::Leased if elapsed_s >= 15 => {
-            (2, Some("Thinking deeply".into()), "Thinking deeply".into())
-        }
-        RunState::Leased => (2, Some("Drafting reply".into()), "Drafting reply".into()),
+        RunState::Ready => (0, false, say("Waiting in queue")),
+        RunState::Retry => (2, true, say("Retrying")),
+        RunState::Waiting => (2, true, say("Waiting on sub-task")),
+        RunState::Leased if elapsed_s >= 15 => (2, true, say("Thinking deeply")),
+        RunState::Leased => (2, true, say("Drafting reply")),
         RunState::Succeeded | RunState::Dead | RunState::Cancelled => {
-            (3, None, "Finishing up".into())
+            (3, false, say("Finishing up"))
         }
     }
 }
@@ -242,11 +217,11 @@ mod tests {
     #[test]
     fn stepper_marks_done_current_and_stopped() {
         assert_eq!(
-            stepper(2, false),
+            stepper(2, false, &Copy::default()),
             "🟩 Request received  ›  🟩 Loading context  ›  🟨 Drafting reply  ›  ⬜ Sending"
         );
         assert_eq!(
-            stepper(2, true),
+            stepper(2, true, &Copy::default()),
             "🟩 Request received  ›  🟩 Loading context  ›  🟥 Drafting reply  ›  ⬜ Sending"
         );
     }
@@ -260,50 +235,40 @@ mod tests {
             active_tool: None,
             waiting_approval: false,
         };
-        assert_eq!(describe_progress(&ready, 0).1, None);
+        let told = |progress: &RunProgress, elapsed: u64| {
+            let (_, shown, doing) = describe_progress(progress, elapsed, &Copy::default());
+            (shown, doing)
+        };
+        assert!(!told(&ready, 0).0, "a queued run needs no card yet");
         let base = RunProgress {
             state: RunState::Leased,
             ..ready
         };
-        assert_eq!(
-            describe_progress(&base, 3).1.as_deref(),
-            Some("Drafting reply")
-        );
-        assert_eq!(
-            describe_progress(&base, 20).1.as_deref(),
-            Some("Thinking deeply")
-        );
+        assert_eq!(told(&base, 3), (true, "Drafting reply".into()));
+        assert_eq!(told(&base, 20), (true, "Thinking deeply".into()));
         let with_agent = RunProgress {
             active_agent: Some("main/proxy".into()),
             ..base.clone()
         };
-        assert_eq!(
-            describe_progress(&with_agent, 5).1.as_deref(),
-            Some("Working as proxy")
-        );
+        assert_eq!(told(&with_agent, 5).1, "Working as proxy");
         let with_tool = RunProgress {
             active_tool: Some("proxy-stats.usage-chart".into()),
             ..with_agent.clone()
         };
         assert_eq!(
-            describe_progress(&with_tool, 5).1.as_deref(),
-            Some("Running tool: proxy-stats.usage-chart")
+            told(&with_tool, 5).1,
+            "Running tool: proxy-stats.usage-chart"
         );
         let waiting = RunProgress {
             waiting_approval: true,
             ..with_tool.clone()
         };
-        let (_, waiting_card, waiting_doing) = describe_progress(&waiting, 5);
-        assert_eq!(waiting_card.as_deref(), Some("Waiting for approval"));
-        assert_eq!(waiting_doing, "Waiting for approval");
+        assert_eq!(told(&waiting, 5).1, "Waiting for approval");
         let cancelling = RunProgress {
             cancel_requested: true,
             ..waiting
         };
-        assert_eq!(
-            describe_progress(&cancelling, 5).1.as_deref(),
-            Some("Stopping...")
-        );
+        assert_eq!(told(&cancelling, 5).1, "Stopping");
     }
 
     #[test]

@@ -13,6 +13,7 @@ use super::{
     ux::{STOP_CONFIRM, STOP_CONTINUE, StopMention, is_stop_phrase},
 };
 use crate::{
+    card::view,
     entrance::Real,
     identity,
     inbound::{Event, valid_request_id},
@@ -408,7 +409,8 @@ impl SlackGateway {
         let Ok(stored) = self.ledger.approval(ApprovalId(nonce.to_owned())).await else {
             return;
         };
-        let Some(status) = status_line(stored.state) else {
+        let copy = &self.ingress.host().copy;
+        let Some(status) = status_line(stored.state).map(|status| copy.say(status)) else {
             return;
         };
         if button.message_ts.is_empty() {
@@ -429,7 +431,7 @@ impl SlackGateway {
             .ok()
             .and_then(|value| parse_card(&value).ok());
         let blocks = match card {
-            Some(card) => resolved_blocks(&card, source_mrkdwn.as_deref(), status),
+            Some(card) => resolved_blocks(&view(&card, copy), source_mrkdwn.as_deref(), status),
             None => vec![
                 json!({"type": "context", "elements": [{"type": "plain_text", "text": status}]}),
             ],
@@ -448,6 +450,7 @@ impl SlackGateway {
         let Some(token) = self.creds.bot_token(&install.profile, &install.alias).await else {
             return;
         };
+        let text = self.ingress.host().copy.say(text);
         let mut body = json!({"channel": button.channel, "user": button.user, "text": text});
         if let Some(thread_ts) = &button.thread_ts {
             body["thread_ts"] = json!(thread_ts);

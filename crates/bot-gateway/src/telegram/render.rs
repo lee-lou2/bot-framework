@@ -1,5 +1,5 @@
 //! Plain-text Markdown cleanup, UTF-16 chunking, and inline-keyboard approval card rendering for Telegram.
-use crate::reply::Card;
+use crate::{card::View, copy::Copy};
 use bot_core::ledger::ApprovalState;
 use serde_json::{Value, json};
 
@@ -394,32 +394,24 @@ pub fn parse_callback(data: &str) -> Option<(bool, &str)> {
     valid.then_some((allow, nonce))
 }
 
-pub fn card_text(card: &Card) -> String {
-    let mut out = format!("Approval required: {}", card.title);
-    for line in &card.lines {
-        out.push('\n');
-        out.push_str(line);
-    }
-    out
+pub(crate) fn resolved_card_text(card: &View, status: &str) -> String {
+    format!("{}\n\n{status}", card.text())
 }
 
-pub fn resolved_card_text(card: &Card, status: &str) -> String {
-    format!("{}\n\n{status}", card_text(card))
+/// Shown whole or not at all: an approver must see everything the approval covers.
+pub(crate) fn card_fits(card: &View, nonce: &str) -> bool {
+    callback_data(true, nonce).is_some()
+        && callback_data(false, nonce).is_some()
+        && utf16_len(&card.text()) + 64 <= MAX_UTF16_UNITS
 }
 
-pub fn card_fits(card: &Card) -> bool {
-    callback_data(true, &card.nonce).is_some()
-        && callback_data(false, &card.nonce).is_some()
-        && utf16_len(&card_text(card)) + 64 <= MAX_UTF16_UNITS
-}
-
-pub fn card_keyboard(card: &Card) -> Option<Value> {
-    let approve = callback_data(true, &card.nonce)?;
-    let deny = callback_data(false, &card.nonce)?;
+pub(crate) fn card_keyboard(nonce: &str, copy: &Copy) -> Option<Value> {
+    let approve = callback_data(true, nonce)?;
+    let deny = callback_data(false, nonce)?;
     Some(json!({
         "inline_keyboard": [[
-            {"text": "Approve", "callback_data": approve},
-            {"text": "Deny", "callback_data": deny}
+            {"text": copy.say("Approve"), "callback_data": approve},
+            {"text": copy.say("Deny"), "callback_data": deny}
         ]]
     }))
 }

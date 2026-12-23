@@ -9,7 +9,7 @@ use super::{
     parse::positive_u64,
     render::{parse_callback, resolved_card_text, status_line},
 };
-use crate::{entrance::Real, identity, observe, reply::parse_card};
+use crate::{card::view, entrance::Real, identity, observe, reply::parse_card};
 use bot_core::{
     id::{ApprovalId, ProfileId},
     ledger::ApprovalState,
@@ -293,7 +293,8 @@ impl TelegramGateway {
         let Ok(stored) = self.ledger.approval(ApprovalId(nonce.to_owned())).await else {
             return;
         };
-        let Some(status) = status_line(stored.state) else {
+        let copy = &self.ingress.host().copy;
+        let Some(status) = status_line(stored.state).map(|status| copy.say(status)) else {
             return;
         };
         let BotCheck::Verified(token, _) = self.creds.check_bot(profile, alias).await else {
@@ -302,7 +303,10 @@ impl TelegramGateway {
         let text = serde_json::from_str::<Value>(&stored.card.0)
             .ok()
             .and_then(|v| parse_card(&v).ok())
-            .map_or_else(|| status.to_owned(), |c| resolved_card_text(&c, status));
+            .map_or_else(
+                || status.to_owned(),
+                |card| resolved_card_text(&view(&card, copy), status),
+            );
         let body = json!({
             "chat_id": chat_id,
             "message_id": message_id,
@@ -341,7 +345,7 @@ impl TelegramGateway {
         };
         let mut body = json!({"callback_query_id": callback_id});
         if let Some(text) = text {
-            body["text"] = json!(text);
+            body["text"] = json!(self.ingress.host().copy.say(text));
         }
         let _ = self
             .creds

@@ -245,7 +245,7 @@ impl SlackUx {
             started: Instant::now(),
             st: Mutex::new(RunUxState {
                 step: 0,
-                doing: "Waiting in queue".into(),
+                doing: self.creds.host().copy.say("Waiting in queue").to_owned(),
                 stop_asked: false,
                 stop_in_flight: false,
                 stop_confirmed: false,
@@ -322,11 +322,12 @@ impl SlackUx {
                 continue;
             };
             let elapsed_s = active.started.elapsed().as_secs();
-            let (step, card_text, doing) = describe_progress(&progress, elapsed_s);
+            let copy = &self.creds.host().copy;
+            let (step, shown, doing) = describe_progress(&progress, elapsed_s, copy);
             {
                 let mut st = active.st.lock().unwrap_or_else(|e| e.into_inner());
                 st.step = step;
-                st.doing = doing;
+                st.doing.clone_from(&doing);
             }
             if matches!(
                 progress.state,
@@ -335,7 +336,7 @@ impl SlackUx {
                 final_state = Some(progress.state);
                 break;
             }
-            self.update_status(active.seq, info, card_text.as_deref())
+            self.update_status(active.seq, info, shown.then_some(doing.as_str()))
                 .await;
         }
 
@@ -373,7 +374,8 @@ impl SlackUx {
                         )
                     })
                 };
-                let (blocks, fallback) = stop_card_blocks(step, &doing, elapsed_s, true, None);
+                let (blocks, fallback) =
+                    stop_card_blocks(step, &doing, elapsed_s, true, None, &self.creds.host().copy);
                 self.post_blocks(
                     &info.profile,
                     &info.workspace,

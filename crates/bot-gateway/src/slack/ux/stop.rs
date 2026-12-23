@@ -90,6 +90,7 @@ impl SlackUx {
             active.started.elapsed().as_secs(),
             false,
             Some(&active.info.run.0),
+            &self.creds.host().copy,
         );
         match self
             .post_blocks(
@@ -302,10 +303,8 @@ impl SlackUx {
         else {
             return;
         };
-        let text = format!(
-            "Only the original requester (<@{}>) or an admin can stop this task.",
-            active.info.user
-        );
+        let copy = &self.creds.host().copy;
+        let text = copy.say("Only the person who asked or an admin can stop this task.");
         let mut body = json!({"channel": active.info.channel, "user": user, "text": text});
         if !active.info.thread_ts.is_empty() {
             body["thread_ts"] = json!(active.info.thread_ts);
@@ -410,6 +409,7 @@ impl SlackUx {
         let Some(token) = self.creds.bot_token(profile, workspace).await else {
             return;
         };
+        let text = self.creds.host().copy.say(text);
         let body = json!({"channel": channel, "ts": ts, "text": text, "blocks": []});
         let _ = self
             .creds

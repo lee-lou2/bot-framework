@@ -1,13 +1,14 @@
 //! Slack reply sender for markdown messages, approval cards, and external file uploads.
 use super::{
     api::{Body, Raw, SlackApi},
-    blocks::{PLAIN_LIMIT, card_blocks, card_fits, card_text, neutralize, text_blocks},
+    blocks::{PLAIN_LIMIT, card_blocks, card_fits, neutralize, text_blocks},
     channel::{ChannelSendCheck, check_channel_for_send, is_channel_id},
     creds::{BotCheck, Credentials},
 };
 use crate::{
+    card::view,
     delivery::{Delivery, Sender},
-    reply::ReplyBody,
+    reply::{ReplyBody, TOO_LONG_NOTICE},
     schedule_routes::{is_ts, split_route},
 };
 use bot_core::{
@@ -208,22 +209,13 @@ fn unique_ids(ids: &[&str]) -> bool {
 }
 
 impl SlackSender {
-    fn display_body<'a>(&self, body: &'a ReplyBody) -> Cow<'a, ReplyBody> {
-        if body.approval.is_none()
-            && body.attachments.is_empty()
-            && body.text.as_deref() == Some(DM_SENT_NOTICE)
-            && let Some(custom) = self.creds.host().slack.dm_sent_notice.as_deref()
-        {
-            let trimmed = custom.trim();
-            if !trimmed.is_empty() {
-                return Cow::Owned(ReplyBody {
-                    text: Some(trimmed.to_owned()),
-                    attachments: Vec::new(),
-                    approval: None,
-                });
-            }
-        }
-        Cow::Borrowed(body)
+    fn display_body<'a>(&'a self, body: &'a ReplyBody) -> Cow<'a, ReplyBody> {
+        let host = self.creds.host();
+        let own = host.slack.dm_sent_notice.as_deref().map(str::trim);
+        body.reworded(|text| {
+            own.filter(|own| text == DM_SENT_NOTICE && !own.is_empty())
+                .unwrap_or_else(|| host.copy.say(text))
+        })
     }
 
     fn workspace<'a>(&self, snapshot: &'a Snapshot, item: &Outgoing) -> Option<&'a str> {
@@ -257,8 +249,11 @@ impl SlackSender {
             },
             None => Vec::new(),
         };
-        match card {
-            Some(card) if card_fits(card) => blocks.extend(card_blocks(card, None)),
+        let copy = &self.creds.host().copy;
+        match card.map(|card| (card, view(card, copy))) {
+            Some((card, view)) if card_fits(&view) => {
+                blocks.extend(card_blocks(&view, &card.nonce, None, copy));
+            }
             Some(_) => {
                 // Cards that cannot fit intact never render buttons; direct the user to the admin UI.
                 let notice = self.notice();
@@ -320,19 +315,25 @@ impl SlackSender {
     fn summary(&self, body: &ReplyBody) -> String {
         let mut parts: Vec<String> = body.text.iter().map(|text| neutralize(text)).collect();
         match &body.approval {
-            Some(card) if card_fits(card) => parts.push(neutralize(&card_text(card))),
-            Some(_) => parts.push(self.notice()),
+            Some(card) => {
+                let view = view(card, &self.creds.host().copy);
+                parts.push(if card_fits(&view) {
+                    neutralize(&view.text())
+                } else {
+                    self.notice()
+                });
+            }
             None => {}
         }
         parts.join("\n\n")
     }
 
     fn notice(&self) -> String {
-        match &self.creds.host().admin_url {
-            Some(url) => format!(
-                "Approval required. Content is too long to display here — review and approve in the admin UI: {url}"
-            ),
-            None => "Approval required. Content is too long to display here — review and approve in the admin UI.".to_owned(),
+        let host = self.creds.host();
+        let text = host.copy.say(TOO_LONG_NOTICE);
+        match &host.admin_url {
+            Some(url) => format!("{text} {url}"),
+            None => text.to_owned(),
         }
     }
 

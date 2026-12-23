@@ -9,6 +9,7 @@ use bot_core::{
     cards::{
         LABEL_APPROVER, LABEL_ARGS, LABEL_BODY, LABEL_CONTENT, LABEL_MEMORY_ID, LABEL_REASON,
         LABEL_RECIPIENT, LABEL_REQUESTER, LABEL_RISK, LABEL_SHARE_SCOPE, LABEL_TOOL,
+        MAX_LINE_BYTES, MAX_LINES,
     },
     command::JsonPayload,
     id::*,
@@ -16,9 +17,6 @@ use bot_core::{
     state::Approval,
 };
 
-/// Card size limits shared with store and gateway validation.
-pub const MAX_LINES: usize = 20;
-pub const MAX_LINE_BYTES: usize = 500;
 pub const MAX_TITLE_BYTES: usize = 200;
 
 /// Checks whether a stored approval matches the recomputed binding (ignoring `nonce` and `expires_at`).
@@ -353,7 +351,7 @@ mod tests {
 
     #[test]
     fn a_card_that_cannot_show_everything_is_refused() {
-        let huge = "€".repeat(4000); // 12000 bytes exceeds the 20-line cap
+        let huge = "€".repeat(MAX_LINES * MAX_LINE_BYTES / 3);
         assert!(matches!(card(&huge, None), Err(Error::Invalid)));
     }
 }

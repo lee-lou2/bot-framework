@@ -1,5 +1,5 @@
 //! Host registry `gateway` section parsing and validation without echoing secret values.
-use crate::{identity::is_alias, limits::Limits};
+use crate::{copy::Copy, identity::is_alias, limits::Limits};
 use bot_core::id::SecretName;
 use serde::Deserialize;
 use std::{collections::BTreeMap, fmt, net::SocketAddr};
@@ -26,6 +26,9 @@ pub struct HostConfig {
     pub limits: LimitsHost,
     /// Optional authenticated Admin UI URL linked when an approval card cannot fit in Slack.
     pub admin_url: Option<String>,
+    /// The host's own wording for fixed chat texts, keyed by the English text.
+    #[serde(default)]
+    pub copy: Copy,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -351,6 +354,7 @@ impl HostConfig {
                 return Err(bad(&path, "group_context must be between 0 and 50"));
             }
         }
+        self.copy.validate().map_err(|why| bad("copy", &why))?;
         if let Some(url) = &self.admin_url
             && (!(url.starts_with("https://") || url.starts_with("http://"))
                 || url.len() > 200

@@ -2,8 +2,10 @@
 //!
 //! Every adapter follows the same ingress sequence: `verify → normalize → durable accept → ack`.
 pub mod active;
+mod card;
 pub(crate) mod chat;
 pub mod cli;
+pub mod copy;
 pub mod delivery;
 pub mod entrance;
 pub mod host;

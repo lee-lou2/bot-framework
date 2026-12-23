@@ -4,11 +4,12 @@
 //! without plain-text fallback or truncation, and confirms the receipt solely from Slack's response channel and `ts`.
 use super::{SlackSender, confirms_post};
 use crate::{
+    card::view,
     identity,
     reply::Card,
     slack::{
         api::{Body, Raw},
-        blocks::{card_blocks, card_fits, card_text, neutralize, source_link},
+        blocks::{card_blocks, card_fits, neutralize, source_link},
         creds::BotCheck,
     },
 };
@@ -59,7 +60,9 @@ impl SlackSender {
         let Some((alias, user)) = slack_user(owner) else {
             return CardPost::Unavailable;
         };
-        if alias != workspace || !card_fits(card) {
+        let copy = &self.creds.host().copy;
+        let shown = view(card, copy);
+        if alias != workspace || !card_fits(&shown) {
             return CardPost::Unavailable;
         }
         let BotCheck::Verified(token, auth) = self.creds.check_bot(profile, workspace).await else {
@@ -85,12 +88,12 @@ impl SlackSender {
         };
         let link = source.and_then(|src| source_link(auth.url.as_deref(), src));
         let text = match &link {
-            Some(link) => format!("{}\n{}", neutralize(&card_text(card)), link.fallback),
-            None => neutralize(&card_text(card)),
+            Some(link) => format!("{}\n{}", neutralize(&shown.text()), link.fallback),
+            None => neutralize(&shown.text()),
         };
         let message = json!({
             "channel": dm,
-            "blocks": card_blocks(card, link.as_ref().map(|l| l.mrkdwn.as_str())),
+            "blocks": card_blocks(&shown, &card.nonce, link.as_ref().map(|l| l.mrkdwn.as_str()), copy),
             "text": text,
             "unfurl_links": false,
             "unfurl_media": false,

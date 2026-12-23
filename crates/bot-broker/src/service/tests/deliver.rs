@@ -226,11 +226,10 @@ fn a_draft_the_card_cannot_show_in_full_is_refused_without_any_record() {
 }
 
 #[test]
-fn the_card_line_limit_is_checked_before_recording_and_the_edge_fits_exactly() {
-    // Fits within core's document limit (2500 * 3 bytes) but exceeds the card's 20-line limit once headers are counted.
+fn a_draft_too_large_for_a_card_is_refused_before_recording_and_the_edge_fits_exactly() {
     let w = schedule_world();
-    w.replies.set_draft(RUN, draft(&"★".repeat(2500)));
-    assert!(draft(&"★".repeat(2500)).approval_json().is_ok());
+    w.replies.set_draft(RUN, draft(&"★".repeat(4000)));
+    assert!(draft(&"★".repeat(4000)).approval_json().is_err());
     assert!(matches!(release(&w), Err(Error::Denied)));
     assert!(refused(&w, "card_unsupported"));
     assert!(!w.ledger.has_call(RUN, DELIVER_CALL));
@@ -250,7 +249,7 @@ fn the_card_line_limit_is_checked_before_recording_and_the_edge_fits_exactly() {
             other => panic!("{n}: {other:?}"),
         }
     };
-    let (mut low, mut high) = (1usize, 9000usize);
+    let (mut low, mut high) = (1usize, 12_000usize);
     assert!(fits(low) && !fits(high));
     while high - low > 1 {
         let mid = (low + high) / 2;

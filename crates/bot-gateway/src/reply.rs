@@ -1,12 +1,19 @@
 //! Strict parser and size enforcement for outbox reply payloads (`text`, `attachments`, `approval`).
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use bot_core::command::JsonPayload;
+use bot_core::{
+    cards::{DM_SENT_NOTICE, DM_UNAVAILABLE_NOTICE, DM_UNCONFIRMED_NOTICE},
+    command::JsonPayload,
+};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 
 pub const TEXT_LIMIT: usize = 12_000;
 pub const ATTACHMENT_COUNT: usize = 8;
 pub const ATTACHMENT_BYTES: usize = 8 * 1024 * 1024;
-pub const CARD_LINES: usize = 20;
+pub const CARD_LINES: usize = bot_core::cards::MAX_LINES;
+/// Shown instead of a card that would have to be cut.
+pub(crate) const TOO_LONG_NOTICE: &str =
+    "Approval required. Content is too long to display here — review and approve in the admin UI.";
 const LINE_CHARS: usize = 500;
 const TITLE_CHARS: usize = 150;
 const NONCE_BYTES: usize = 200;
@@ -120,6 +127,22 @@ fn parse_attachment(value: &Value) -> Result<Attachment, &'static str> {
 }
 
 impl ReplyBody {
+    /// The host's wording for a fixed notice; anything else, and every body with a file or card, stays as it is.
+    pub(crate) fn reworded<'a>(&'a self, say: impl Fn(&'a str) -> &'a str) -> Cow<'a, Self> {
+        let notice = self.text.as_deref().filter(|text| {
+            self.approval.is_none()
+                && self.attachments.is_empty()
+                && [DM_SENT_NOTICE, DM_UNAVAILABLE_NOTICE, DM_UNCONFIRMED_NOTICE].contains(text)
+        });
+        match notice.map(|text| (text, say(text))) {
+            Some((text, own)) if own != text => Cow::Owned(Self {
+                text: Some(own.to_owned()),
+                ..Self::default()
+            }),
+            _ => Cow::Borrowed(self),
+        }
+    }
+
     pub fn parse(payload: &JsonPayload) -> Result<Self, &'static str> {
         let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&payload.0) else {
             return Err("reply body must be a JSON object");

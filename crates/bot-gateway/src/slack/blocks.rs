@@ -3,7 +3,12 @@
 //! Card lines use `plain_text` so injected mentions or links cannot render; oversized cards are rejected rather than truncated.
 //! Originating thread links are built solely from validated host/store Slack IDs and timestamps in a separate `context` block.
 use super::api::slack_base_url;
-use crate::{host::is_slack_id, reply::Card, schedule_routes::is_ts};
+use crate::{
+    card::{View, pieces},
+    copy::Copy,
+    host::is_slack_id,
+    schedule_routes::is_ts,
+};
 use bot_core::cards::CardSource;
 use serde_json::{Value, json};
 
@@ -13,6 +18,8 @@ pub const APPROVE: &str = "bot_approve";
 pub const DENY: &str = "bot_deny";
 pub const TITLE_LIMIT: usize = 150;
 pub const SECTION_LIMIT: usize = 3_000;
+/// Sections of one approval card: room for every card the broker writes, well below Slack's 50 blocks per message.
+const CARD_SECTIONS: usize = 12;
 /// Below Slack's 12,000-char markdown block limit; larger bodies fall back to plain text without truncation.
 pub const MARKDOWN_LIMIT: usize = 11_000;
 /// Below Slack's 40,000-char message truncation point.
@@ -269,66 +276,59 @@ pub fn source_link(base_url: Option<&str>, source: &CardSource) -> Option<Source
     }
 }
 
-pub fn card_fits(card: &Card) -> bool {
-    card.title.chars().count() <= TITLE_LIMIT && card_body(card).chars().count() <= SECTION_LIMIT
+/// Shown whole or not at all: an approver must see everything the approval covers.
+pub(crate) fn card_fits(card: &View) -> bool {
+    card.title.chars().count() <= TITLE_LIMIT
+        && pieces(&card.body, SECTION_LIMIT).len() <= CARD_SECTIONS
 }
 
-fn card_body(card: &Card) -> String {
-    card.lines.join("\n")
-}
-
-fn card_parts(card: &Card, source_mrkdwn: Option<&str>) -> Vec<Value> {
+fn card_parts(card: &View, source_mrkdwn: Option<&str>) -> Vec<Value> {
     let mut blocks = vec![
         json!({"type": "header", "text": {"type": "plain_text", "text": card.title, "emoji": false}}),
     ];
     if let Some(mrkdwn) = source_mrkdwn {
         blocks.push(context_block(mrkdwn));
     }
-    let body = card_body(card);
-    if !body.is_empty() {
-        blocks.push(json!({"type": "section", "text": {"type": "plain_text", "text": body, "emoji": false}}));
-    }
+    blocks.extend(pieces(&card.body, SECTION_LIMIT).into_iter().map(|piece| {
+        json!({"type": "section", "text": {"type": "plain_text", "text": piece, "emoji": false}})
+    }));
     blocks
 }
 
-pub fn card_blocks(card: &Card, source_mrkdwn: Option<&str>) -> Vec<Value> {
+pub(crate) fn card_blocks(
+    card: &View,
+    nonce: &str,
+    source_mrkdwn: Option<&str>,
+    copy: &Copy,
+) -> Vec<Value> {
     let mut blocks = card_parts(card, source_mrkdwn);
     blocks.push(json!({"type": "actions", "elements": [
-        {"type": "button", "text": {"type": "plain_text", "text": "Approve"}, "style": "primary",
-         "action_id": APPROVE, "value": card.nonce},
-        {"type": "button", "text": {"type": "plain_text", "text": "Deny"}, "style": "danger",
-         "action_id": DENY, "value": card.nonce},
+        {"type": "button", "text": {"type": "plain_text", "text": copy.say("Approve")}, "style": "primary",
+         "action_id": APPROVE, "value": nonce},
+        {"type": "button", "text": {"type": "plain_text", "text": copy.say("Deny")}, "style": "danger",
+         "action_id": DENY, "value": nonce},
     ]}));
     blocks
 }
 
-pub fn resolved_blocks(card: &Card, source_mrkdwn: Option<&str>, status: &str) -> Vec<Value> {
+pub(crate) fn resolved_blocks(
+    card: &View,
+    source_mrkdwn: Option<&str>,
+    status: &str,
+) -> Vec<Value> {
     let mut blocks = card_parts(card, source_mrkdwn);
     blocks.push(json!({"type": "context", "elements": [{"type": "plain_text", "text": status, "emoji": false}]}));
     blocks
-}
-
-pub fn card_text(card: &Card) -> String {
-    let body = card_body(card);
-    if body.is_empty() {
-        card.title.clone()
-    } else {
-        format!("{}\n{body}", card.title)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn card() -> Card {
-        Card {
-            nonce: "n-1".into(),
+    fn card() -> View {
+        View {
             title: "Delete event".into(),
-            lines: vec![
-                "Target: Walk <!channel>".into(),
-                "This action cannot be undone".into(),
-            ],
+            body: "Target: Walk <!channel>\nThis action cannot be undone".into(),
         }
     }
 
@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn cards_use_plain_text_and_carry_the_nonce_on_both_buttons() {
-        let blocks = card_blocks(&card(), None);
+        let blocks = card_blocks(&card(), "n-1", None, &Copy::default());
         assert_eq!(blocks[0]["type"], "header");
         assert_eq!(blocks[1]["text"]["type"], "plain_text");
         assert!(
@@ -386,12 +386,14 @@ mod tests {
         long_title.title = "★".repeat(TITLE_LIMIT + 1);
         assert!(!card_fits(&long_title));
         let mut long_body = card();
-        long_body.lines = vec!["★".repeat(500); 7];
-        assert!(!card_fits(&long_body));
+        long_body.body = vec!["★".repeat(500); 7].join("\n");
+        assert!(card_fits(&long_body));
         assert_eq!(
-            card_text(&card()),
-            "Delete event\nTarget: Walk <!channel>\nThis action cannot be undone"
+            card_blocks(&long_body, "n-1", None, &Copy::default()).len(),
+            4
         );
+        long_body.body = vec!["★".repeat(500); 80].join("\n");
+        assert!(!card_fits(&long_body));
     }
 
     #[test]
@@ -544,7 +546,7 @@ mod tests {
 
         // Source context sits under header while untrusted card lines remain plain_text on both active and resolved cards.
         let link = source_link(Some("https://acme.slack.com/"), &root).unwrap();
-        let active = card_blocks(&card(), Some(&link.mrkdwn));
+        let active = card_blocks(&card(), "n-1", Some(&link.mrkdwn), &Copy::default());
         assert_eq!(active.len(), 4);
         assert_eq!(active[0]["type"], "header");
         assert_eq!(active[1]["type"], "context");
