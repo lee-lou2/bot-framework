@@ -88,6 +88,22 @@ pub trait RunAdmin: Send + Sync {
         actor: PrincipalId,
         reason: String,
     ) -> Reply<'_, ()>;
+    /// What `principal` means by "stop" here: their unfinished requests of this conversation, or when they have none in
+    /// a channel's thread, of that whole channel, or else those of others in this conversation.
+    fn open_requests(
+        &self,
+        profile: ProfileId,
+        conversation: Conversation,
+        principal: PrincipalId,
+    ) -> Reply<'_, Vec<OpenRequest>>;
+}
+
+/// An unfinished chat request.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OpenRequest {
+    pub run: RunId,
+    pub principal: PrincipalId,
+    pub text: String,
 }
 
 /// Reads atomically record `private_memory_read` on the request tree before returning data to the model.

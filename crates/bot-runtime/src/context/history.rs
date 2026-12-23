@@ -18,7 +18,7 @@ const UNANSWERED: &str = "(No answer reached the user: this request failed.)";
 const STOPPED: &str = "(Stopped on request before an answer. When asked about it, say that it was stopped; take it up again only when told to.)";
 const PENDING: &str =
     "(No answer yet: this request is still being worked on or waits for an approval.)";
-const RUNNING: &str = "A request without an answer yet goes on by itself and posts its own answer. Do not do its work again, and never say that you stopped it: only the user can stop it, by sending a stop word alone.";
+const RUNNING: &str = "A request without an answer yet goes on by itself and posts its own answer. Do not do its work again. It stops only through `request.stop`, when the user no longer wants it; never say that you stopped it otherwise.";
 
 /// Newest turns that fit, oldest first, and what the model must be told about them.
 #[derive(Default)]

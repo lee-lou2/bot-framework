@@ -28,15 +28,15 @@ use bot_core::{
         StoredApproval,
     },
     port::{
-        AuditLog, DelegationStore, EffectJournal, EffectPermit, Reply, RunAdmin, RunStore,
-        ScheduleStore,
+        AuditLog, DelegationStore, EffectJournal, EffectPermit, OpenRequest, Reply, RunAdmin,
+        RunStore, ScheduleStore,
     },
     profile::ActiveRevisions,
     schedule::{
         AdvanceSchedule, DeliveryDraft, DeliveryFence, DeliveryTarget, DueKey, DuePage,
         ScheduleSpec, ScheduleSummary, ScheduledReplies, UnsentReason, UserSchedules, Wake,
     },
-    state::RunContext,
+    state::{Conversation, RunContext},
 };
 use std::collections::BTreeMap;
 
@@ -102,6 +102,18 @@ impl RunAdmin for Store {
         reason: String,
     ) -> Reply<'_, ()> {
         reply!(async move { self.cancel_run(&profile, &run, &actor, &reason).await })
+    }
+
+    fn open_requests(
+        &self,
+        profile: ProfileId,
+        conversation: Conversation,
+        principal: PrincipalId,
+    ) -> Reply<'_, Vec<OpenRequest>> {
+        reply!(async move {
+            self.requests_open(&profile, &conversation, &principal)
+                .await
+        })
     }
 }
 

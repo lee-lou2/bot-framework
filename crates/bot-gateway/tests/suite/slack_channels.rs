@@ -422,7 +422,7 @@ async fn progress_stream_closes_and_refuses_updates_if_channel_becomes_externall
 
     let slack = FakeSlack::start().await;
     let store = UxStore::new();
-    let admin = FakeAdmin::new();
+    let admin = FakeAdmin::over(&store);
     let catalog = TestCatalog::new([personal_with_all_channels().build()]);
     let ingress = Arc::new(Ingress::new(
         catalog,

@@ -270,7 +270,7 @@ impl TelegramRig {
     pub async fn start_with_limits(extra: Value, limits: Value) -> Self {
         let tg = FakeTelegram::start().await;
         let store = UxStore::new();
-        let admin = FakeAdmin::new();
+        let admin = FakeAdmin::over(&store);
         let ingress = Arc::new(Ingress::new(
             TestCatalog::new(vec![group_and_dm_profile(true)]),
             host_with_limits(extra, limits),

@@ -10,7 +10,7 @@ use super::{
     events::SlackAdmission,
     frame::{Button, Frame, Message, StopRequested},
     socket::Installation,
-    ux::{STOP_CONFIRM, STOP_CONTINUE, StopMention},
+    ux::{STOP_CONFIRM, STOP_CONTINUE, StopWord},
 };
 use crate::{
     card::view,
@@ -22,7 +22,11 @@ use crate::{
     stop::is_stop_phrase,
 };
 use bot_core::{
-    id::ApprovalId, ledger::ApprovalState, port::Error, slack::SourceKind, state::ConversationKind,
+    id::ApprovalId,
+    ledger::ApprovalState,
+    port::Error,
+    slack::SourceKind,
+    state::{Conversation, ConversationKind},
     trace::now_nano,
 };
 use serde_json::{Value, json};
@@ -168,15 +172,16 @@ impl SlackGateway {
             return true;
         }
         let text = strip_mention(&message.text, &install.bot_user);
-        let home = message.thread_ts.as_deref().unwrap_or_default();
         if is_stop_phrase(&text, &self.ingress.host().stop_words) {
-            match self
-                .try_stop_mention(install, &routes, &message.channel, home, &message.user)
-                .await
-            {
-                StopMention::Pass => {}
-                StopMention::Handled => return true,
-                StopMention::Retry => return false,
+            let here = Conversation {
+                kind: ConversationKind::Direct,
+                id: message.channel.clone(),
+                thread: message.thread_ts.clone(),
+            };
+            match self.try_stop(install, &routes, &here, &message.user).await {
+                StopWord::Pass => {}
+                StopWord::Handled => return true,
+                StopWord::Retry => return false,
             }
         }
         self.admit_slack_message(

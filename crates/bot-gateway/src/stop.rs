@@ -1,6 +1,7 @@
 //! Stop words and who may stop a running task, shared by the chat gateways.
 use bot_core::{id::PrincipalId, profile::Snapshot};
 
+pub(crate) const STOPPED: &str = "🛑 Stopped. Anything already done stays done.";
 pub(crate) const NOT_YOURS: &str = "Only the person who asked or an admin can stop this task.";
 
 /// Footer Slack adds under messages an app sends for a person.

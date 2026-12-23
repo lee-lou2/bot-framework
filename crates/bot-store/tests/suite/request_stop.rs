@@ -3,13 +3,18 @@
 
 use crate::support::{schedule::*, *};
 use bot_core::{
-    id::{PrincipalId, RunId},
+    id::{PrincipalId, ProfileId, RunId},
     ledger::{CallPhase, Decision},
+    port::RunAdmin,
     schedule::Timing,
-    state::{ConversationKind, RunContext},
+    state::{Conversation, ConversationKind, RunContext},
 };
 
 const GUEST: &str = "local:guest";
+
+fn admin(db: &TestDb) -> &dyn RunAdmin {
+    &db.store
+}
 
 async fn asked(
     db: &TestDb,
@@ -193,4 +198,49 @@ async fn a_dm_is_one_conversation_and_elsewhere_the_thread_counts_while_schedule
         serde_json::json!({ "stopped": 0, "requests": [] })
     );
     assert_eq!(cancelling(&db, &top).await.0, "cancelled");
+}
+
+#[tokio::test]
+async fn stop_means_this_thread_then_the_channel_then_what_others_asked_here() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    db.publish().await;
+    let ask = async |id: &str, who: &str, kind: ConversationKind, thread: Option<&str>| {
+        let mut accept = accept_as("personal", id, who, kind, "C1", id);
+        accept.event.conversation.thread = thread.map(str::to_owned);
+        accept.event.body.0 = serde_json::json!({ "text": id }).to_string();
+        runs(&db).accept(accept).await.unwrap()
+    };
+    let channel = ConversationKind::Channel;
+    let mine = ask("mine", OWNER, channel.clone(), Some("t1")).await;
+    ask("theirs", GUEST, channel.clone(), Some("t2")).await;
+    let open = async |who: &str, kind: &ConversationKind, thread: Option<&str>| -> Vec<String> {
+        let here = Conversation {
+            kind: kind.clone(),
+            id: "C1".into(),
+            thread: thread.map(str::to_owned),
+        };
+        let profile = ProfileId("personal".into());
+        let found = admin(&db).open_requests(profile, here, PrincipalId(who.into()));
+        let found = found.await.unwrap();
+        found.into_iter().map(|request| request.text).collect()
+    };
+    assert_eq!(open(OWNER, &channel, Some("t1")).await, ["mine"]);
+    assert_eq!(open(OWNER, &channel, Some("t2")).await, ["mine"]);
+    assert_eq!(open(OWNER, &channel, Some("t3")).await, ["mine"]);
+    let profile = ProfileId("personal".into());
+    let owner = PrincipalId(OWNER.into());
+    let cancel = admin(&db).cancel(profile, mine, owner, "test".into());
+    cancel.await.unwrap();
+    assert_eq!(open(OWNER, &channel, Some("t2")).await, ["theirs"]);
+    assert!(open(OWNER, &channel, Some("t3")).await.is_empty());
+
+    // Terminal threads are separate conversations; a 1:1 chat is one.
+    ask("terminal", OWNER, ConversationKind::Cli, Some("t1")).await;
+    let cli = ConversationKind::Cli;
+    assert!(open(OWNER, &cli, Some("t2")).await.is_empty());
+    ask("direct", OWNER, ConversationKind::Direct, Some("t1")).await;
+    let direct = ConversationKind::Direct;
+    assert_eq!(open(OWNER, &direct, None).await, ["direct"]);
 }

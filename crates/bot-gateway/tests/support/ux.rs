@@ -6,8 +6,8 @@ use bot_core::{
     },
     id::{Attempt, PrincipalId, ProfileId, RunId},
     intake::{Replies, RequestKey, RequestState, RunProgress},
-    port::{Error, Reply, RunAdmin, RunStore},
-    state::{RunContext, RunState},
+    port::{Error, OpenRequest, Reply, RunAdmin, RunStore},
+    state::{Conversation, ConversationKind, RunContext, RunState},
 };
 use bot_gateway::{
     active::ActiveCheck,
@@ -145,6 +145,7 @@ impl RunStore for UxStore {
 /// Test `RunAdmin` recording cancel calls with injectable failures and concurrency gate.
 #[derive(Default)]
 pub struct FakeAdmin {
+    store: Option<Arc<UxStore>>,
     cancels: Mutex<Vec<(ProfileId, RunId, PrincipalId, String)>>,
     failures: Mutex<VecDeque<Error>>,
     gate: Mutex<Option<Arc<Semaphore>>>,
@@ -153,6 +154,14 @@ pub struct FakeAdmin {
 impl FakeAdmin {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
+    }
+
+    /// Finds the open requests of `store`, as the real one does.
+    pub fn over(store: &Arc<UxStore>) -> Arc<Self> {
+        Arc::new(Self {
+            store: Some(store.clone()),
+            ..Self::default()
+        })
     }
 
     pub fn cancels(&self) -> Vec<(ProfileId, RunId, PrincipalId, String)> {
@@ -171,6 +180,49 @@ impl FakeAdmin {
 }
 
 impl RunAdmin for FakeAdmin {
+    fn open_requests(
+        &self,
+        _: ProfileId,
+        conversation: Conversation,
+        principal: PrincipalId,
+    ) -> Reply<'_, Vec<OpenRequest>> {
+        let cancelled: Vec<RunId> = self.cancels().into_iter().map(|c| c.1).collect();
+        let store = self.store.as_ref().expect("built with `over`");
+        let kind = match conversation.kind {
+            ConversationKind::Direct => "direct",
+            _ => "channel",
+        };
+        let room = format!("{kind}:{}:", conversation.id);
+        let here = format!("{room}{}", conversation.thread.unwrap_or_default());
+        let open: Vec<(bool, OpenRequest)> = store
+            .inner
+            .accepted()
+            .into_iter()
+            .filter(|item| item.conversation.starts_with(&room) && !cancelled.contains(&item.run))
+            .filter(|item| {
+                let progress = store.progress.lock().unwrap().get(&item.run).cloned();
+                progress.is_some_and(|p| !p.state.is_final())
+            })
+            .map(|item| {
+                let request = OpenRequest {
+                    run: item.run.clone(),
+                    principal: item.key.principal.clone(),
+                    text: item.body.clone(),
+                };
+                (kind == "direct" || item.conversation == here, request)
+            })
+            .collect();
+        let pick = |here: bool, mine: bool| -> Vec<OpenRequest> {
+            let wanted = open.iter().filter(|(at, request)| {
+                (*at || !here) && (request.principal == principal || !mine)
+            });
+            wanted.map(|(_, request)| request.clone()).collect()
+        };
+        let found = [pick(true, true), pick(false, true), pick(true, false)];
+        let found = found.into_iter().find(|open| !open.is_empty());
+        Box::pin(std::future::ready(Ok(found.unwrap_or_default())))
+    }
+
     fn cancel(
         &self,
         profile: ProfileId,
@@ -243,7 +295,7 @@ async fn rig_of(
 ) -> UxRig {
     let slack = FakeSlack::start().await;
     let store = UxStore::new();
-    let admin = FakeAdmin::new();
+    let admin = FakeAdmin::over(&store);
     let catalog = TestCatalog::new(profiles.into_iter().map(Fixture::build));
     let mut ingress = Ingress::new(
         catalog.clone(),

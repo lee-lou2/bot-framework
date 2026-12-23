@@ -37,7 +37,8 @@ struct Rig {
 impl Rig {
     async fn start() -> Self {
         let tg = FakeTelegram::start().await;
-        let (store, admin) = (UxStore::new(), FakeAdmin::new());
+        let store = UxStore::new();
+        let admin = FakeAdmin::over(&store);
         let ingress = Ingress::new(
             TestCatalog::new(vec![group_and_dm_profile(true)]),
             host_with_groups(json!({})),
@@ -228,4 +229,23 @@ async fn a_thread_counts_as_the_bots_while_it_prepares_its_first_answer_there() 
     assert_eq!(accepted.len(), 2);
     let body: Value = serde_json::from_str(&accepted[1].body).unwrap();
     assert_eq!(body["text"], "change my booking\nhow often can I?");
+}
+
+#[tokio::test]
+async fn a_stop_word_beside_the_thread_stops_the_request_in_it_and_says_so_there() {
+    let rig = thread_rig().await;
+    let call = mention_frame("E1", "T1", "C1", "U1", "70.1", "<@UBOT> compare the plans");
+    let stop = mention_frame("E2", "T1", "C1", "U1", "71.1", "<@UBOT> stop");
+    for (id, frame) in [("E1", call), ("E2", stop)] {
+        rig.slack.push(frame).await;
+        assert!(rig.slack.until(|s| s.acks().contains(&id.into())).await);
+    }
+    let accepted = rig.store.inner.accepted();
+    assert_eq!(accepted.len(), 1);
+    assert_eq!(rig.admin.cancels()[0].1, accepted[0].run);
+    let notices = rig.slack.calls("chat.postMessage");
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].body["thread_ts"], "71.1");
+    let text = notices[0].body["text"].as_str().unwrap();
+    assert!(text.starts_with("🛑 Stopped."), "{text}");
 }

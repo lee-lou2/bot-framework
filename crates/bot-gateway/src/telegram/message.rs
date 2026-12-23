@@ -210,6 +210,15 @@ impl TelegramGateway {
         if own_text.is_none() && files.is_empty() && !mentioned {
             return true;
         }
+        let conversation = Conversation {
+            kind: if is_group {
+                ConversationKind::Channel
+            } else {
+                ConversationKind::Direct
+            },
+            id: format!("{}/{chat_id}", install.bot_id),
+            thread: thread_id.map(|id| id.to_string()),
+        };
         let origin = Origin {
             profile: install.profile.clone(),
             alias: install.alias.clone(),
@@ -228,7 +237,7 @@ impl TelegramGateway {
             if self.ingress.verify_active().await.is_err() {
                 return false;
             }
-            match ux.stop_room(&origin, &snapshot).await {
+            match ux.stop_room(&origin, &conversation, &snapshot).await {
                 StopWord::Pass => {}
                 StopWord::Handled => return true,
                 StopWord::Retry => return false,
@@ -313,15 +322,7 @@ impl TelegramGateway {
             real,
             principal,
             request: RequestId(request),
-            conversation: Conversation {
-                kind: if is_group {
-                    ConversationKind::Channel
-                } else {
-                    ConversationKind::Direct
-                },
-                id: format!("{}/{chat_id}", install.bot_id),
-                thread: thread_id.map(|id| id.to_string()),
-            },
+            conversation,
             attachments,
             body,
             event: Event::Message,

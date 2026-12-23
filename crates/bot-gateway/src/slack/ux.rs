@@ -8,7 +8,7 @@ mod stop;
 mod stream;
 
 pub use cards::{STOP_CONFIRM, STOP_CONTINUE};
-pub use stop::StopMention;
+pub use stop::StopWord;
 
 use super::creds::Credentials;
 use crate::{bounded::Bounded, ingress::FollowUps};

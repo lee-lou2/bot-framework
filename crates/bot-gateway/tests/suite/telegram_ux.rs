@@ -257,45 +257,39 @@ async fn a_stop_word_cancels_every_unfinished_request_of_the_caller_and_starts_n
 #[tokio::test]
 async fn in_a_group_people_stop_their_own_requests_and_only_admins_those_of_others() {
     let mut rig = TelegramRig::start(json!({})).await;
-    let mut other_topic = topic_mention(9);
-    other_topic["from"]["id"] = json!(COLLEAGUE_ID);
+    let mut elsewhere = topic_mention(9);
+    elsewhere["from"]["id"] = json!(COLLEAGUE_ID);
     rig.receive(vec![
-        other_topic,
+        elsewhere,
         group_message(10, USER_ID, "@ops_bot owner's task"),
     ])
     .await;
-    let owners = accepted_runs(&rig)[1].clone();
-    rig.receive(vec![group_message(11, COLLEAGUE_ID, "@ops_bot stop")])
-        .await;
-    assert!(cancelled(&rig).is_empty());
+    let mut runs = accepted_runs(&rig);
+    let stop = |id: u64, who: u64| group_message(id, who, "@ops_bot stop");
+    rig.receive(vec![stop(11, COLLEAGUE_ID)]).await;
+    assert_eq!(cancelled(&rig), runs[..1], "theirs runs in another topic");
+    rig.receive(vec![stop(12, COLLEAGUE_ID)]).await;
+    assert_eq!(cancelled(&rig).len(), 1);
     assert_eq!(
         texts(&rig),
-        ["Only the person who asked or an admin can stop this task."]
+        [
+            "🛑 Stopped. Anything already done stays done.",
+            "Only the person who asked or an admin can stop this task."
+        ]
     );
 
-    rig.receive(vec![group_message(
-        12,
-        COLLEAGUE_ID,
-        "@ops_bot colleague's task",
-    )])
-    .await;
-    let colleagues = accepted_runs(&rig)[2].clone();
-    rig.receive(vec![group_message(13, USER_ID, "@ops_bot stop")])
-        .await;
-    assert_eq!(
-        cancelled(&rig),
-        std::slice::from_ref(&owners),
-        "their own comes first"
-    );
-    rig.store.set_progress(&owners, RunState::Cancelled);
-    rig.receive(vec![group_message(14, USER_ID, "@ops_bot stop")])
-        .await;
-    assert_eq!(cancelled(&rig), [owners, colleagues]);
+    let task = group_message(13, COLLEAGUE_ID, "@ops_bot colleague's task");
+    rig.receive(vec![task]).await;
+    runs = accepted_runs(&rig);
+    rig.receive(vec![stop(14, USER_ID)]).await;
+    assert_eq!(cancelled(&rig), runs[..2], "their own comes first");
+    rig.receive(vec![stop(15, USER_ID)]).await;
+    assert_eq!(cancelled(&rig), runs, "then an admin reaches the others");
     let last = rig.tg.bodies("sendMessage").pop().unwrap();
-    assert_eq!(last["reply_parameters"]["message_id"], 14);
+    assert_eq!(last["reply_parameters"]["message_id"], 15);
     // Without a mention it is group chatter.
-    rig.receive(vec![group_message(15, USER_ID, "stop")]).await;
-    assert_eq!(cancelled(&rig).len(), 2);
+    rig.receive(vec![group_message(16, USER_ID, "stop")]).await;
+    assert_eq!(cancelled(&rig).len(), 3);
 }
 
 #[tokio::test]

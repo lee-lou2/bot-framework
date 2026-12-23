@@ -7,7 +7,7 @@ use super::{
     human::{Actor, NOT_HUMAN},
     socket::Installation,
     surroundings::Said,
-    ux::{StopMention, TrackedRun},
+    ux::{StopWord, TrackedRun},
 };
 use crate::{
     entrance::Real,
@@ -99,26 +99,19 @@ struct ChannelRoute<'a> {
 }
 
 impl SlackGateway {
-    pub(super) async fn try_stop_mention(
+    pub(super) async fn try_stop(
         &self,
         install: &Installation,
         routes: &Routes,
-        channel: &str,
-        thread_ts: &str,
+        conversation: &Conversation,
         user: &str,
-    ) -> StopMention {
+    ) -> StopWord {
         let Some(ux) = &self.ux else {
-            return StopMention::Pass;
+            return StopWord::Pass;
         };
-        ux.on_stop_mention(
-            &self.ingress,
-            install,
-            routes.snapshot(&install.profile).map(|v| &**v),
-            channel,
-            thread_ts,
-            user,
-        )
-        .await
+        let snapshot = routes.snapshot(&install.profile).map(|v| &**v);
+        ux.on_stop_word(&self.ingress, install, snapshot, conversation, user)
+            .await
     }
 
     pub(super) async fn admit_slack_message(
@@ -382,13 +375,15 @@ impl SlackGateway {
         let home = msg.thread_ts.clone().unwrap_or_else(|| msg.ts.clone());
         let is_mention = matches!(pick, Pick::Mention);
         if is_stop_phrase(&text, &self.ingress.host().stop_words) {
-            match self
-                .try_stop_mention(install, &routes, &msg.channel, &home, &msg.user)
-                .await
-            {
-                StopMention::Pass => {}
-                StopMention::Handled => return true,
-                StopMention::Retry => return false,
+            let here = Conversation {
+                kind: ConversationKind::Channel,
+                id: msg.channel.clone(),
+                thread: Some(home.clone()),
+            };
+            match self.try_stop(install, &routes, &here, &msg.user).await {
+                StopWord::Pass => {}
+                StopWord::Handled => return true,
+                StopWord::Retry => return false,
             }
         }
         let (event, source_kind, body) = match &pick {
