@@ -18,7 +18,7 @@ use bot_gateway::{
         MemoryPrivate, MemorySecrets, TestCatalog,
         ports::{MemoryBroker, MemoryLedger, MemoryThreads},
         profile,
-        slack::{FakeSlack, post_frame},
+        slack::{FakeSlack, mention_frame, post_frame},
     },
 };
 use serde_json::{Value, json};
@@ -129,7 +129,7 @@ async fn a_request_that_was_answered_or_already_did_something_is_left_alone() {
     }
 }
 
-/// U1 in a planning thread the bot already took part in.
+/// U1 in the planning channel, where the bot already took part in thread 50.0.
 async fn thread_rig() -> UxRig {
     let threads = MemoryThreads::new();
     threads.seed(&BotThread {
@@ -205,4 +205,27 @@ async fn an_unmentioned_reply_completes_a_call_and_the_first_half_ends_without_a
     settle().await;
     assert!(rig.slack.calls("chat.postMessage").is_empty(), "no card");
     assert_eq!(marks(&rig.slack, "reactions.add", "50.1"), ["eyes"]);
+}
+
+#[tokio::test]
+async fn a_thread_counts_as_the_bots_while_it_prepares_its_first_answer_there() {
+    let rig = thread_rig().await;
+    let call = mention_frame("E1", "T1", "C1", "U1", "70.1", "<@UBOT> change my booking");
+    let rest = post_frame(
+        "E2",
+        ("T1", "C1"),
+        "U1",
+        "70.2",
+        Some("70.1"),
+        "how often can I?",
+    );
+    let chatter = post_frame("E3", ("T1", "C1"), "U1", "80.2", Some("80.1"), "lunch?");
+    for (id, frame) in [("E1", call), ("E2", rest), ("E3", chatter)] {
+        rig.slack.push(frame).await;
+        assert!(rig.slack.until(|s| s.acks().contains(&id.into())).await);
+    }
+    let accepted = rig.store.inner.accepted();
+    assert_eq!(accepted.len(), 2);
+    let body: Value = serde_json::from_str(&accepted[1].body).unwrap();
+    assert_eq!(body["text"], "change my booking\nhow often can I?");
 }

@@ -65,7 +65,8 @@ struct Recent {
     note: Note,
     run: RunId,
     at: Instant,
-    taken: bool,
+    /// The follow-up that took it over; only its redelivery may do so again.
+    taken_by: Option<RequestId>,
 }
 
 struct State {
@@ -183,7 +184,12 @@ impl FollowUps {
         let (run, earlier, taken) = {
             let mut state = self.state();
             state.recent.retain(|recent| {
-                recent.at.elapsed() < if recent.taken { KEEP_TAKEN } else { WITHIN }
+                let keep = if recent.taken_by.is_some() {
+                    KEEP_TAKEN
+                } else {
+                    WITHIN
+                };
+                recent.at.elapsed() < keep
             });
             if state
                 .seen
@@ -195,12 +201,20 @@ impl FollowUps {
             let Some(last) = recent.find(|recent| recent.note.speaker == speaker) else {
                 return;
             };
-            (last.run.clone(), last.note.said.clone(), last.taken)
+            if last
+                .taken_by
+                .as_ref()
+                .is_some_and(|by| *by != inbound.request)
+            {
+                return;
+            }
+            let taken = last.taken_by.is_some();
+            (last.run.clone(), last.note.said.clone(), taken)
         };
         let Some((body, attachments)) = joined(&earlier, inbound, limits) else {
             return;
         };
-        if !taken && !self.take(&speaker, &run).await {
+        if !taken && !self.take(&speaker, &run, &inbound.request).await {
             return;
         }
         (inbound.body, inbound.attachments) = (body, attachments);
@@ -209,7 +223,7 @@ impl FollowUps {
         }
     }
 
-    async fn take(&self, speaker: &Speaker, run: &RunId) -> bool {
+    async fn take(&self, speaker: &Speaker, run: &RunId, by: &RequestId) -> bool {
         let progress = async || {
             let found = self.runs.progress(speaker.profile.clone(), run.clone());
             found.await.ok().flatten()
@@ -237,7 +251,7 @@ impl FollowUps {
         if !open {
             state.taken.remove(run);
         } else if let Some(recent) = state.recent.iter_mut().find(|recent| recent.run == *run) {
-            recent.taken = true;
+            recent.taken_by = Some(by.clone());
         }
         open
     }
@@ -262,7 +276,7 @@ impl FollowUps {
             note,
             run,
             at: Instant::now(),
-            taken: false,
+            taken_by: None,
         });
     }
 }

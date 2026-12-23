@@ -284,6 +284,14 @@ impl SlackGateway {
         }
     }
 
+    fn is_answering(&self, install: &Installation, channel: &str, root_ts: &str) -> bool {
+        let active = self
+            .ux
+            .as_ref()
+            .and_then(|ux| ux.active_by_thread(channel, root_ts));
+        active.is_some_and(|run| run.info.profile == install.profile && !run.info.silent)
+    }
+
     /// Returns `None` on store outage so the caller leaves the event unacked for redelivery.
     async fn thread_known(
         &self,
@@ -330,6 +338,10 @@ impl SlackGateway {
                 .await
             {
                 Some(true) => Pick::Reply(root.to_owned()),
+                // The bot is about to answer here for the first time.
+                Some(false) if self.is_answering(install, &msg.channel, root) => {
+                    Pick::Reply(root.to_owned())
+                }
                 Some(false) => return true,
                 None => return false,
             }
