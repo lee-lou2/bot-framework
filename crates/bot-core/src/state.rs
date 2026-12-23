@@ -127,6 +127,9 @@ pub struct IntakeMeta {
     /// Replied-to Telegram message ID (`message.reply_to_message.message_id`, excluding forum creation stubs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to_message_id: Option<String>,
+    /// Self-chosen display name of the Telegram sender: the only unverified field here, for prompts only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_name: Option<String>,
     /// Host-authenticated per-request knowledge scope (e.g. signed HTTP JWT `bot_scope` claim), inherited by children.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knowledge_scope: Option<String>,

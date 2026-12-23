@@ -394,3 +394,40 @@ async fn progress_picks_most_recently_updated_deepest_active_child() {
         Some("main/older/leaf_new")
     );
 }
+
+#[tokio::test]
+async fn progress_names_no_active_child_while_an_operator_hold_parks_it() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let root = leased(&db, "req-progress-hold").await;
+    let child = DelegationStore::delegate(
+        &db.store,
+        Delegate {
+            parent: root.attempt.clone(),
+            step: "step-1".into(),
+            child: AgentId("main/research".into()),
+            instruction: "look it up".into(),
+            scopes: run_scopes(),
+            checked_revision: Revision("r1".into()),
+        },
+    )
+    .await
+    .unwrap();
+    for (parked, active) in [("null", Some("main/research")), ("'hold'", None)] {
+        let state = if active.is_some() { "ready" } else { "waiting" };
+        db.sql(&format!(
+            "update bot_runs set state = '{state}', wait_kind = {parked} where id = '{}'",
+            child.0
+        ))
+        .await;
+        let progress = runs(&db)
+            .progress(profile_id(), root.attempt.run.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(progress.state, RunState::Waiting);
+        assert_eq!(progress.active_agent.as_deref(), active, "{parked}");
+        assert!(!progress.waiting_approval);
+    }
+}

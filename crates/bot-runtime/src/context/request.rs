@@ -1,13 +1,15 @@
 //! Per-adapter host-authenticated request context rendered into the system prompt.
 //!
 //! Only host-verified identifiers from `RunContext` and `Snapshot` enter this section, never
-//! caller-supplied payload text. Every value is scrubbed to a single control-free line so
+//! caller-supplied payload text; the one exception is the Telegram sender's display name, which is
+//! cleaned, quoted, and marked unverified. Every value is scrubbed to a single control-free line so
 //! malformed identifiers or attachment refs cannot forge prompt headings or instructions.
 
 use bot_core::{
     profile::{Adapter, Snapshot},
     state::{ConversationKind, RunContext},
 };
+use serde_json::Value;
 
 const MAX_ATTACHMENTS_SHOWN: usize = 16;
 const MAX_FIELD_CHARS: usize = 256;
@@ -36,6 +38,19 @@ fn push(lines: &mut Vec<String>, key: &str, value: &str) {
     let value = clean(value);
     if !value.is_empty() {
         lines.push(format!("- {key}: {value}"));
+    }
+}
+
+/// Authenticated requester plus their self-chosen name, which must never be mistaken for the identity.
+fn push_telegram_requester(lines: &mut Vec<String>, run: &RunContext) {
+    push(lines, "requester", &run.principal.0);
+    if let Some(name) = &run.intake.sender_name {
+        let quoted = Value::from(name.as_str());
+        push(
+            lines,
+            "requester_name",
+            &format!("{quoted} (self-chosen, unverified)"),
+        );
     }
 }
 
@@ -103,7 +118,7 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
                 if let Some(reply_id) = &run.intake.reply_to_message_id {
                     push(&mut lines, "reply_to_message_id", reply_id);
                 }
-                push(&mut lines, "requester", &run.principal.0);
+                push_telegram_requester(&mut lines, run);
                 push(
                     &mut lines,
                     "format",
@@ -155,7 +170,7 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
                 if let Some(reply_id) = &run.intake.reply_to_message_id {
                     push(&mut lines, "reply_to_message_id", reply_id);
                 }
-                push(&mut lines, "requester", &run.principal.0);
+                push_telegram_requester(&mut lines, run);
                 push(
                     &mut lines,
                     "format",

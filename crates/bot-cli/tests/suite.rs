@@ -55,5 +55,7 @@ mod slack_approval;
 mod slack_card_helper;
 #[path = "suite/slack_receive.rs"]
 mod slack_receive;
+#[path = "suite/telegram_context.rs"]
+mod telegram_context;
 #[path = "suite/trace_remote.rs"]
 mod trace_remote;

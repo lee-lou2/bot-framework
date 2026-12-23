@@ -109,7 +109,7 @@ Locate relevant files and evidence in the provided workspace.
 | `limits` | `tool_call_max_secs` | 도구 호출당 타임아웃 상한(초, 기본 `60`, 최대 `900`). 기본값이 아니면 활성화 지문(fingerprint)에 포함. |
 | `embeddings` | `endpoint`, `model`, `secret`, `dimensions` | 하이브리드 메모리 회상용 선택적 OpenAI 호환 `/embeddings` API(`dimensions` `1..=4096`, 기본 `3072`; `secret`은 루프백 IP 리터럴에서만 선택 사항). 설정 시 활성화 지문에 포함([architecture.md](architecture.md#하이브리드-메모리와-자동-저장)). |
 | `memory_judge` | `endpoint`, `model`, `secret` | 1:1 DM/CLI 실행에서 턴 종료 자동 비공개 메모리 저장을 수행하는 선택적 System One 판단 모델(`d1.2-ultra`/`jev-latest`; `secret`은 루프백 IP 리터럴에서만 선택 사항). 설정 시 활성화 지문에 포함. |
-| `gateway` | `cli` (`accounts`, `uid`, `os_user`), `slack` (`workspaces`, `team_id`, `bot_token`, `app_token`, `dm`, `channels`, `all_channels`, `dm_sent_notice`, `note_prefix`), `telegram` (`bots`, `bot_id`, `bot_token`, `dm`, `groups`), `http` (`endpoints`, `kind`, `keys`, `secret`, `subject`, `wait_ms`, `max_active_runs`, `issuer`, `audience`, `key`, `sync_wait_ms`, `max_token_age_secs`) | 활성화 시 검증되는 입구 매핑([gateway.md](gateway.md)). |
+| `gateway` | `cli` (`accounts`, `uid`, `os_user`), `slack` (`workspaces`, `team_id`, `bot_token`, `app_token`, `dm`, `channels`, `all_channels`, `dm_sent_notice`, `note_prefix`), `telegram` (`bots`, `bot_id`, `bot_token`, `dm`, `groups`, `failure_notice`, `group_context`), `http` (`endpoints`, `kind`, `keys`, `secret`, `subject`, `wait_ms`, `max_active_runs`, `issuer`, `audience`, `key`, `sync_wait_ms`, `max_token_age_secs`) | 활성화 시 검증되는 입구 매핑([gateway.md](gateway.md)). |
 | `admin` | `bind` | 로컬 관리자 UI/API 주소(`Admin UI: http://...`, [admin.md](admin.md) 참고). |
 
 ## 전체 프로필: 예약, 상속, 메모리

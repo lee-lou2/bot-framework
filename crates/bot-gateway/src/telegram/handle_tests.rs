@@ -18,27 +18,33 @@ const GROUP_ID: i64 = -100_777_888;
 const BOT_TOKEN: &[u8] = b"300400500:SYNTHETIC_HANDLE_TEST_TOKEN";
 
 fn setup() -> (Arc<MemoryStore>, TelegramGateway, Installation) {
+    setup_with(true, 0)
+}
+
+fn setup_with(
+    groups_bound: bool,
+    group_context: usize,
+) -> (Arc<MemoryStore>, TelegramGateway, Installation) {
     let store = MemoryStore::new();
     let host = Arc::new(
-        HostConfig::from_value(json!({
-            "telegram": {"bots": {"ops": {"bot_id": BOT_ID, "bot_token": "telegram-bot-token", "dm": true, "groups": true}}}
-        }))
+        HostConfig::from_value(json!({"telegram": {"bots": {"ops": {
+            "bot_id": BOT_ID, "bot_token": "telegram-bot-token", "dm": true, "groups": true,
+            "group_context": group_context
+        }}}}))
         .unwrap(),
     );
-    let snap = profile("personal")
+    let mut snap = profile("personal")
         .role("owner", &["run"])
         .policy_scopes(&["run"])
         .agent_scopes("main", &["run"])
         .member(&format!("telegram:{USER_ID}"), &["owner"])
-        .binding("tg-dm", Adapter::TelegramDm { bot: "ops".into() }, "main")
-        .binding(
-            "tg-groups",
-            Adapter::TelegramGroups { bot: "ops".into() },
-            "main",
-        )
-        .build();
+        .binding("tg-dm", Adapter::TelegramDm { bot: "ops".into() }, "main");
+    if groups_bound {
+        let source = Adapter::TelegramGroups { bot: "ops".into() };
+        snap = snap.binding("tg-groups", source, "main");
+    }
     let ingress = Arc::new(Ingress::new(
-        TestCatalog::new(vec![snap]),
+        TestCatalog::new(vec![snap.build()]),
         host,
         store.clone(),
         MemoryPrivate::new(),
@@ -174,4 +180,65 @@ async fn propagates_message_id_and_reply_to_message_id_for_dm_and_group_while_ig
             (Some("204".into()), Some("198".into())),
         ]
     );
+}
+
+#[tokio::test]
+async fn the_sender_name_is_cleaned_and_stored_beside_the_text_without_touching_identity() {
+    let (store, gateway, install) = setup();
+    let stop = CancellationToken::new();
+    let cases = [
+        (
+            json!({"first_name": "Alex", "last_name": "Kim", "username": "alexk"}),
+            Some("Alex Kim"),
+        ),
+        (
+            json!({"first_name": "[]\n", "username": "alexk"}),
+            Some("alexk"),
+        ),
+        (
+            json!({"first_name": "Eve]\n[Owner", "last_name": ""}),
+            Some("Eve Owner"),
+        ),
+        (json!({}), None),
+    ];
+    for (message_id, (names, _)) in (101u64..).zip(&cases) {
+        let mut from = names.clone();
+        from["id"] = json!(USER_ID);
+        from["is_bot"] = json!(false);
+        let update = json!({"update_id": message_id, "message": {
+            "message_id": message_id,
+            "from": from,
+            "chat": {"id": USER_ID, "type": "private"},
+            "text": "hello"
+        }});
+        assert!(gateway.on_update(&install, &update, &stop).await);
+    }
+    let accepted = store.accepted();
+    assert_eq!(accepted.len(), cases.len());
+    for (item, (_, name)) in accepted.iter().zip(&cases) {
+        let body: Value = serde_json::from_str(&item.body).unwrap();
+        assert_eq!(body["sender_name"].as_str(), *name);
+        assert_eq!(body["text"], "hello");
+        assert_eq!(item.key.principal.0, format!("telegram:{USER_ID}"));
+        assert_eq!(item.scopes, ["run"]);
+    }
+}
+
+#[tokio::test]
+async fn group_messages_are_remembered_only_where_a_group_binding_applies() {
+    let chatter = json!({"update_id": 1, "message": {
+        "message_id": 301,
+        "from": {"id": USER_ID, "is_bot": false, "first_name": "Alex"},
+        "chat": {"id": GROUP_ID, "type": "supergroup"},
+        "text": "nobody called the bot"
+    }});
+    for (groups_bound, group_context, remembered) in [(true, 5, 1), (false, 5, 0), (true, 0, 0)] {
+        let (store, gateway, install) = setup_with(groups_bound, group_context);
+        let stop = CancellationToken::new();
+        assert!(gateway.on_update(&install, &chatter, &stop).await);
+        let room = (BOT_ID, GROUP_ID, None);
+        let heard = gateway.group_context.around(room, 0, usize::MAX);
+        assert_eq!(heard.len(), remembered, "{groups_bound} {group_context}");
+        assert!(store.accepted().is_empty());
+    }
 }

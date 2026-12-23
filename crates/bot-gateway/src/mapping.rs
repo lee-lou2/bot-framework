@@ -188,6 +188,19 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_host_with_telegram_bots_keeps_its_fingerprint_bytes_whatever_it_shows_or_remembers() {
+        let mut value = base();
+        value["telegram"] = json!({"bots": {
+            "ops": {"bot_id": 1001, "bot_token": "tg-token", "dm": true, "groups": true}
+        }});
+        let golden = "7210ec50c24c812c83cdd7a6132bf070a3f72ddf25ab718de24bc1e2a042f757";
+        assert_eq!(hex(print(value.clone())), golden);
+        value["telegram"]["bots"]["ops"]["failure_notice"] = json!("Please try again.");
+        value["telegram"]["bots"]["ops"]["group_context"] = json!(30);
+        assert_eq!(hex(print(value)), golden, "failure_notice, group_context");
+    }
+
     fn with_openai() -> Value {
         let mut value = base();
         value["http"]["endpoints"]["openai"] = json!({"kind": "openai", "keys": {

@@ -6,6 +6,7 @@
 pub mod api;
 pub mod cards;
 pub mod creds;
+mod group_context;
 mod handle;
 mod parse;
 pub mod render;
@@ -21,6 +22,7 @@ use bot_core::{
     profile::Adapter,
 };
 use creds::{BotCheck, Credentials};
+use group_context::GroupContext;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -61,6 +63,7 @@ pub struct TelegramGateway {
     creds: Arc<Credentials>,
     ux: Option<Arc<TelegramUx>>,
     reply_targets: Arc<ReplyTargets>,
+    group_context: Arc<GroupContext>,
     poll_timeout_secs: u64,
     error_backoff: Duration,
 }
@@ -81,14 +84,19 @@ impl TelegramGateway {
             creds,
             ux: None,
             reply_targets: ReplyTargets::new(),
+            group_context: Arc::default(),
             poll_timeout_secs: POLL_TIMEOUT_SECS,
             error_backoff: ERROR_BACKOFF,
         }
     }
 
+    fn new_ux(&self, runs: Arc<dyn RunStore>) -> TelegramUx {
+        TelegramUx::new(self.creds.clone(), runs, self.group_context.clone())
+    }
+
     #[must_use]
     pub fn with_runs(mut self, runs: Arc<dyn RunStore>) -> Self {
-        self.ux = Some(Arc::new(TelegramUx::new(self.creds.clone(), runs)));
+        self.ux = Some(Arc::new(self.new_ux(runs)));
         self
     }
 
@@ -101,13 +109,11 @@ impl TelegramGateway {
         typing_every: Duration,
         watch_limit: Duration,
     ) -> Self {
-        self.ux = Some(Arc::new(
-            TelegramUx::new(self.creds.clone(), runs).with_timing(
-                poll_every,
-                typing_every,
-                watch_limit,
-            ),
-        ));
+        self.ux = Some(Arc::new(self.new_ux(runs).with_timing(
+            poll_every,
+            typing_every,
+            watch_limit,
+        )));
         self
     }
 

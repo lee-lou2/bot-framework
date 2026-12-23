@@ -184,3 +184,18 @@ fn split_sentences_keeps_ips_versions_and_domains_intact() {
         ]
     );
 }
+
+#[test]
+fn split_sentences_never_cuts_a_url_at_its_query_string() {
+    let parts = split_sentences(
+        "Keep https://example.com/watch?v=ABC handy! Seen https://example.com/a? Fine.",
+    );
+    assert_eq!(
+        parts,
+        vec![
+            "Keep https://example.com/watch?v=ABC handy!",
+            "Seen https://example.com/a?",
+            "Fine."
+        ]
+    );
+}

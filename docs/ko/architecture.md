@@ -63,6 +63,8 @@ VM CLI 모드(`claude-cli`, `codex-cli`, `agy-cli`)에서 워커는 공유 앵�
 
 워커는 프로바이더 KV 캐시가 턴 사이에 유지되도록 정적 섹션(에이전트 지침, 스킬 본문, `knowledge/knowledge.yaml` 활성 시 `GUIDE.md` 기반 `## Knowledge Guide`, `inline_cached` 컬렉션 또는 일반 `knowledge/*.md` 정적 문서 기반 `## Knowledge`, `tool_exposure` 지연 모드 시 `## Deferred Tools`)을 앞에 두고 요청별 동적 섹션(호스트가 인증한 `## Request Context` — 채널·기원, 대화·스레드·메시지 식별자, HTTP 경로 또는 API 모델, 요청자, 첨부 참조, 위임된 자식에게 자동 상속 — 과 일반·선언형 지식 실행 모두에서 항상 출력되는 `## Current Time` 기준 시각 프레이밍)을 뒤에 배치해 읽기 전용 `/bot/AGENTS.md`로 조합합니다(`claude-cli`는 `--append-system-prompt-file /bot/AGENTS.md`로, `codex-cli`와 `agy-cli`는 `/bot`에서 자동 로드하며 `agy-cli`는 24 KB 규칙 제한을 넘기지 않도록 필요 시 도구 스키마를 stdin으로 넘깁니다). 회상된 메모리는 구성원이 편집할 수 있으므로 출처 태그를 붙여 신뢰된 시스템 지침이 아닌 사용자 입력으로 주입합니다.
 
+대화 이력(최대 20회 실행, 64 KiB)의 이전 사용자 메시지에는 프로필 시간대 기준 `[이름 · MM-DD HH:MM]` 표시를 붙여 누가 얼마나 전에 말했는지 모델이 알 수 있게 합니다. 시각은 모든 채널에서 호스트가 접수한 시각이고, 이름은 Telegram에서만 오며 본인이 정한 값이므로 인증된 `requester` 옆에 `requester_name`(미검증 표시)으로도 보여 줍니다. 에이전트의 답에는 표시를 붙이지 않으며, OpenAI 호환 API 실행은 호출자가 보낸 턴만 사용합니다.
+
 | CLI 러너 | 모델 릴레이 경로 | 도구 릴레이 및 인증 | 복구 및 재개 |
 |---|---|---|---|
 | `claude-cli` | `POST /v1/messages` (`Anthropic`, `ANTHROPIC_BASE_URL` / `ANTHROPIC_API_KEY`) | `/work/mcp.claude.json`(`Bearer ${RELAY_TOKEN}`)으로 `POST /mcp` 호출; `_meta["claudecode/toolUseId"]` 매칭. | 감사된 JSONL 세션 추적 + 브로커 회상 도구 출력으로 `--resume`. |
@@ -113,7 +115,7 @@ VM CLI 모드(`claude-cli`, `codex-cli`, `agy-cli`)에서 워커는 공유 앵�
 오류 본문은 분류 목적으로만 최대 16 KiB까지 읽으며 로그나 저장소에 남기지 않습니다. 로그에는 HTTP 상태와 허용 목록의 고정 사유 코드만 기록합니다. 잘린 도구 호출은 절대 실행하지 않습니다.
 
 - **도구 이름 매핑 및 스키마 검증:** 요청마다 도구 ID는 `^[a-zA-Z0-9_-]{1,64}$` 범위로 가역 매핑됩니다. Anthropic Messages에서는 업스트림 호환성을 위해 `input_schema` 최상위의 `oneOf`/`allOf`/`anyOf` 조합자를 분기 속성과 공통 필수 키로 평탄화하지만, 브로커는 실제 호출 인자를 원래의 전체 스키마로 계속 검증합니다. 매핑되지 않은 이름(`unknown_tool`), 누락·비객체·크기 초과·중복 키 인자(`invalid_tool_args`), 과도한 호출 수(`too_many_calls`), 중복 업스트림 호출 ID(`invalid_response`), 또는 Anthropic이 `tool_use`로 종료하지 않았는데 `tool_use` 블록이 포함된 응답은 해당 턴의 호출을 하나도 실행하지 않고 영구 실패합니다(인자를 `{}`로 기본 채움하지 않음).
-- **신뢰 경계:** 조합된 시스템 지침만 system 역할에 들어가며, 사용자 메시지·`tool_result`/`tool` 출력·회상된 메모리는 user/tool 역할에 머뭅니다.
+- **신뢰 경계:** 조합된 시스템 지침만 system 역할에 들어가며, 사용자 메시지·`tool_result`/`tool` 출력·회상된 메모리·Telegram 그룹 맥락은 user/tool 역할에 머뭅니다.
 - **사용량 집계:** 업스트림이 명시적으로 보고한 토큰만 기록합니다(0으로 채우지 않음). `claude-cli`와 `anthropic-api` 모두 `cache_read_input_tokens`와 `cache_creation_input_tokens`를 `input_tokens`에 합산하고, `openai-responses`는 `input_tokens`/`output_tokens`를 기록하며, `gemini-api`는 `candidatesTokenCount` + `thoughtsTokenCount`를 출력 토큰에 합산합니다. 모든 모델 호출이 사용량을 보고했고, 실행이 첫 번째 claim이며, 위임이 실제로 자식을 생성하지 않았을 때만 총합을 저장합니다. 사용량을 보고하지 않은 호출은 `worker.model` 스팬에서 토큰 속성을 생략합니다. 턴별 카운트는 승인 체크포인트를 거쳐도 유지됩니다.
 - **불투명 프로바이더 상태:** 업스트림 호출 ID와 추론 상태(`openai-responses`의 암호화된 `reasoning` 항목과 `call_id`, `gemini-api`의 `thoughtSignature`와 `functionCall.id`, OpenAI 호환 Gemini의 `extra_content.google.thought_signature`, `anthropic-api`의 `thinking`/`redacted_thinking` 블록과 `tool_use` ID)는 멱등 워커 호출 ID와 함께 불투명하게 저장되며 프로바이더 지문(`kind`, 기본 URL, `model`, `secret`)에 바인딩됩니다. 일시 중지 중 별칭 대상이 바뀌면 이전 프로바이더 상태는 새 업스트림으로 전달하지 않습니다. 크기 제한을 초과한 추론/서명 페이로드는 호출을 실행하기 전에 `unsupported_tool_signature`로 영구 실패합니다.
 

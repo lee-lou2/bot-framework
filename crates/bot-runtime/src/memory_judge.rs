@@ -12,6 +12,7 @@ use bot_core::{
 };
 use serde_json::{Map, Value, json};
 use std::{
+    ops::Range,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -352,12 +353,30 @@ fn resolve_slot(slot: &str, candidates: &[&MemoryCandidate]) -> Option<MemoryId>
     candidates.get(idx).map(|c| c.id.clone())
 }
 
-/// Splits text into complete sentences preserving trailing punctuation while avoiding splits inside IPs, versions, or domains.
+/// Byte ranges from each `://` to the last alphanumeric of its token; punctuation in between belongs to the URL.
+fn url_spans(text: &str) -> Vec<Range<usize>> {
+    let mut offset = 0;
+    let mut spans = Vec::new();
+    for token in text.split_inclusive(char::is_whitespace) {
+        if let (Some(from), Some(to)) = (token.find("://"), token.rfind(char::is_alphanumeric)) {
+            spans.push(offset + from..offset + to);
+        }
+        offset += token.len();
+    }
+    spans
+}
+
+/// Splits text into complete sentences preserving trailing punctuation while avoiding splits inside URLs, IPs, versions, or domains.
 fn split_sentences(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0;
     let bytes = text.as_bytes();
+    let mut urls = url_spans(text).into_iter().peekable();
     for (idx, ch) in text.char_indices() {
+        while urls.next_if(|url| url.end <= idx).is_some() {}
+        if urls.peek().is_some_and(|url| url.contains(&idx)) {
+            continue;
+        }
         if ch == '.'
             && idx > 0
             && idx + 1 < bytes.len()

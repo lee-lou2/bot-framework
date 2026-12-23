@@ -28,7 +28,7 @@ pub struct RequestState {
 pub struct RunProgress {
     pub state: RunState,
     pub cancel_requested: bool,
-    /// Active delegated sub-agent (e.g., `main/proxy`), or `None` when the root is running.
+    /// Active delegated sub-agent (e.g., `main/proxy`), or `None` when the root is running or an operator hold parks the child.
     pub active_agent: Option<String>,
     pub active_tool: Option<String>,
     pub waiting_approval: bool,

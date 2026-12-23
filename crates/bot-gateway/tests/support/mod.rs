@@ -1,6 +1,7 @@
 //! Shared Slack test harness: fake Slack server, in-memory ports, and synthetic profiles.
 #![allow(dead_code)]
 pub mod events;
+pub mod telegram;
 pub mod ux;
 
 use bot_core::profile::Adapter;

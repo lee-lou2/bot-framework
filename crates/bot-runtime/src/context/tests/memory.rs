@@ -100,10 +100,11 @@ fn the_reference_goes_between_the_history_and_the_question() {
         Turn {
             from: Some(PrincipalId("local:owner".into())),
             text: "hello".into(),
+            ..Turn::default()
         },
         Turn {
-            from: None,
             text: "ok".into(),
+            ..Turn::default()
         },
     ];
     let out = build(&snap, &run, &history, &[shared("MEMORY-A-1")]);

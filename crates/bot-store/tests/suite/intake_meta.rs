@@ -209,6 +209,7 @@ async fn telegram_message_and_reply_ids_persist_inherit_on_delegation_and_ignore
             "text": "[Replying to bot: \"Draft\"]\nsend now",
             "message_id": "205",
             "reply_to_message_id": "201",
+            "sender_name": "Alex Kim",
         })
         .to_string(),
     );
@@ -217,6 +218,7 @@ async fn telegram_message_and_reply_ids_persist_inherit_on_delegation_and_ignore
     assert_eq!(parent.attempt.run, root_id);
     assert_eq!(parent.intake.message_id.as_deref(), Some("205"));
     assert_eq!(parent.intake.reply_to_message_id.as_deref(), Some("201"));
+    assert_eq!(parent.intake.sender_name.as_deref(), Some("Alex Kim"));
     assert!(parent.intake.message_ts.is_none());
 
     let child_id = db
@@ -235,6 +237,7 @@ async fn telegram_message_and_reply_ids_persist_inherit_on_delegation_and_ignore
     assert_eq!(child.attempt.run, child_id);
     assert_eq!(child.intake.message_id.as_deref(), Some("205"));
     assert_eq!(child.intake.reply_to_message_id.as_deref(), Some("201"));
+    assert_eq!(child.intake.sender_name.as_deref(), Some("Alex Kim"));
     db.store
         .finish_with(child.attempt, done("ok"), RunOutcome::default())
         .await
@@ -265,7 +268,7 @@ async fn telegram_message_and_reply_ids_persist_inherit_on_delegation_and_ignore
         .await
         .unwrap();
 
-    // 3) HTTP webhook body containing `message_id` / `reply_to_message_id` cannot spoof `IntakeMeta`.
+    // 3) HTTP webhook body containing Telegram field names cannot spoof `IntakeMeta`.
     let mut spoof_hook = accept_as(
         "personal",
         "hook-spoof",
@@ -275,13 +278,15 @@ async fn telegram_message_and_reply_ids_persist_inherit_on_delegation_and_ignore
         "ping",
     );
     spoof_hook.event.body = JsonPayload(
-        json!({"text": "ping", "message_id": "999", "reply_to_message_id": "888"}).to_string(),
+        json!({"text": "ping", "message_id": "999", "reply_to_message_id": "888", "sender_name": "Mallory"})
+            .to_string(),
     );
     let spoof_run = db.store.accept(spoof_hook).await.unwrap();
     let claimed_spoof = db.store.claim().await.unwrap().unwrap();
     assert_eq!(claimed_spoof.attempt.run, spoof_run);
     assert!(claimed_spoof.intake.message_id.is_none());
     assert!(claimed_spoof.intake.reply_to_message_id.is_none());
+    assert!(claimed_spoof.intake.sender_name.is_none());
     assert!(claimed_spoof.intake.knowledge_scope.is_none());
 }
 

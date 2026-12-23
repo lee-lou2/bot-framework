@@ -192,3 +192,46 @@ fn slack_dm_sent_notice_validates_single_line_text_within_limit() {
         assert!(rejects(bad).contains("slack.note_prefix"), "{bad}");
     }
 }
+
+#[test]
+fn telegram_failure_notice_validates_single_line_text_within_limit() {
+    let bot = |notice: &str| {
+        format!(
+            r#"{{"telegram":{{"bots":{{"ops":{{"bot_id":1,"bot_token":"tg-tok","failure_notice":"{notice}"}}}}}}}}"#
+        )
+    };
+    let longest = "가".repeat(300);
+    for ok in ["Please try again.", &longest] {
+        let host = HostConfig::from_json(&bot(ok)).unwrap();
+        assert_eq!(
+            host.telegram.bots["ops"].failure_notice.as_deref(),
+            Some(ok)
+        );
+    }
+    for bad in ["", "   ", r"line1\nline2", &"a".repeat(301)] {
+        let message = rejects(&bot(bad));
+        assert!(
+            message.contains("telegram.bots.ops.failure_notice") && message.contains("300 chars"),
+            "{bad} -> {message}"
+        );
+    }
+}
+
+#[test]
+fn telegram_group_context_is_off_by_default_and_capped_at_fifty_messages() {
+    let bot = |extra: &str| {
+        format!(r#"{{"telegram":{{"bots":{{"ops":{{"bot_id":1,"bot_token":"tg-tok"{extra}}}}}}}}}"#)
+    };
+    for (extra, want) in [
+        ("", 0),
+        (r#","group_context":0"#, 0),
+        (r#","group_context":50"#, 50),
+    ] {
+        let host = HostConfig::from_json(&bot(extra)).unwrap();
+        assert_eq!(host.telegram.bots["ops"].group_context, want);
+    }
+    assert!(rejects(&bot(r#","group_context":51"#)).contains("group_context must be between 0"));
+    for bad in ["-1", "1.5", "\"30\"", "true"] {
+        assert!(HostConfig::from_json(&bot(&format!(r#","group_context":{bad}"#))).is_err());
+    }
+}

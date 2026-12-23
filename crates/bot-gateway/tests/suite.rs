@@ -73,6 +73,10 @@ mod slack_ux_stream;
 mod telegram;
 #[path = "suite/telegram_ext.rs"]
 mod telegram_ext;
+#[path = "suite/telegram_group_context.rs"]
+mod telegram_group_context;
+#[path = "suite/telegram_ux.rs"]
+mod telegram_ux;
 #[path = "suite/token_rejected.rs"]
 mod token_rejected;
 #[path = "suite/trace.rs"]

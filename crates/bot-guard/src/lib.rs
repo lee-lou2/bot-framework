@@ -66,4 +66,6 @@ pub struct Violation {
 #[cfg(test)]
 mod hardening_tests;
 #[cfg(test)]
+mod scrub_tests;
+#[cfg(test)]
 mod tests;

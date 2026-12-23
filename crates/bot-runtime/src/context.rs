@@ -25,11 +25,14 @@ use tokio::sync::watch;
 mod chat;
 pub use chat::is_chat;
 mod deferred;
+mod group;
+mod history;
 mod input;
 pub(crate) use input::current_input;
 pub use input::{explicit_user_text, query_text, raw_user_text};
 mod memory;
 pub use memory::REFERENCE_HEADER;
+pub(crate) use memory::is_reference;
 mod request;
 
 pub const MAX_KNOWLEDGE_DOCS: usize = 8;
@@ -37,8 +40,6 @@ pub const MAX_KNOWLEDGE_BYTES: usize = 32 * 1024;
 pub const MAX_MEMORY_ITEMS: usize = 16;
 pub const MAX_MEMORY_BYTES: usize = 8 * 1024;
 pub const MAX_HISTORY_BYTES: usize = 64 * 1024;
-/// Caps an individual historical turn so one long reply never evicts its paired user message.
-const MAX_HISTORY_TURN_BYTES: usize = 24 * 1024;
 pub use bot_core::builtin::DELEGATE_TOOL;
 
 const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -179,31 +180,29 @@ pub fn select_knowledge<'a>(query: &str, docs: &'a [Document]) -> Vec<&'a Docume
     picked
 }
 
-pub(crate) fn local_date(now: SystemTime, zone: &str) -> String {
+/// `at` on the profile's wall clock (UTC when the zone is unknown).
+fn local_time(at: SystemTime, zone: &str) -> DateTime<Tz> {
     let tz: Tz = zone.parse().unwrap_or(chrono_tz::UTC);
-    let secs = now
+    let secs = at
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
-    let local = DateTime::<Utc>::from_timestamp(secs, 0)
+    DateTime::<Utc>::from_timestamp(secs, 0)
         .unwrap_or_default()
-        .with_timezone(&tz);
-    local.format("%Y-%m-%d").to_string()
+        .with_timezone(&tz)
+}
+
+pub(crate) fn local_date(now: SystemTime, zone: &str) -> String {
+    local_time(now, zone).format("%Y-%m-%d").to_string()
 }
 
 fn clock(now: SystemTime, zone: &str) -> String {
-    let tz: Tz = zone.parse().unwrap_or(chrono_tz::UTC);
-    let secs = now
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
-    let local = DateTime::<Utc>::from_timestamp(secs, 0)
-        .unwrap_or_default()
-        .with_timezone(&tz);
+    let local = local_time(now, zone);
     let weekday = WEEKDAYS[local.weekday().num_days_from_monday() as usize];
     format!(
         "{}({weekday}) {} ({})",
         local.format("%Y-%m-%d"),
         local.format("%H:%M"),
-        tz.name()
+        local.timezone().name()
     )
 }
 
@@ -288,57 +287,6 @@ fn delegate_tool(children: &[(AgentId, String)]) -> ToolSpec {
             bot_core::builtin::delegate_schema(children.iter().map(|(id, _)| id)).to_string(),
         ),
     }
-}
-
-fn clip_history_turn(text: &str) -> String {
-    if text.len() <= MAX_HISTORY_TURN_BYTES {
-        return text.to_owned();
-    }
-    const MARKER: &str = "\n… (earlier turn clipped) …\n";
-    let budget = MAX_HISTORY_TURN_BYTES.saturating_sub(MARKER.len());
-    let head_budget = (budget * 3) / 5;
-    let tail_budget = budget - head_budget;
-    let mut head_end = head_budget.min(text.len());
-    while head_end > 0 && !text.is_char_boundary(head_end) {
-        head_end -= 1;
-    }
-    let mut tail_start = text.len().saturating_sub(tail_budget).max(head_end);
-    while tail_start < text.len() && !text.is_char_boundary(tail_start) {
-        tail_start += 1;
-    }
-    format!("{}{MARKER}{}", &text[..head_end], &text[tail_start..])
-}
-
-fn history_messages(history: &[Turn]) -> Vec<Message> {
-    let (mut kept, mut used, mut dropped) = (Vec::new(), 0usize, false);
-    for turn in history.iter().rev() {
-        let text = clip_history_turn(&turn.text);
-        if used + text.len() > MAX_HISTORY_BYTES {
-            dropped = true;
-            break;
-        }
-        used += text.len();
-        kept.push(Message {
-            role: if turn.from.is_some() {
-                Role::User
-            } else {
-                Role::Assistant
-            },
-            speaker: turn.from.clone(),
-            text,
-            images: Vec::new(),
-        });
-    }
-    kept.reverse();
-    // Avoid leaving an orphaned leading assistant turn when older turns were evicted.
-    if dropped
-        && kept
-            .first()
-            .is_some_and(|first| first.role == Role::Assistant)
-    {
-        kept.remove(0);
-    }
-    kept
 }
 
 /// Splits an assembled system prompt into `(static_prefix, dynamic_tail)` for KV-cache breakpoints.
@@ -513,14 +461,24 @@ pub fn assemble_with_knowledge(
         "## Current Time\n{}\n(Server reference clock for tools and schedules; if the user explicitly states a scenario time or elapsed duration, answer from the user's timeline without contradicting or exposing the raw server clock.)",
         clock(input.now, &snapshot.timezone)
     ));
-    // Keep recalled memory out of system instructions; place bodies in the untrusted user block below.
-    let reference = memory::reference(input.memory);
-    if reference.is_some() {
+    let (past, labelled) = match &chat {
+        // API root runs ignore server history; each request is closed over the caller's turns.
+        Some(_) => (Vec::new(), false),
+        None => history::messages(input.history, input.now, &snapshot.timezone),
+    };
+    if labelled {
+        sections.push(history::NOTICE.to_owned());
+    }
+    // Keep recalled memory and group chatter out of system instructions; place bodies in untrusted user blocks below.
+    let references = [
+        memory::reference(input.memory),
+        group::reference(snapshot, run, input.now),
+    ];
+    if references.iter().any(Option::is_some) {
         sections.push(memory::SYSTEM_NOTICE.to_owned());
     }
 
     let mut conversation = match &chat {
-        // API root runs ignore server history; each request is closed over the caller's turns.
         Some(body) => {
             let images = chat::question(body)?.images.clone();
             vec![Message {
@@ -531,7 +489,7 @@ pub fn assemble_with_knowledge(
             }]
         }
         None => {
-            let mut conversation = history_messages(input.history);
+            let mut conversation = past;
             conversation.push(Message {
                 role: Role::User,
                 speaker: Some(run.principal.clone()),
@@ -541,7 +499,9 @@ pub fn assemble_with_knowledge(
             conversation
         }
     };
-    memory::place(&mut conversation, reference);
+    for reference in references {
+        memory::place(&mut conversation, reference);
+    }
     let mut trusted_knowledge: Vec<String> = docs.iter().map(|d| d.text.clone()).collect();
     if let Some(kctx) = knowledge_ctx {
         trusted_knowledge.extend(kctx.trusted_texts.iter().cloned());

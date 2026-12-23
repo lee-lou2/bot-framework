@@ -1,4 +1,5 @@
-//! Telegram update parsing for group mentions, quoted replies, forum topics, and inbound attachments.
+//! Telegram update parsing for group mentions, sender names, quoted replies, forum topics, and inbound attachments.
+use bot_core::identity::display_name;
 use serde_json::Value;
 
 const MAX_QUOTE_CHARS: usize = 1200;
@@ -10,6 +11,13 @@ pub(crate) fn positive_u64(value: &Value) -> Option<u64> {
         .as_u64()
         .or_else(|| value.as_i64().and_then(|n| u64::try_from(n).ok()))
         .filter(|id| *id > 0)
+}
+
+/// Cleaned `first_name last_name` (else `username`) of a Telegram user: display only, never an identity.
+pub(crate) fn sender_name(from: &Value) -> Option<String> {
+    let field = |key: &str| from[key].as_str().unwrap_or_default();
+    display_name(&format!("{} {}", field("first_name"), field("last_name")))
+        .or_else(|| display_name(field("username")))
 }
 
 /// Extracts a negative signed chat ID (Telegram group / supergroup ID).
@@ -170,7 +178,8 @@ fn is_forum_service_reply(reply: &Value) -> bool {
         && reply["caption"].as_str().is_none()
 }
 
-fn scrub_snippet(raw: &str, max_chars: usize) -> String {
+/// Flattens untrusted text to one control-free line of at most `max_chars` characters.
+pub(crate) fn scrub_snippet(raw: &str, max_chars: usize) -> String {
     let mut out = String::new();
     let mut prev_ws = false;
     let mut count = 0usize;
@@ -206,7 +215,10 @@ pub(crate) fn reply_context_prefix(message: &Value, bot_id: u64) -> Option<Strin
     }
     let speaker = match positive_u64(&reply["from"]["id"]) {
         Some(id) if id == bot_id => "bot".to_owned(),
-        Some(id) => format!("telegram:{id}"),
+        Some(id) => match sender_name(&reply["from"]) {
+            Some(name) => format!("{name} (telegram:{id})"),
+            None => format!("telegram:{id}"),
+        },
         None => "message".to_owned(),
     };
     let quoted = message
@@ -369,6 +381,13 @@ mod tests {
         assert_eq!(
             reply_context_prefix(&partial_quote, 999).as_deref(),
             Some("[Replying to telegram:555: \"only this part\"]")
+        );
+        let named = json!({
+            "reply_to_message": {"from": {"id": 555, "first_name": "Sam", "last_name": "Lee]"}, "text": "ship it?"}
+        });
+        assert_eq!(
+            reply_context_prefix(&named, 999).as_deref(),
+            Some("[Replying to Sam Lee (telegram:555): \"ship it?\"]")
         );
         let forum_stub = json!({
             "is_topic_message": true,

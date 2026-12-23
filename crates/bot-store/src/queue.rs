@@ -3,9 +3,10 @@
 use crate::{
     audit::{self, Entry, OwnedEntry},
     codec::*,
-    db::{Fail, R, Store, Tx},
+    db::{Fail, R, Store, Tx, ms_to_time},
     finish::*,
     handover,
+    intake::{telegram_intake, telegram_sender},
 };
 use bot_core::{
     api::ApiOrigin,
@@ -54,50 +55,6 @@ async fn pick(
     }))
 }
 
-fn positive_decimal_id(raw: &str) -> Option<String> {
-    raw.parse::<u64>()
-        .ok()
-        .filter(|id| *id > 0)
-        .map(|id| id.to_string())
-}
-
-fn telegram_message_id_from_request(request: &str) -> Option<String> {
-    let rest = request.strip_prefix("tg.")?;
-    let (chat_id, msg_id) = rest.rsplit_once('.')?;
-    if chat_id.parse::<i64>().ok().is_none_or(|id| id == 0) {
-        return None;
-    }
-    positive_decimal_id(msg_id)
-}
-
-fn telegram_intake_ids(
-    reply_transport: Option<&str>,
-    origin: &str,
-    root_request: Option<&str>,
-    root_input: &str,
-) -> (Option<String>, Option<String>) {
-    if reply_transport != Some("telegram") || origin != "message" {
-        return (None, None);
-    }
-    let Some(request) = root_request else {
-        return (None, None);
-    };
-    let parsed = serde_json::from_str::<Value>(root_input).ok();
-    let json_id = |key: &str| {
-        parsed.as_ref().and_then(|v| {
-            v.get(key).and_then(|field| {
-                field
-                    .as_str()
-                    .and_then(positive_decimal_id)
-                    .or_else(|| field.as_u64().filter(|id| *id > 0).map(|id| id.to_string()))
-            })
-        })
-    };
-    let message_id = json_id("message_id").or_else(|| telegram_message_id_from_request(request));
-    let reply_to_message_id = json_id("reply_to_message_id");
-    (message_id, reply_to_message_id)
-}
-
 pub(crate) async fn load(tx: &mut Tx<'_>, profile: &str, id: &str) -> R<RunContext> {
     let r = sqlx::query(&format!(
         "select {}, x.private_memory_read as tree_private, x.agent as root_agent,
@@ -142,13 +99,6 @@ pub(crate) async fn load(tx: &mut Tx<'_>, profile: &str, id: &str) -> R<RunConte
         .get::<Option<String>, _>("root_api_endpoint")
         .zip(r.get::<Option<String>, _>("root_api_model"))
         .map(|(endpoint, model)| ApiOrigin { endpoint, model });
-    let (message_id, reply_to_message_id) = telegram_intake_ids(
-        r.get::<Option<String>, _>("root_reply_transport")
-            .as_deref(),
-        root_origin,
-        r.get::<Option<String>, _>("root_request").as_deref(),
-        r.get::<&str, _>("root_input"),
-    );
     let intake = IntakeMeta {
         message_ts: r
             .get::<Option<String>, _>("root_slack_key")
@@ -160,10 +110,14 @@ pub(crate) async fn load(tx: &mut Tx<'_>, profile: &str, id: &str) -> R<RunConte
         } else {
             None
         },
-        message_id,
-        reply_to_message_id,
         knowledge_scope: r.get("root_knowledge_scope"),
         request_id: r.get("root_request"),
+        ..telegram_intake(
+            r.get::<Option<&str>, _>("root_reply_transport"),
+            root_origin,
+            r.get::<Option<&str>, _>("root_request"),
+            r.get("root_input"),
+        )
     };
     let own_attachments: Vec<String> = r.get("attachments");
     let attachments = if own_attachments.is_empty() {
@@ -423,7 +377,7 @@ impl Store {
                 .await?;
         // Isolate HTTP turns by principal and scheduled turns by `(root_agent, trigger, principal)`.
         let rows = sqlx::query(
-            "select u.principal, u.input, u.result,
+            "select u.principal, u.input, u.result, u.created_ms, u.run_origin, u.reply_transport,
                     exists (select 1 from bot_runs t where t.profile = u.profile and t.id = u.root and t.private_memory_read) as tainted
              from bot_runs u
              where u.profile = $1 and u.binding = $2 and u.conv_kind = $3 and u.conv_id = $4
@@ -453,14 +407,17 @@ impl Store {
         tx.commit().await?;
         let mut turns = Vec::new();
         for row in rows.into_iter().rev() {
+            let input: &str = row.get("input");
             turns.push(Turn {
                 from: Some(PrincipalId(row.get("principal"))),
-                text: text_of(&row.get::<String, _>("input")),
+                name: telegram_sender(row.get("reply_transport"), row.get("run_origin"), input),
+                at: Some(ms_to_time(row.get("created_ms"))),
+                text: text_of(input),
             });
-            let result: Option<String> = row.get("result");
+            let result: Option<&str> = row.get("result");
             turns.push(Turn {
-                from: None,
-                text: result.map(|r| text_of(&r)).unwrap_or_default(),
+                text: result.map(text_of).unwrap_or_default(),
+                ..Turn::default()
             });
         }
         Ok(turns)
@@ -593,7 +550,3 @@ impl Store {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "queue_tests.rs"]
-mod tests;

@@ -1,11 +1,11 @@
 //! Telegram extended integration tests: groups, forum topics, quoted replies, attachments, plain-text/photo delivery, UX reactions, and DM-routed group approvals.
-use crate::support::ux::UxStore;
-use axum::{
-    Json, Router,
-    extract::{Path, State},
-    http::StatusCode,
-    routing::post,
+use crate::support::{
+    telegram::{
+        BOT_ID, BOT_TOKEN, FakeTelegram, GROUP_ID, USER_ID, group_and_dm_profile, host_with_groups,
+    },
+    ux::UxStore,
 };
+use axum::http::StatusCode;
 use bot_core::{
     cards::{CardJob, CardKey, CardOutcome},
     command::JsonPayload,
@@ -17,7 +17,6 @@ use bot_core::{
 };
 use bot_gateway::{
     delivery::Deliverer,
-    host::HostConfig,
     ingress::Ingress,
     telegram::{TelegramGateway, api::TelegramApi, cards::TelegramCardDeliverer},
     testing::{
@@ -27,182 +26,9 @@ use bot_gateway::{
         profile,
     },
 };
-use serde_json::{Value, json};
-use std::{
-    collections::VecDeque,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
-use tokio::net::TcpListener;
+use serde_json::json;
+use std::{sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
-
-const BOT_ID: u64 = 200_300_400;
-const BOT_TOKEN: &str = "200300400:SYNTHETIC_GROUP_TOKEN_SECRET";
-const USER_ID: u64 = 77_000_001;
-const GROUP_ID: i64 = -100_555_666;
-
-#[derive(Clone, Debug)]
-struct RecordedCall {
-    method: String,
-    body_text: String,
-    body_json: Option<Value>,
-}
-
-struct FakeState {
-    calls: Mutex<Vec<RecordedCall>>,
-    updates: Mutex<VecDeque<(StatusCode, Value)>>,
-    next_msg_id: Mutex<u64>,
-    fail_photo_400: Mutex<bool>,
-}
-
-struct FakeTelegram {
-    base: String,
-    state: Arc<FakeState>,
-}
-
-impl FakeTelegram {
-    async fn start() -> Self {
-        let state = Arc::new(FakeState {
-            calls: Mutex::new(Vec::new()),
-            updates: Mutex::new(VecDeque::new()),
-            next_msg_id: Mutex::new(100),
-            fail_photo_400: Mutex::new(false),
-        });
-        let app = Router::new()
-            .route("/{bot}/{method}", post(handle_tg))
-            .with_state(state.clone());
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        Self {
-            base: format!("http://{addr}/"),
-            state,
-        }
-    }
-
-    fn push_updates(&self, body: Value) {
-        self.state
-            .updates
-            .lock()
-            .unwrap()
-            .push_back((StatusCode::OK, body));
-    }
-
-    fn calls(&self, method: &str) -> Vec<RecordedCall> {
-        self.state
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|c| c.method == method)
-            .cloned()
-            .collect()
-    }
-
-    async fn until(&self, pred: impl Fn(&FakeTelegram) -> bool) -> bool {
-        for _ in 0..80 {
-            if pred(self) {
-                return true;
-            }
-            tokio::time::sleep(Duration::from_millis(15)).await;
-        }
-        pred(self)
-    }
-}
-
-fn multipart_field<'a>(body: &'a str, name: &str) -> Option<&'a str> {
-    let needle = format!("name=\"{name}\"\r\n\r\n");
-    let start = body.find(&needle)? + needle.len();
-    let end = body[start..].find("\r\n")?;
-    Some(&body[start..start + end])
-}
-
-async fn handle_tg(
-    State(state): State<Arc<FakeState>>,
-    Path((_bot, method)): Path<(String, String)>,
-    bytes: axum::body::Bytes,
-) -> (StatusCode, Json<Value>) {
-    let body_text = String::from_utf8_lossy(&bytes).into_owned();
-    let body_json = serde_json::from_slice::<Value>(&bytes).ok();
-    state.calls.lock().unwrap().push(RecordedCall {
-        method: method.clone(),
-        body_text: body_text.clone(),
-        body_json: body_json.clone(),
-    });
-    match method.as_str() {
-        "getMe" => (
-            StatusCode::OK,
-            Json(
-                json!({"ok": true, "result": {"id": BOT_ID, "is_bot": true, "username": "ops_bot"}}),
-            ),
-        ),
-        "getUpdates" => state.updates.lock().unwrap().pop_front().map_or_else(
-            || (StatusCode::OK, Json(json!({"ok": true, "result": []}))),
-            |(s, v)| (s, Json(v)),
-        ),
-        "sendPhoto" if *state.fail_photo_400.lock().unwrap() => {
-            *state.fail_photo_400.lock().unwrap() = false;
-            (
-                StatusCode::BAD_REQUEST,
-                Json(
-                    json!({"ok": false, "error_code": 400, "description": "PHOTO_INVALID_DIMENSIONS"}),
-                ),
-            )
-        }
-        "sendMessage" | "sendDocument" | "sendPhoto" => {
-            let mut next = state.next_msg_id.lock().unwrap();
-            *next += 1;
-            let chat_id = body_json
-                .as_ref()
-                .and_then(|v| v["chat_id"].as_i64())
-                .or_else(|| {
-                    multipart_field(&body_text, "chat_id").and_then(|s| s.parse::<i64>().ok())
-                })
-                .unwrap_or(USER_ID as i64);
-            let chat_type = if chat_id < 0 { "supergroup" } else { "private" };
-            (
-                StatusCode::OK,
-                Json(
-                    json!({"ok": true, "result": {"message_id": *next, "chat": {"id": chat_id, "type": chat_type}}}),
-                ),
-            )
-        }
-        "setMessageReaction" | "sendChatAction" | "answerCallbackQuery" | "editMessageText" => {
-            (StatusCode::OK, Json(json!({"ok": true, "result": true})))
-        }
-        _ => (
-            StatusCode::NOT_FOUND,
-            Json(json!({"ok": false, "error_code": 404, "description": "unknown"})),
-        ),
-    }
-}
-
-fn host_with_groups() -> Arc<HostConfig> {
-    Arc::new(
-        HostConfig::from_value(json!({
-            "telegram": {"bots": {"ops": {"bot_id": BOT_ID, "bot_token": "telegram-bot-token", "dm": true, "groups": true}}},
-            "admin_url": "http://127.0.0.1:8787/ui"
-        }))
-        .unwrap(),
-    )
-}
-
-fn group_and_dm_profile(include_dm: bool) -> Arc<bot_core::profile::Snapshot> {
-    let mut b = profile("personal")
-        .role("owner", &["run"])
-        .policy_scopes(&["run"])
-        .agent_scopes("main", &["run"])
-        .member(&format!("telegram:{USER_ID}"), &["owner"])
-        .binding(
-            "tg-groups",
-            Adapter::TelegramGroups { bot: "ops".into() },
-            "main",
-        );
-    if include_dm {
-        b = b.binding("tg-dm", Adapter::TelegramDm { bot: "ops".into() }, "main");
-    }
-    b.build()
-}
 
 #[tokio::test]
 async fn groups_accept_mentions_commands_replies_and_forum_topics_with_quotes_and_attachments() {
@@ -210,7 +36,7 @@ async fn groups_accept_mentions_commands_replies_and_forum_topics_with_quotes_an
     let ux_store = UxStore::new();
     let ingress = Arc::new(Ingress::new(
         TestCatalog::new(vec![group_and_dm_profile(true)]),
-        host_with_groups(),
+        host_with_groups(json!({})),
         ux_store.clone(),
         MemoryPrivate::new(),
     ));
@@ -348,7 +174,7 @@ async fn groups_accept_mentions_commands_replies_and_forum_topics_with_quotes_an
         outbox.clone(),
         Arc::new(Ingress::new(
             TestCatalog::new(vec![group_and_dm_profile(true)]),
-            host_with_groups(),
+            host_with_groups(json!({})),
             ux_store.clone(),
             MemoryPrivate::new(),
         )),
@@ -386,7 +212,11 @@ async fn groups_accept_mentions_commands_replies_and_forum_topics_with_quotes_an
     outbox.push(bad_card);
 
     // PNG attachment tries sendPhoto; on HTTP 400 falls back to sendDocument.
-    *tg.state.fail_photo_400.lock().unwrap() = true;
+    tg.fail_next(
+        "sendPhoto",
+        StatusCode::BAD_REQUEST,
+        json!({"ok": false, "error_code": 400, "description": "PHOTO_INVALID_DIMENSIONS"}),
+    );
     let mut photo_item = outgoing(
         "personal",
         3,
@@ -439,7 +269,7 @@ async fn group_origin_approval_cards_deliver_via_owner_dm_and_verify_receipt_wit
     // Profile binds ONLY TelegramGroups (no TelegramDm binding!).
     let ingress = Arc::new(Ingress::new(
         TestCatalog::new(vec![group_and_dm_profile(false)]),
-        host_with_groups(),
+        host_with_groups(json!({})),
         ux_store,
         MemoryPrivate::new(),
     ));
@@ -553,7 +383,7 @@ async fn plan_rejects_same_telegram_bot_split_across_two_profiles() {
         .build();
     let ingress = Arc::new(Ingress::new(
         TestCatalog::new(vec![p1, p2]),
-        host_with_groups(),
+        host_with_groups(json!({})),
         UxStore::new(),
         MemoryPrivate::new(),
     ));
