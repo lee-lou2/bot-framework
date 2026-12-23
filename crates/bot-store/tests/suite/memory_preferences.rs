@@ -68,3 +68,33 @@ async fn the_newest_fit_within_the_count_and_size_caps() {
     assert!(listed.iter().all(|text| !text.starts_with('x')));
     assert!(listed.iter().map(String::len).sum::<usize>() <= MAX_PREFERENCE_BYTES);
 }
+
+#[tokio::test]
+async fn hits_carry_when_they_were_saved() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let dm = run_in(&db, "dm", OWNER, ConversationKind::Direct).await;
+    core(&db, &dm, "answer in Korean").await;
+    db.sql("update bot_memories set created_ms = 1767000000000, updated_ms = bot_now_ms()")
+        .await;
+    let saved = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_767_000_000);
+    let preferred = memories(&db).preferences(dm.attempt.clone()).await.unwrap();
+    let listed = memories(&db)
+        .search_hybrid(
+            dm.attempt.clone(),
+            bot_core::memory::MemoryQuery::lexical(""),
+        )
+        .await
+        .unwrap();
+    let found = memories(&db)
+        .search_hybrid(
+            dm.attempt.clone(),
+            bot_core::memory::MemoryQuery::lexical("Korean"),
+        )
+        .await
+        .unwrap();
+    for hits in [preferred, listed, found] {
+        assert_eq!(hits[0].saved, saved);
+    }
+}

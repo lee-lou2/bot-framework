@@ -30,7 +30,10 @@ use bot_core::{
     scope::authorize,
     state::{Risk, RunContext, Visibility},
 };
+use chrono::{DateTime, Datelike, Utc};
+use chrono_tz::Tz;
 use serde_json::{Value, json};
+use std::time::SystemTime;
 
 pub fn is_builtin(tool: &str) -> bool {
     matches!(
@@ -45,6 +48,18 @@ pub fn mutating_tool(tool: &str) -> Option<Tool> {
         MEMORY_FORGET_TOOL => Some(MEMORY_FORGET.declaration()),
         _ => None,
     }
+}
+
+/// `11-24` for this year, `2025-12-29` otherwise, on the profile's clock.
+fn saved_date(at: SystemTime, now: SystemTime, zone: &str) -> String {
+    let tz: Tz = zone.parse().unwrap_or(chrono_tz::UTC);
+    let [at, now] = [at, now].map(|t| DateTime::<Utc>::from(t).with_timezone(&tz));
+    let format = if at.year() == now.year() {
+        "%m-%d"
+    } else {
+        "%Y-%m-%d"
+    };
+    at.format(format).to_string()
 }
 
 impl BrokerService {
@@ -242,6 +257,7 @@ impl BrokerService {
             Ok(mut hits) => {
                 let more = listing && hits.len() > parsed.limit;
                 hits.truncate(parsed.limit);
+                let now = self.parts.clock.now();
                 let items: Vec<Value> = hits
                     .into_iter()
                     .map(|h| {
@@ -251,6 +267,7 @@ impl BrokerService {
                                 Visibility::Private => "private",
                                 Visibility::Profile => "profile",
                             },
+                            "saved": saved_date(h.saved, now, &flow.snapshot.timezone),
                             "text": h.text,
                         })
                     })

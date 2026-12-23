@@ -62,6 +62,7 @@ async fn standing_preferences_reach_the_model_ahead_of_the_question() {
         id: MemoryId("p1".into()),
         visibility: Visibility::Private,
         text: "Answer in Korean".into(),
+        saved: std::time::UNIX_EPOCH,
     });
     assert_eq!(r.worker.execute(said("r1", "hi")).await, Outcome::Succeeded);
     let request = model.requests().remove(0);

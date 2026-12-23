@@ -401,6 +401,7 @@ async fn memory_hits_reach_the_prompt_as_untrusted_reference_and_memory_trouble_
         id: MemoryId("m1".into()),
         visibility: Visibility::Profile,
         text: "Only drinks low-fat milk".into(),
+        saved: std::time::UNIX_EPOCH,
     }];
     assert_eq!(r.worker.execute(agent_run("r1")).await, Outcome::Succeeded);
     let request = &model.requests()[0];
