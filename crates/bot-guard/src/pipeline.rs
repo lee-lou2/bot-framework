@@ -12,7 +12,7 @@ use crate::{
     pii::{CompiledPii, PiiConfig},
     required::{CompiledRequiredRule, RequiredRule, evaluate_required},
     reviewer::{CompiledReviewer, CompiledReviewerDecision, CompiledReviewerPlan, ReviewerConfig},
-    structure::{StructureConfig, scan_structure_for_output, strip_mild_markdown, trigram_jaccard},
+    structure::{StructureConfig, near_duplicate, scan_structure_for_output, strip_mild_markdown},
 };
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -285,16 +285,16 @@ impl GuardPipeline {
                     let short = unit.text.chars().count() < 6;
                     if !unit.is_list_block && !short {
                         let dup_of_prev = seen_all.iter().any(|k| {
-                            trigram_jaccard(k, &unit.text) >= self.cfg.structure.near_dup_jaccard
+                            near_duplicate(k, &unit.text, self.cfg.structure.near_dup_jaccard)
                         });
                         if dup_of_prev {
                             applied.push("near_duplicate".to_owned());
                             *keep = false;
                             continue;
                         }
-                        let card_echo = card_texts.iter().any(|card| {
-                            !card.is_empty() && trigram_jaccard(card, &unit.text) >= 0.72
-                        });
+                        let card_echo = card_texts
+                            .iter()
+                            .any(|card| !card.is_empty() && near_duplicate(card, &unit.text, 0.72));
                         if card_echo {
                             applied.push("card_echo".to_owned());
                             *keep = false;

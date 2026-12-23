@@ -151,3 +151,69 @@ fn a_query_string_is_not_a_question_about_an_answered_slot() {
             .any(|v| v.code == "repeat_question_loop")
     );
 }
+
+#[test]
+fn units_that_differ_in_a_number_link_or_identifier_are_not_duplicates() {
+    let pipe = pipeline(GuardConfig::default());
+    for raw in [
+        "Ticket 101 answered by the support team\nTicket 102 answered by the support team",
+        "오늘 오전 기준으로 담당자 답변을 기다리는 고객 문의는 모두 3건입니다. 오늘 오전 기준으로 담당자 답변을 기다리는 고객 문의는 모두 5건입니다.",
+        "https://example.com/watch?v=AbC_dEf-123\nhttps://example.com/watch?v=AbC_dEf-124",
+        "https://example.com/watch?v=abcdefghijk\nhttps://example.com/watch?v=abcdefghijK",
+        "Deployed api.example.com to production without errors. Deployed web.example.com to production without errors.",
+        "The nightly-report job finished without any errors on the main server. The weekly-report job finished without any errors on the main server.",
+        "KRW settlement is completed for this month. USD settlement is completed for this month.",
+        "Team 1 beat team 2 in the final match of the season today. Team 2 beat team 1 in the final match of the season today.",
+    ] {
+        let out = pipe.scrub(raw, &[]);
+        assert_eq!(out.text, raw);
+        assert!(
+            out.applied_codes.is_empty(),
+            "{raw}: {:?}",
+            out.applied_codes
+        );
+        let report = pipe.check_draft(&[raw], &TrustedCorpus::default());
+        assert!(report.ok, "{raw}: {:?}", report.violations);
+    }
+    let out = pipe.scrub(
+        "Order 102 shipped to the customer today.",
+        &["Order 101 shipped to the customer today"],
+    );
+    assert!(out.applied_codes.is_empty(), "{:?}", out.applied_codes);
+}
+
+#[test]
+fn repeats_that_state_the_same_facts_are_still_dropped() {
+    let pipe = pipeline(GuardConfig::default());
+    for (raw, kept) in [
+        (
+            "담당자에게 전달하고 확인 중입니다. 담당자에게 전달하고 확인 중입니다!",
+            "담당자에게 전달하고 확인 중입니다.",
+        ),
+        (
+            "Order 101 is on its way to you now and should arrive soon. Order 101 is on its way to you now and should arrive very soon.",
+            "Order 101 is on its way to you now and should arrive soon.",
+        ),
+        (
+            "Details: https://example.com/a?id=7 for you.\nDetails: https://example.com/a?id=7, for you.",
+            "Details: https://example.com/a?id=7 for you.",
+        ),
+    ] {
+        let out = pipe.scrub(raw, &[]);
+        assert_eq!(out.text, kept);
+        assert_eq!(out.applied_codes, ["near_duplicate"]);
+    }
+}
+
+#[test]
+fn a_reply_with_a_new_figure_does_not_repeat_the_previous_reply() {
+    let pipe = pipeline(GuardConfig::default());
+    let previous =
+        ["오늘 오전 기준으로 담당자 답변을 기다리는 고객 문의는 모두 3건입니다.".to_owned()];
+    let check = |draft: &str| {
+        pipe.check_draft_with_context(&[draft], &TrustedCorpus::default(), &previous, &[])
+    };
+    assert!(check("오늘 오전 기준으로 담당자 답변을 기다리는 고객 문의는 모두 5건입니다.").ok);
+    let repeated = check(&previous[0]);
+    assert_eq!(repeated.violations[0].code, "near_duplicate_reply");
+}

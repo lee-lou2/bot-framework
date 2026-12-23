@@ -137,6 +137,46 @@ pub fn trigram_jaccard(a: &str, b: &str) -> f64 {
     if union == 0.0 { 0.0 } else { inter / union }
 }
 
+/// Similar wording that also states the same facts; similar texts naming different ones are never duplicates.
+pub(crate) fn near_duplicate(a: &str, b: &str, threshold: f64) -> bool {
+    trigram_jaccard(a, b) >= threshold && fact_tokens(a) == fact_tokens(b)
+}
+
+fn token_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"[\p{N}A-Za-z_]+(?:[-./:@#][\p{N}A-Za-z_]+)*").expect("fact token regex")
+    })
+}
+
+/// URLs, numbers, and identifiers (`SKU-9X`, `api.example.com`, `KRW`) in order of appearance.
+fn fact_tokens(text: &str) -> Vec<String> {
+    let clean = NormalizedText::from_raw(text).clean;
+    let mut tokens = Vec::new();
+    let mut from = 0usize;
+    for url in url_spans(&clean) {
+        tokens.extend(identifiers(&clean[from..url.start]));
+        tokens.push(clean[url.clone()].to_owned());
+        from = url.end;
+    }
+    tokens.extend(identifiers(&clean[from..]));
+    tokens
+}
+
+/// Skips plain words (`order`, `Order`); a digit, joiner, or other capital marks something specific.
+fn identifiers(prose: &str) -> impl Iterator<Item = String> + '_ {
+    token_re()
+        .find_iter(prose)
+        .map(|token| token.as_str())
+        .filter(|token| {
+            let capital = token.starts_with(|c: char| c.is_ascii_uppercase());
+            let word = token.starts_with(|c: char| c.is_ascii_alphabetic())
+                && token.chars().skip(1).all(|c| c.is_ascii_lowercase());
+            !word || (capital && token.len() == 1)
+        })
+        .map(str::to_owned)
+}
+
 fn trigrams(s: &str) -> BTreeSet<String> {
     let chars: Vec<char> = s.chars().collect();
     if chars.len() < 3 {
@@ -242,10 +282,10 @@ pub(crate) fn scan_structure_for_output(
 
     if !structured_output {
         // Intra-reply exact sentence repetition.
-        let mut seen_sents: BTreeSet<String> = BTreeSet::new();
+        let mut seen_sents: BTreeSet<(String, Vec<String>)> = BTreeSet::new();
         for s in &sentences {
             let compact = NormalizedText::from_raw(s).compact;
-            if compact.chars().count() >= 10 && !seen_sents.insert(compact) {
+            if compact.chars().count() >= 10 && !seen_sents.insert((compact, fact_tokens(s))) {
                 out.push(Violation {
                     code: "repeat_sentence".to_owned(),
                     severity: Severity::Salvageable,
@@ -258,12 +298,11 @@ pub(crate) fn scan_structure_for_output(
 
         // Near-duplicate check against recent assistant turns.
         for prev in &cfg.recent_bot_turns {
-            let sim = trigram_jaccard(&joined, prev);
-            if sim >= cfg.near_dup_jaccard {
+            if near_duplicate(&joined, prev, cfg.near_dup_jaccard) {
                 out.push(Violation {
                     code: "near_duplicate_reply".to_owned(),
                     severity: Severity::Salvageable,
-                    detail: format!("jaccard={sim:.2}"),
+                    detail: format!("jaccard={:.2}", trigram_jaccard(&joined, prev)),
                     rewrite_hint:
                         "Avoid repeating the previous reply; answer the new detail directly."
                             .to_owned(),
