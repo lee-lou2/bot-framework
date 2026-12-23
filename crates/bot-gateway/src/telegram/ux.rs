@@ -1,7 +1,12 @@
 //! Telegram progress feedback (eyes reaction, typing heartbeat, failure notice) and bounded reply-target tracking.
 //!
 //! All feedback calls are strictly best-effort and never block intake or reply delivery.
-use super::{api::Raw, creds::Credentials, send::Target};
+use super::{
+    api::Raw,
+    creds::Credentials,
+    group_context::{GroupContext, Room},
+    send::Target,
+};
 use bot_core::{
     id::{ProfileId, RunId},
     intake::RunProgress,
@@ -37,6 +42,8 @@ pub(crate) struct TrackedRun {
     pub chat_id: i64,
     pub message_id: u64,
     pub thread_id: Option<u64>,
+    /// Set for group messages, whose surrounding context ends once this run succeeds.
+    pub room: Option<Room>,
     pub run: RunId,
 }
 
@@ -113,6 +120,7 @@ fn shows_typing(progress: &RunProgress) -> bool {
 pub(crate) struct TelegramUx {
     creds: Arc<Credentials>,
     runs: Arc<dyn RunStore>,
+    group_context: Arc<GroupContext>,
     poll_every: Duration,
     typing_every: Duration,
     watch_limit: Duration,
@@ -120,10 +128,15 @@ pub(crate) struct TelegramUx {
 }
 
 impl TelegramUx {
-    pub(crate) fn new(creds: Arc<Credentials>, runs: Arc<dyn RunStore>) -> Self {
+    pub(crate) fn new(
+        creds: Arc<Credentials>,
+        runs: Arc<dyn RunStore>,
+        group_context: Arc<GroupContext>,
+    ) -> Self {
         Self {
             creds,
             runs,
+            group_context,
             poll_every: POLL_EVERY,
             typing_every: TYPING_EVERY,
             watch_limit: WATCH_LIMIT,
@@ -171,8 +184,10 @@ impl TelegramUx {
             )
         {
             // Too late for progress feedback, but a run that died this fast has told the user nothing yet.
-            if progress.state == RunState::Dead {
-                self.send_failure_notice(&info, &stop).await;
+            match progress.state {
+                RunState::Dead => self.send_failure_notice(&info, &stop).await,
+                RunState::Succeeded => self.close_context(&info),
+                _ => {}
             }
             return;
         }
@@ -220,13 +235,23 @@ impl TelegramUx {
         }
 
         match final_state {
-            Some(RunState::Succeeded) => self.set_reaction(&info, Some(DONE)).await,
+            Some(RunState::Succeeded) => {
+                self.close_context(&info);
+                self.set_reaction(&info, Some(DONE)).await;
+            }
             Some(RunState::Dead) => {
                 self.set_reaction(&info, None).await;
                 self.send_failure_notice(&info, &stop).await;
             }
             Some(RunState::Cancelled) => self.set_reaction(&info, None).await,
             None | Some(_) => {}
+        }
+    }
+
+    /// Only an answered call ends its context; after a failure the next call still needs it.
+    fn close_context(&self, info: &TrackedRun) {
+        if let Some(room) = info.room {
+            self.group_context.answered(room, info.message_id);
         }
     }
 

@@ -178,7 +178,8 @@ fn is_forum_service_reply(reply: &Value) -> bool {
         && reply["caption"].as_str().is_none()
 }
 
-fn scrub_snippet(raw: &str, max_chars: usize) -> String {
+/// Flattens untrusted text to one control-free line of at most `max_chars` characters.
+pub(crate) fn scrub_snippet(raw: &str, max_chars: usize) -> String {
     let mut out = String::new();
     let mut prev_ws = false;
     let mut count = 0usize;

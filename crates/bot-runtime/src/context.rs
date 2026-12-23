@@ -25,12 +25,14 @@ use tokio::sync::watch;
 mod chat;
 pub use chat::is_chat;
 mod deferred;
+mod group;
 mod history;
 mod input;
 pub(crate) use input::current_input;
 pub use input::{explicit_user_text, query_text, raw_user_text};
 mod memory;
 pub use memory::REFERENCE_HEADER;
+pub(crate) use memory::is_reference;
 mod request;
 
 pub const MAX_KNOWLEDGE_DOCS: usize = 8;
@@ -467,9 +469,12 @@ pub fn assemble_with_knowledge(
     if labelled {
         sections.push(history::NOTICE.to_owned());
     }
-    // Keep recalled memory out of system instructions; place bodies in the untrusted user block below.
-    let reference = memory::reference(input.memory);
-    if reference.is_some() {
+    // Keep recalled memory and group chatter out of system instructions; place bodies in untrusted user blocks below.
+    let references = [
+        memory::reference(input.memory),
+        group::reference(snapshot, run, input.now),
+    ];
+    if references.iter().any(Option::is_some) {
         sections.push(memory::SYSTEM_NOTICE.to_owned());
     }
 
@@ -494,7 +499,9 @@ pub fn assemble_with_knowledge(
             conversation
         }
     };
-    memory::place(&mut conversation, reference);
+    for reference in references {
+        memory::place(&mut conversation, reference);
+    }
     let mut trusted_knowledge: Vec<String> = docs.iter().map(|d| d.text.clone()).collect();
     if let Some(kctx) = knowledge_ctx {
         trusted_knowledge.extend(kctx.trusted_texts.iter().cloned());

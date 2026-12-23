@@ -184,6 +184,7 @@ const FULL: [&str; 3] = ["run", "calendar.read", "calendar.delete"];
 
 mod builtin;
 mod chat;
+mod group;
 mod history;
 mod request;
 

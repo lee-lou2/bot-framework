@@ -183,6 +183,10 @@ async fn handle(
 
 /// Host section with the `ops` bot open to DMs and groups, plus extra per-bot keys.
 pub fn host_with_groups(extra: Value) -> Arc<HostConfig> {
+    host_with_limits(extra, json!({}))
+}
+
+fn host_with_limits(extra: Value, limits: Value) -> Arc<HostConfig> {
     let mut bot =
         json!({"bot_id": BOT_ID, "bot_token": "telegram-bot-token", "dm": true, "groups": true});
     if let (Some(bot), Some(extra)) = (bot.as_object_mut(), extra.as_object()) {
@@ -191,6 +195,7 @@ pub fn host_with_groups(extra: Value) -> Arc<HostConfig> {
     Arc::new(
         HostConfig::from_value(json!({
             "telegram": {"bots": {"ops": bot}},
+            "limits": limits,
             "admin_url": "http://127.0.0.1:8787/ui"
         }))
         .unwrap(),
@@ -226,11 +231,15 @@ pub struct TelegramRig {
 
 impl TelegramRig {
     pub async fn start(extra: Value) -> Self {
+        Self::start_with_limits(extra, json!({})).await
+    }
+
+    pub async fn start_with_limits(extra: Value, limits: Value) -> Self {
         let tg = FakeTelegram::start().await;
         let store = UxStore::new();
         let ingress = Arc::new(Ingress::new(
             TestCatalog::new(vec![group_and_dm_profile(true)]),
-            host_with_groups(extra),
+            host_with_limits(extra, limits),
             store.clone(),
             MemoryPrivate::new(),
         ));

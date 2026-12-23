@@ -105,6 +105,9 @@ pub struct TelegramBot {
     pub groups: bool,
     /// Optional single-line copy replacing the default notice sent when a run started by a message dies.
     pub failure_notice: Option<String>,
+    /// Recent group messages (`0..=50`, `0` = off) kept in memory and sent along as untrusted context on a call.
+    #[serde(default)]
+    pub group_context: usize,
 }
 
 /// Deserialized by `host/openai.rs`, splitting `endpoints` by `kind` into `endpoints` (webhook) and `openai`.
@@ -138,6 +141,7 @@ pub struct LimitsHost {
     pub per_principal_per_min: Option<u32>,
 }
 
+const MAX_GROUP_CONTEXT: usize = 50;
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8788";
 pub const DEFAULT_SYNC_WAIT_MS: u64 = 10_000;
 
@@ -315,6 +319,9 @@ impl HostConfig {
             secret(&format!("{path}.bot_token"), &bot.bot_token)?;
             if let Some(notice) = &bot.failure_notice {
                 single_line(&format!("{path}.failure_notice"), notice, 300)?;
+            }
+            if bot.group_context > MAX_GROUP_CONTEXT {
+                return Err(bad(&path, "group_context must be between 0 and 50"));
             }
         }
         if let Some(url) = &self.admin_url

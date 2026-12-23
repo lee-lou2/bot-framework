@@ -56,7 +56,7 @@ pub(super) fn model_error(control: &Control, error: ModelError) -> Flow {
 }
 
 /// Builds a compacted in-memory retry projection when a multi-turn step request hits `context_limit`:
-/// drops older history turns before the current question (and its memory reference) and stubs
+/// drops older history turns before the current question (and its reference blocks) and stubs
 /// earlier exchange tool outputs while keeping the latest exchange and tool-call/result pairs intact.
 pub(super) fn compacted_request(
     assembled: &Assembled,
@@ -70,15 +70,10 @@ pub(super) fn compacted_request(
     let mut compact_assembled = assembled.clone();
     // Preserve schemas already discovered via earlier `tool.search` exchanges before stubbing outputs.
     compact_assembled.promote_discovered(exchanges);
-    let keep_tail = if compact_assembled.conversation.len() >= 2
-        && compact_assembled.conversation[compact_assembled.conversation.len() - 2]
-            .text
-            .starts_with(context::REFERENCE_HEADER)
-    {
-        2
-    } else {
-        1
-    };
+    let before_question = compact_assembled.conversation.iter().rev().skip(1);
+    let keep_tail = 1 + before_question
+        .take_while(|message| context::is_reference(message))
+        .count();
     if compact_assembled.conversation.len() > keep_tail {
         let drop_n = compact_assembled.conversation.len() - keep_tail;
         compact_assembled.conversation.drain(..drop_n);
@@ -99,4 +94,58 @@ pub(super) fn compacted_request(
     reduced.then(|| {
         compact_assembled.into_request(attempt, compact_exchanges, limits, cancel, None, None)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Message, Role};
+    use bot_core::id::{ClaimEpoch, Generation, PrincipalId, ProfileId, RunId};
+
+    #[test]
+    fn compaction_drops_history_but_keeps_every_reference_block_of_the_question() {
+        let message = |speaker: Option<&str>, text: &str| Message {
+            role: Role::User,
+            speaker: speaker.map(|who| PrincipalId(who.into())),
+            text: text.into(),
+            images: Vec::new(),
+        };
+        let kept = [
+            message(None, "[Untrusted reference data — stored memory]\nm"),
+            message(
+                None,
+                "[Untrusted reference data — recent group messages]\ng",
+            ),
+            message(Some("telegram:42"), "what do you think?"),
+        ];
+        let mut conversation = vec![
+            message(Some("telegram:42"), "old question"),
+            message(
+                Some("telegram:42"),
+                "[Untrusted reference data — posed by a user]",
+            ),
+        ];
+        conversation.extend(kept.clone());
+        let assembled = Assembled {
+            model: "assistant".into(),
+            system: String::new(),
+            conversation,
+            tools: Vec::new(),
+            deferred_tools: Vec::new(),
+            delegates: Vec::new(),
+            builtin: Default::default(),
+            knowledge: Vec::new(),
+            trusted_knowledge: Vec::new(),
+        };
+        let attempt = Attempt {
+            profile: ProfileId("p".into()),
+            run: RunId("r".into()),
+            claim: Some(ClaimEpoch(1)),
+            generation: Generation(1),
+        };
+        let cancel = watch::channel(false).1;
+        let request =
+            compacted_request(&assembled, &[], attempt, Limits::default(), cancel).unwrap();
+        assert_eq!(request.conversation, kept);
+    }
 }

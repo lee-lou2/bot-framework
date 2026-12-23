@@ -216,3 +216,22 @@ fn telegram_failure_notice_validates_single_line_text_within_limit() {
         );
     }
 }
+
+#[test]
+fn telegram_group_context_is_off_by_default_and_capped_at_fifty_messages() {
+    let bot = |extra: &str| {
+        format!(r#"{{"telegram":{{"bots":{{"ops":{{"bot_id":1,"bot_token":"tg-tok"{extra}}}}}}}}}"#)
+    };
+    for (extra, want) in [
+        ("", 0),
+        (r#","group_context":0"#, 0),
+        (r#","group_context":50"#, 50),
+    ] {
+        let host = HostConfig::from_json(&bot(extra)).unwrap();
+        assert_eq!(host.telegram.bots["ops"].group_context, want);
+    }
+    assert!(rejects(&bot(r#","group_context":51"#)).contains("group_context must be between 0"));
+    for bad in ["-1", "1.5", "\"30\"", "true"] {
+        assert!(HostConfig::from_json(&bot(&format!(r#","group_context":{bad}"#))).is_err());
+    }
+}

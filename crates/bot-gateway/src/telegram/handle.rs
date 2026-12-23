@@ -1,4 +1,4 @@
-//! Telegram update dispatch: private DM and group mention/reply intake plus DM approval callbacks.
+//! Telegram update dispatch: private DM and group mention/reply intake, optional group context, and DM approval callbacks.
 //!
 //! Never falls back across profiles: updates whose bot or route does not match this installation are ignored.
 use super::{
@@ -6,9 +6,11 @@ use super::{
     api::Raw,
     cards::is_the_card,
     creds::BotCheck,
+    group_context::{Heard, MAX_MESSAGE_CHARS, unix_now},
     parse::{
         extract_attachments, forum_topic_id, mentions_bot, negative_i64, positive_u64,
-        replies_to_bot, reply_context_prefix, reply_to_message_id, sender_name, strip_bot_mention,
+        replies_to_bot, reply_context_prefix, reply_to_message_id, scrub_snippet, sender_name,
+        strip_bot_mention,
     },
     render::{parse_callback, resolved_card_text, status_line},
     ux::TrackedRun,
@@ -33,6 +35,8 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 const RETRY_NOTICE: &str = "Could not process right now — please try clicking again shortly.";
+/// JSON overhead of adding `"group_context":[…]` to a request body.
+const CONTEXT_KEY_BYTES: usize = 32;
 
 impl TelegramGateway {
     /// Processes one Telegram Update object and returns whether it is settled (safe to advance `offset`).
@@ -103,17 +107,23 @@ impl TelegramGateway {
             (None, None)
         };
 
-        if is_group {
-            let mentioned = raw_text.is_some_and(|text| {
-                install
-                    .username
-                    .as_deref()
-                    .is_some_and(|username| mentions_bot(text, entities, username))
-            });
-            let replied = replies_to_bot(message, install.bot_id);
-            if !mentioned && !replied {
-                return true;
-            }
+        let mentioned = raw_text.is_some_and(|text| {
+            install
+                .username
+                .as_deref()
+                .is_some_and(|username| mentions_bot(text, entities, username))
+        });
+        let called = !is_group || mentioned || replies_to_bot(message, install.bot_id);
+        let context_limit = self
+            .ingress
+            .host()
+            .telegram
+            .bots
+            .get(&install.alias)
+            .filter(|_| is_group)
+            .map_or(0, |bot| bot.group_context);
+        if !called && context_limit == 0 {
+            return true;
         }
 
         let real = if is_group {
@@ -126,7 +136,7 @@ impl TelegramGateway {
             }
         };
         let Ok(routes) = self.ingress.routes() else {
-            return false;
+            return !called;
         };
         match routes.find(&real) {
             Some(route) if route.snapshot.id == install.profile => {}
@@ -138,6 +148,27 @@ impl TelegramGateway {
 
         let attachments =
             extract_attachments(message, &install.alias, self.ingress.limits().attachments);
+        let name = sender_name(from);
+        let thread_id = is_group.then(|| forum_topic_id(message)).flatten();
+        let room = (install.bot_id, chat_id, thread_id);
+        let said = raw_text.or(attachments.summary.as_deref());
+        if context_limit > 0
+            && let Some(said) = said.filter(|said| !said.trim().is_empty())
+        {
+            self.group_context.hear(
+                room,
+                context_limit,
+                Heard {
+                    message_id,
+                    name: name.clone().unwrap_or_else(|| principal.0.clone()),
+                    at: message["date"].as_u64().unwrap_or_else(unix_now),
+                    text: scrub_snippet(said, MAX_MESSAGE_CHARS),
+                },
+            );
+        }
+        if !called {
+            return true;
+        }
         let cleaned_text = raw_text.map(|t| {
             if is_group {
                 install
@@ -160,7 +191,6 @@ impl TelegramGateway {
             None => base_text,
         };
 
-        let thread_id = is_group.then(|| forum_topic_id(message)).flatten();
         let request = format!("tg.{chat_id}.{message_id}");
         if !valid_request_id(&request) {
             return true;
@@ -172,8 +202,17 @@ impl TelegramGateway {
         if let Some(reply_id) = reply_to_message_id(message) {
             body["reply_to_message_id"] = json!(reply_id.to_string());
         }
-        if let Some(name) = sender_name(from) {
+        if let Some(name) = name {
             body["sender_name"] = json!(name);
+        }
+        if context_limit > 0 {
+            // Surroundings are optional: they must never push the call itself over the intake body limit.
+            let used = body.to_string().len() + CONTEXT_KEY_BYTES;
+            let spare = self.ingress.limits().body_bytes.saturating_sub(used);
+            let around = self.group_context.around(room, message_id, spare);
+            if !around.is_empty() {
+                body["group_context"] = json!(around);
+            }
         }
         let inbound = Inbound {
             real,
@@ -205,6 +244,7 @@ impl TelegramGateway {
                         chat_id,
                         message_id,
                         thread_id,
+                        room: is_group.then_some(room),
                         run: run.clone(),
                     },
                     stop.clone(),
