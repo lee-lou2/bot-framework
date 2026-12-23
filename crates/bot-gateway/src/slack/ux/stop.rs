@@ -8,10 +8,11 @@ use crate::{
     ingress::Ingress,
     slack::{
         api::{Body, Raw},
+        blocks::markdown_block,
         frame::Button,
         socket::Installation,
     },
-    stop::{NOT_YOURS, STOPPED, can_stop},
+    stop::{NOT_YOURS, can_stop, stopped_notice},
 };
 use bot_core::{
     id::{PrincipalId, ProfileId, RunId},
@@ -178,6 +179,7 @@ impl SlackUx {
             return StopWord::Handled;
         }
         let (mut settled, mut shown) = (true, false);
+        let texts: Vec<String> = open.iter().map(|request| request.text.clone()).collect();
         for OpenRequest { run, .. } in open {
             if let Some(active) = self.active_by_run(&run.0) {
                 shown |= active.info.thread_ts == home.thread_ts;
@@ -194,8 +196,8 @@ impl SlackUx {
         }
         // The card appears where the stopped request runs, which this process may not know or may be another thread.
         if !shown {
-            let text = self.creds.host().copy.say(STOPPED).to_owned();
-            let blocks = vec![json!({"type": "markdown", "text": text})];
+            let text = stopped_notice(&self.creds.host().copy, &texts);
+            let blocks = vec![markdown_block(&text)];
             self.post_blocks(
                 home.profile,
                 home.workspace,

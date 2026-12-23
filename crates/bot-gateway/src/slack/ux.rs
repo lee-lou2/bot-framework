@@ -279,8 +279,8 @@ impl SlackUx {
             self.retire_run(&info.channel, &info.thread_ts, &info.run, false)
                 .await;
             // Too late for progress feedback, but a run that died this fast has told the user nothing yet.
-            if progress.state == RunState::Dead && !info.silent {
-                self.send_failure_notice(info).await;
+            if progress.state == RunState::Dead {
+                self.tell_failure(info).await;
             }
             return;
         }
@@ -352,7 +352,7 @@ impl SlackUx {
         .await;
 
         match final_state {
-            Some(RunState::Succeeded | RunState::Dead) if info.silent => {}
+            Some(RunState::Succeeded) if info.silent => {}
             Some(RunState::Succeeded) => {
                 self.settle_stop_notice(&active, STOP_FINISHED).await;
                 self.finish_reaction(
@@ -412,15 +412,7 @@ impl SlackUx {
             }
             Some(RunState::Dead) => {
                 self.settle_stop_notice(&active, STOP_FINISHED).await;
-                self.finish_reaction(
-                    &info.profile,
-                    &info.workspace,
-                    &info.channel,
-                    &info.msg_ts,
-                    FAIL,
-                )
-                .await;
-                self.send_failure_notice(info).await;
+                self.tell_failure(info).await;
             }
             // Watch deadline or graceful shutdown: run may still be active, so do not react with :x:.
             None | Some(_) => {}
@@ -433,8 +425,19 @@ impl SlackUx {
         follow_ups.is_some_and(|follow_ups| follow_ups.took(run))
     }
 
-    /// Tells the requester that their run died, where they asked.
-    async fn send_failure_notice(&self, info: &TrackedRun) {
+    /// Tells the requester that their run died, where they asked. Whoever did not call the bot gets only the mark.
+    async fn tell_failure(&self, info: &TrackedRun) {
+        self.finish_reaction(
+            &info.profile,
+            &info.workspace,
+            &info.channel,
+            &info.msg_ts,
+            FAIL,
+        )
+        .await;
+        if info.silent {
+            return;
+        }
         let workspace = self.creds.host().slack.workspaces.get(&info.workspace);
         let text = workspace
             .and_then(|ws| ws.failure_notice.as_deref())

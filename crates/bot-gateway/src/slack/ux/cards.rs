@@ -18,12 +18,14 @@ const STEPS: [&str; 4] = [
     "Sending",
 ];
 
-fn elapsed_label(secs: u64) -> String {
-    if secs >= 60 {
-        format!("{}m {}s", secs / 60, secs % 60)
+fn elapsed_label(secs: u64, copy: &Copy) -> String {
+    let (minutes, seconds) = ((secs / 60).to_string(), (secs % 60).to_string());
+    let text = if secs >= 60 {
+        "{minutes}m {seconds}s"
     } else {
-        format!("{secs}s")
-    }
+        "{seconds}s"
+    };
+    copy.fill(text, &[("minutes", &minutes), ("seconds", &seconds)])
 }
 
 fn stepper(step: usize, stopped: bool, copy: &Copy) -> String {
@@ -54,7 +56,7 @@ pub(super) fn stop_card_blocks(
     copy: &Copy,
 ) -> (Vec<Value>, String) {
     let bar = stepper(step, stopped, copy);
-    let time = elapsed_label(elapsed_s);
+    let time = elapsed_label(elapsed_s, copy);
     let state = copy.fill(
         "{doing} · {time} elapsed",
         &[("doing", doing), ("time", &time)],

@@ -354,8 +354,10 @@ impl SlackGateway {
             if !matched.snapshot.members.contains_key(&principal) {
                 return true;
             }
-            if let ChannelVerdict::Refused(reason) = self.check_channel(install, &msg.channel).await
-            {
+            let Some(verdict) = self.check_channel(install, &msg.channel).await else {
+                return false;
+            };
+            if let ChannelVerdict::Refused(reason) = verdict {
                 if reason == EXTERNAL_SHARED || reason == NOT_CHANNEL {
                     tracing::debug!(
                         workspace = %install.alias,

@@ -234,7 +234,7 @@ async fn a_stop_word_cancels_every_unfinished_request_of_the_caller_and_starts_n
     assert_eq!(cancelled(&rig), runs[1..]);
     assert_eq!(
         texts(&rig),
-        ["🛑 Stopped. Anything already done stays done."]
+        ["🛑 Stopped. Anything already done stays done.\n• two\n• three"]
     );
     assert_eq!(accepted_runs(&rig).len(), 3, "a stop word is not a request");
 

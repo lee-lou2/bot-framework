@@ -183,6 +183,20 @@ async fn an_unmentioned_reply_shows_nothing_but_a_stop_word_still_reaches_it() {
 }
 
 #[tokio::test]
+async fn a_failed_unmentioned_reply_gets_a_mark_and_no_words() {
+    let rig = thread_rig().await;
+    let reply = post_frame("E1", ("T1", "C1"), "U1", "50.1", Some("50.0"), "and B?");
+    rig.slack.push(reply).await;
+    assert!(rig.slack.until(|s| s.acks().contains(&"E1".into())).await);
+    let run = rig.store.inner.accepted()[0].run.clone();
+    rig.store.set_progress(&run, RunState::Dead);
+    let marked = |s: &FakeSlack| marks(s, "reactions.add", "50.1") == ["x"];
+    assert!(rig.slack.until(marked).await);
+    settle().await;
+    assert!(rig.slack.calls("chat.postMessage").is_empty());
+}
+
+#[tokio::test]
 async fn an_unmentioned_reply_completes_a_call_and_the_first_half_ends_without_a_word() {
     let rig = thread_rig().await;
     let half = thread_mention_frame("E1", "C1", "U1", "50.1", "50.0", "<@UBOT> refund rules");
@@ -246,8 +260,10 @@ async fn a_stop_word_beside_the_thread_stops_the_request_in_it_and_says_so_there
     let notices = rig.slack.calls("chat.postMessage");
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].body["thread_ts"], "71.1");
-    let text = notices[0].body["text"].as_str().unwrap();
-    assert!(text.starts_with("🛑 Stopped."), "{text}");
+    assert_eq!(
+        notices[0].body["text"],
+        "🛑 Stopped. Anything already done stays done.\n• compare the plans"
+    );
 }
 
 /// The same post as Slack sends it for a mention in a channel: `app_mention` and `message`.

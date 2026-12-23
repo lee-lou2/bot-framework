@@ -278,7 +278,12 @@ impl SlackGateway {
         let images = if pictures.is_empty() {
             Images::default()
         } else {
-            let room = room.saturating_sub(MAX_SURROUNDINGS_BYTES.min(room / 2));
+            let around = if limit == 0 {
+                0
+            } else {
+                MAX_SURROUNDINGS_BYTES.min(room / 2)
+            };
+            let room = room - around;
             timeout_at(deadline, self.load_images(&token, &pictures, room))
                 .await
                 .unwrap_or_default()

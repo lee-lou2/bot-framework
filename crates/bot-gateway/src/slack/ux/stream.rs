@@ -17,7 +17,10 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
+
+const MAX_DELETE_WAIT: Duration = Duration::from_secs(60);
 
 struct OpenStream {
     run: RunId,
@@ -420,10 +423,22 @@ impl SlackUx {
             log_passive_failure("chat.stopStream", &stop_raw);
         }
         let del_body = json!({"channel": channel, "ts": open.ts});
-        let del_raw = self
+        let deleted = self
             .creds
             .call_passive("chat.delete", &token, Body::Json(&del_body))
             .await;
-        log_passive_failure("chat.delete", &del_raw);
+        // Nothing else would ever take the progress line away, but the answer must not wait for it.
+        if let Raw::RateLimited(wait) = deleted {
+            let creds = self.creds.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(wait.min(MAX_DELETE_WAIT)).await;
+                let again = creds
+                    .call_passive("chat.delete", &token, Body::Json(&del_body))
+                    .await;
+                log_passive_failure("chat.delete", &again);
+            });
+            return;
+        }
+        log_passive_failure("chat.delete", &deleted);
     }
 }

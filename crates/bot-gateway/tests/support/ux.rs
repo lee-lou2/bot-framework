@@ -207,7 +207,10 @@ impl RunAdmin for FakeAdmin {
                 let request = OpenRequest {
                     run: item.run.clone(),
                     principal: item.key.principal.clone(),
-                    text: item.body.clone(),
+                    text: serde_json::from_str::<Value>(&item.body).unwrap()["text"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
                 };
                 (kind == "direct" || item.conversation == here, request)
             })

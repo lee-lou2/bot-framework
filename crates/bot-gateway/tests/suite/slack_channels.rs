@@ -1,6 +1,6 @@
 //! Slack workspace-wide `channels: true` (`all_channels: true`) ingress, precedence, Slack Connect blocking, delivery, and DM card tests.
 use crate::delivery_support::{self, channel, posts, settled};
-use crate::support::{default_secrets, personal, rig_with};
+use crate::support::{default_secrets, personal, rig_with, settle};
 use bot_core::{
     cards::{CardJob, CardKey, CardSource, LABEL_RECIPIENT},
     command::JsonPayload,
@@ -14,7 +14,7 @@ use bot_gateway::{
     testing::{
         cards::MemoryCards,
         ports::outgoing,
-        slack::{Scripted, mention_frame, post_frame},
+        slack::{FakeSlack, Scripted, mention_frame, post_frame},
         *,
     },
 };
@@ -238,6 +238,24 @@ async fn slack_connect_and_unverified_channels_fail_closed_at_intake() {
         rig.store.accepted().is_empty(),
         "no Slack Connect or unverified channel may be admitted"
     );
+
+    // No answer is no verdict: the event stays unacknowledged until a redelivery finds out.
+    let busy = Scripted::Raw {
+        status: 429,
+        retry_after: Some(1),
+        body: String::new(),
+    };
+    rig.slack.script("conversations.info", busy);
+    let lookups = rig.slack.calls("conversations.info").len();
+    let call = mention_frame("E8", "T1", "C502", "U1", "1700000008.000100", "<@UBOT> hi");
+    rig.slack.push(call.clone()).await;
+    let asked = |s: &FakeSlack| s.calls("conversations.info").len() > lookups;
+    assert!(rig.slack.until(asked).await);
+    settle().await;
+    assert!(!rig.slack.acks().contains(&"E8".into()));
+    rig.slack.push(call).await;
+    assert!(rig.slack.until(|s| s.acks().contains(&"E8".into())).await);
+    assert_eq!(rig.store.accepted().len(), 1);
 }
 
 #[tokio::test]

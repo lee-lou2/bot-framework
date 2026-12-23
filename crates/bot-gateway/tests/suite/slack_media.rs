@@ -2,7 +2,10 @@
 use crate::support::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use bot_core::media::extract_webhook_images;
-use bot_gateway::{host::HostConfig, testing::slack::Scripted};
+use bot_gateway::{
+    host::HostConfig,
+    testing::slack::{Scripted, mention_frame},
+};
 use serde_json::{Value, json};
 
 const PNG_1X1_B64: &str =
@@ -454,4 +457,25 @@ async fn paginated_thread_id_only_stub_and_unreadable_dimensions_are_handled_saf
     }
     assert_eq!(rig.slack.calls("conversations.replies").len(), 2);
     assert_eq!(rig.slack.calls("files.info").len(), 1);
+}
+
+#[tokio::test]
+async fn the_whole_body_limit_is_for_pictures_when_no_surroundings_are_asked_for() {
+    let rig = rig_with(
+        vec![personal()],
+        default_secrets(),
+        host_with_body_bytes(64 * 1024),
+        |_| {},
+    )
+    .await;
+    assert!(rig.slack.connected().await);
+    let picture = [png_1x1(), vec![0; 34_000]].concat();
+    let url = rig.slack.serve_file("a.png", "image/png", picture);
+    let files = json!([{"id": "F1", "mimetype": "image/png", "url_private": url}]);
+    let mut call = mention_frame("E1", "T1", "C1", "U1", "500.1", "<@UBOT> what is this?");
+    call["payload"]["event"]["files"] = files;
+    rig.slack.push(call).await;
+    assert!(rig.slack.until(|s| s.acks().len() == 1).await);
+    let body: Value = serde_json::from_str(&rig.store.accepted()[0].body).unwrap();
+    assert_eq!(body["images"].as_array().unwrap().len(), 1);
 }

@@ -8,7 +8,7 @@ use bot_gateway::{
     reply::ReplyBody,
     testing::{
         ports::outgoing,
-        slack::{Scripted, dm_frame, mention_frame},
+        slack::{FakeSlack, Scripted, dm_frame, mention_frame},
     },
 };
 use serde_json::json;
@@ -580,6 +580,12 @@ async fn a_slow_direct_request_shows_a_message_that_goes_away_before_the_answer(
             thread: None,
         },
     );
+    let busy = Scripted::Raw {
+        status: 429,
+        retry_after: Some(1),
+        body: String::new(),
+    };
+    rig.slack.script("chat.delete", busy);
     let (sender, profile) = (rig.gateway.sender(), personal().build());
     sender.send(&profile, &item, &body).await;
     rig.store.set_progress(&run, RunState::Succeeded);
@@ -588,4 +594,6 @@ async fn a_slow_direct_request_shows_a_message_that_goes_away_before_the_answer(
     let of = |method: &str| calls.iter().rposition(|c| c.method == method).unwrap();
     assert!(of("chat.delete") < of("chat.postMessage"));
     assert_eq!(rig.slack.calls("chat.postMessage").len(), 2);
+    let again = |s: &FakeSlack| s.calls("chat.delete").len() == 2;
+    assert!(rig.slack.until(again).await, "Slack was busy at first");
 }

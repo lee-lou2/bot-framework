@@ -5,7 +5,7 @@ use super::{api::Raw, creds::Credentials, send::Target};
 use crate::{
     bounded::Bounded,
     slack::ux::LOST_NOTICE,
-    stop::{NOT_YOURS, STOPPED, can_stop},
+    stop::{NOT_YOURS, can_stop, stopped_notice},
 };
 use bot_core::{
     id::{PrincipalId, ProfileId, RunId},
@@ -197,8 +197,9 @@ impl TelegramUx {
             Ok(_) | Err(_) => return StopWord::Pass,
         };
         open.retain(|request| can_stop(Some(snapshot), &call.principal, &request.principal));
-        let mut notice = if open.is_empty() { NOT_YOURS } else { TOO_LATE };
-        for OpenRequest { run, .. } in open {
+        let otherwise = if open.is_empty() { NOT_YOURS } else { TOO_LATE };
+        let mut stopped = Vec::new();
+        for OpenRequest { run, text, .. } in open {
             let cancel = self.admin.cancel(
                 call.profile.clone(),
                 run.clone(),
@@ -217,10 +218,16 @@ impl TelegramUx {
             let now = self.runs.progress(call.profile.clone(), run).await;
             let state = now.ok().flatten().map(|progress| progress.state);
             if !matches!(state, Some(RunState::Succeeded | RunState::Dead)) {
-                notice = STOPPED;
+                stopped.push(text);
             }
         }
-        self.say(call, self.creds.host().copy.say(notice)).await;
+        let copy = &self.creds.host().copy;
+        let notice = match stopped.len() {
+            0 => copy.say(otherwise).to_owned(),
+            1 => stopped_notice(copy, &[]),
+            _ => stopped_notice(copy, &stopped),
+        };
+        self.say(call, &notice).await;
         StopWord::Handled
     }
 

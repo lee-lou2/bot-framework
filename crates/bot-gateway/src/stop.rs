@@ -1,8 +1,22 @@
 //! Stop words and who may stop a running task, shared by the chat gateways.
-use bot_core::{id::PrincipalId, profile::Snapshot};
+use crate::copy::Copy;
+use bot_core::{id::PrincipalId, profile::Snapshot, text::preview};
 
 pub(crate) const STOPPED: &str = "🛑 Stopped. Anything already done stays done.";
 pub(crate) const NOT_YOURS: &str = "Only the person who asked or an admin can stop this task.";
+
+const NAMED_CHARS: usize = 60;
+
+/// Names what was stopped, for whoever cannot tell from where they said so.
+pub(crate) fn stopped_notice(copy: &Copy, requests: &[String]) -> String {
+    let mut notice = copy.say(STOPPED).to_owned();
+    for request in requests {
+        let line = request.split_whitespace().collect::<Vec<_>>().join(" ");
+        notice.push_str("\n• ");
+        notice.push_str(&preview(&line, NAMED_CHARS));
+    }
+    notice
+}
 
 /// Footer Slack adds under messages an app sends for a person.
 const AUTO_SEND_NOTICE: &str = "Sent automatically";

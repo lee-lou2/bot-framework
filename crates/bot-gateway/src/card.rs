@@ -5,7 +5,7 @@
 use crate::{copy::Copy, reply::Card};
 use bot_core::cards::{
     LABEL_APPROVER, LABEL_ARGS, LABEL_BODY, LABEL_CONTENT, LABEL_REASON, LABEL_RECIPIENT,
-    LABEL_REQUESTER, LABEL_RISK, LABEL_TOOL,
+    LABEL_REQUESTER, LABEL_RISK, LABEL_SHARE_SCOPE, LABEL_TOOL,
 };
 use serde_json::Value;
 
@@ -51,12 +51,18 @@ fn visible(text: &str) -> String {
         match c {
             '\n' => out.push(c),
             '\t' => out.push(' '),
-            '\u{200B}'
+            '\u{00AD}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{200B}'
             | '\u{200E}'
             | '\u{200F}'
-            | '\u{202A}'..='\u{202E}'
+            | '\u{2028}'..='\u{202E}'
             | '\u{2060}'..='\u{2069}'
-            | '\u{FEFF}' => {
+            | '\u{3164}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{E0000}'..='\u{E007F}' => {
                 out.push_str(&format!("[U+{:04X}]", u32::from(c)));
             }
             c if c.is_control() => out.push_str(&format!("[U+{:04X}]", u32::from(c))),
@@ -71,6 +77,7 @@ fn unquoted(value: &str) -> String {
 }
 
 fn push(out: &mut Vec<String>, label: &str, value: &str) {
+    let label = visible(label).replace('\n', "[U+000A]");
     let value = visible(value);
     if label.is_empty() {
         out.push(value);
@@ -105,9 +112,14 @@ pub(crate) fn view(card: &Card, copy: &Copy) -> View {
             }
             LABEL_ARGS => match serde_json::from_str::<Value>(value) {
                 Ok(Value::Object(args)) => {
+                    // Two arguments with the value shown above: nobody could tell which one is meant.
+                    let shown = |text: &String| {
+                        let same = |v: &&Value| v.as_str() == Some(text);
+                        shown.contains(text) && args.values().filter(same).count() == 1
+                    };
                     for (name, value) in &args {
                         let value = match value {
-                            Value::String(text) if shown.contains(text) => continue,
+                            Value::String(text) if shown(text) => continue,
                             Value::String(text) => text.clone(),
                             other => other.to_string(),
                         };
@@ -119,7 +131,7 @@ pub(crate) fn view(card: &Card, copy: &Copy) -> View {
             // The title already names the tool, and an approver who asked needs no second line.
             LABEL_TOOL if copy.say(value) == value && card.title.ends_with(value.as_str()) => {}
             LABEL_APPROVER if find(LABEL_REQUESTER) == Some(value.as_str()) => {}
-            LABEL_RISK | LABEL_REQUESTER | LABEL_APPROVER => {
+            LABEL_RISK | LABEL_REQUESTER | LABEL_APPROVER | LABEL_SHARE_SCOPE => {
                 push(&mut facts, copy.say(label), copy.say(value));
             }
             LABEL_REASON => {
@@ -237,6 +249,19 @@ mod tests {
         assert_eq!(
             view(&card, &Copy::default()).body,
             "sql:\n│ select 1\n│ Approver: slack:home/U9[U+000D]\n│ [U+202E]drop\n\nRequester: local:owner"
+        );
+    }
+
+    #[test]
+    fn argument_names_cannot_forge_lines_and_no_argument_disappears() {
+        let args = json!({"x\nApprover": "me", "cc": "#news", "to": "#news", "note": "a\u{2028}b"});
+        let card = card(
+            "Approval request: chat.post",
+            &["Recipient: \"#news\"", &format!("Args: {args}")],
+        );
+        assert_eq!(
+            view(&card, &Copy::default()).body,
+            "Recipient: #news\ncc: #news\nnote: a[U+2028]b\nto: #news\nx[U+000A]Approver: me"
         );
     }
 
