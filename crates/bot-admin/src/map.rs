@@ -1,7 +1,7 @@
 //! Pure, deterministic profile-snapshot-to-topology-map builder exposing names, counts, and edges without instructions or secrets.
 
 use bot_core::{
-    id::{AgentId, ProfileId},
+    id::{AgentId, PrincipalId, ProfileId},
     profile::{
         Adapter, Agent, Builtin, Destination, Snapshot, Tool, Trigger, TriggerSource, TriggerTarget,
     },
@@ -457,13 +457,22 @@ fn set(v: &BTreeSet<String>) -> Vec<&String> {
     v.iter().collect()
 }
 
+/// A member whose feature levels change what their roles give carries the resulting `scopes`.
+fn member(s: &Snapshot, id: &PrincipalId, roles: &BTreeSet<String>) -> Value {
+    let mut entry = json!({"identity": id.0, "roles": set(roles)});
+    if s.levels.contains_key(id) {
+        entry["scopes"] = json!(bot_core::scope::role_scopes(s, id).unwrap_or_default());
+    }
+    entry
+}
+
 pub fn access(s: &Snapshot) -> Value {
     let roots: Vec<&str> = s.roots().into_iter().map(|id| id.0.as_str()).collect();
     json!({
         "revision": short(&s.revision.0), "policy_revision": short(&s.policy_revision.0),
         "timezone": s.timezone, "model": s.model, "roots": roots,
         "roles": s.roles.iter().map(|(k, v)| (k.clone(), set(v))).collect::<BTreeMap<_, _>>(),
-        "members": s.members.iter().map(|(k, v)| json!({"identity": k.0, "roles": set(v)})).collect::<Vec<_>>(),
+        "members": s.members.iter().map(|(k, v)| member(s, k, v)).collect::<Vec<_>>(),
         "policy": {
             "scopes": set(&s.policy.scopes), "approve": set(&s.policy.approve),
             "agents": s.policy.agents.iter().map(|(k, v)| (k.0.clone(), set(v))).collect::<BTreeMap<_, _>>(),

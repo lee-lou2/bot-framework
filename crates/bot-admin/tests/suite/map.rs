@@ -6,7 +6,8 @@ use bot_admin::{
     map::{self, Kind, Rel},
 };
 use bot_core::{
-    id::ProfileId,
+    access::{Feature, Level},
+    id::{PrincipalId, ProfileId},
     profile::{Builtin, Document, Snapshot},
     state::Risk,
 };
@@ -213,6 +214,38 @@ fn instruction_text_documents_and_secret_values_never_reach_the_map() {
     ] {
         assert!(!all.contains(banned), "{banned}");
     }
+}
+
+#[test]
+fn a_member_with_feature_levels_shows_the_scopes_they_really_hold() {
+    let mut s = personal();
+    let who = PrincipalId("local:owner".into());
+    s.features = [(
+        "agenda".to_owned(),
+        Feature {
+            title: "Agenda".into(),
+            read: ["calendar.read".to_owned()].into(),
+            write: ["calendar.delete".to_owned()].into(),
+        },
+    )]
+    .into();
+    let access = map::access(&s);
+    let plain = |access: &serde_json::Value| {
+        access["members"]
+            .as_array()
+            .and_then(|m| m.iter().find(|m| m["identity"] == "local:owner"))
+            .cloned()
+            .expect("the owner")
+    };
+    assert!(plain(&access).get("scopes").is_none(), "roles say it all");
+    s.levels = [(who, [("agenda".to_owned(), Level::Read)].into())].into();
+    let scopes = plain(&map::access(&s))["scopes"].clone();
+    assert!(
+        scopes.as_array().is_some_and(|list| {
+            list.iter().any(|x| x == "calendar.read") && !list.iter().any(|x| x == "calendar.delete")
+        }),
+        "{scopes}"
+    );
 }
 
 #[tokio::test]
