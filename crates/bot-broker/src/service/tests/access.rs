@@ -519,3 +519,28 @@ fn an_interrupted_change_waits_for_an_operator() {
     assert!(is_held(&got), "{got:?}");
     assert!(rig.desk.writes().is_empty());
 }
+
+#[test]
+fn asking_for_what_someone_has_is_an_answer_not_a_failure() {
+    let rig = Rig::new(&[]);
+    let args = r#"{"person":"telegram:2","features":{"browser":"read"}}"#;
+    let reply = done(rig.owner("c1", ACCESS_GRANT_TOOL, args));
+    assert!(reply.contains(r#""unchanged":true"#), "{reply}");
+    assert!(reply.contains(r#""ok":true"#), "{reply}");
+    assert!(rig.desk.writes().is_empty());
+}
+
+#[test]
+fn a_refused_change_cannot_consume_an_approval_opened_for_another() {
+    let rig = Rig::new(&[]);
+    rig.desk.knock("telegram:9", "Nine");
+    let args = r#"{"person":"Nine","role":"member"}"#;
+    let nonce = awaiting(rig.owner("c1", ACCESS_GRANT_TOOL, args));
+    rig.decide(&nonce, "local:owner").unwrap();
+    // The name now points at two people, so the approved call can no longer say who was meant.
+    rig.desk.knock("telegram:8", "Nine");
+    let got = rig.owner("c1", ACCESS_GRANT_TOOL, args);
+    assert!(matches!(got, Err(Error::Denied)), "{got:?}");
+    assert!(rig.desk.writes().is_empty());
+    assert!(rig.audited("call.deny", "access_changed"));
+}

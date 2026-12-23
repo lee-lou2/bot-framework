@@ -242,7 +242,8 @@ fn a_member_with_feature_levels_shows_the_scopes_they_really_hold() {
     let scopes = plain(&map::access(&s))["scopes"].clone();
     assert!(
         scopes.as_array().is_some_and(|list| {
-            list.iter().any(|x| x == "calendar.read") && !list.iter().any(|x| x == "calendar.delete")
+            list.iter().any(|x| x == "calendar.read")
+                && !list.iter().any(|x| x == "calendar.delete")
         }),
         "{scopes}"
     );

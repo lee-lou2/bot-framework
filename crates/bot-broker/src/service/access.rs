@@ -56,6 +56,9 @@ fn refused(code: &str, message: &str) -> JsonPayload {
 }
 
 fn refusal_payload(refusal: &Refusal, named: bool) -> JsonPayload {
+    if *refusal == Refusal::Unchanged {
+        return payload(json!({"ok": true, "unchanged": true, "note": refusal.message()}));
+    }
     let mut body = json!({"ok": false, "code": refusal.code(), "error": refusal.message()});
     if let Some(found) = refusal.candidates() {
         if named {
@@ -316,6 +319,7 @@ impl BrokerService {
             .map_err(|_| Error::RateLimited)?;
         let data = book.read(&flow.attempt.profile).await?;
 
+        // A read: `policy.approve` never gates it, so no card.
         if flow.tool.0 == ACCESS_LIST_TOOL {
             let now = self
                 .parts
@@ -323,16 +327,19 @@ impl BrokerService {
                 .now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-            let answer = if private_surface(&flow.ctx) {
-                listing(&data, now)
-            } else {
-                refused(
-                    "private_only",
-                    "this names people, so ask in a DM with the bot or from the terminal",
+            let (verdict, answer) = if data.declared.features.is_empty() {
+                (
+                    Refusal::Disabled.code(),
+                    refusal_payload(&Refusal::Disabled, false),
                 )
+            } else if !private_surface(&flow.ctx) {
+                let said = "this names people, so ask in a DM with the bot or from the terminal";
+                ("private_only", refused("private_only", said))
+            } else {
+                ("ok", listing(&data, now))
             };
             return self
-                .answer(&flow, note, pointer, "access.inspect", "ok", answer)
+                .answer(&flow, note, "access.inspect", verdict, answer)
                 .await;
         }
 
@@ -341,16 +348,13 @@ impl BrokerService {
         let planned = match plan_for(&data, action, &ask) {
             Ok(planned) => planned,
             Err(refusal) => {
+                // A card was opened for another change: an answer that changes nothing cannot consume it.
+                if pointer.is_some() {
+                    return self.deny(&flow, "access_changed").await;
+                }
                 let answer = refusal_payload(&refusal, private_surface(&flow.ctx));
                 return self
-                    .answer(
-                        &flow,
-                        note,
-                        pointer,
-                        "access.reject",
-                        refusal.code(),
-                        answer,
-                    )
+                    .answer(&flow, note, "access.reject", refusal.code(), answer)
                     .await;
             }
         };
@@ -461,15 +465,10 @@ impl BrokerService {
         &self,
         flow: &Flow,
         note: &mut Note,
-        pointer: Option<ApprovalId>,
         audit: &str,
         verdict: &str,
         answer: JsonPayload,
     ) -> Result<CallResult, Error> {
-        // A card was opened for another change: it cannot be consumed by an answer that changes nothing.
-        if pointer.is_some() {
-            return self.deny(flow, "access_changed").await;
-        }
         note.risk = Some(Risk::Read);
         self.start_access(flow, Risk::Read, None).await?;
         self.note(

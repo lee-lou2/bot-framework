@@ -190,11 +190,12 @@ fn check_features(
 
 /// A principal as given, else the one person who has that name.
 fn resolve(book: &Book, person: &str) -> Result<PrincipalId, Refusal> {
-    let text = person.trim();
+    // A principal is never looked up as a name, with or without the `@` people put before it.
+    let text = person.trim().trim_start_matches('@').trim();
     if identity_kind(text).is_some() {
         return Ok(PrincipalId(text.to_owned()));
     }
-    let wanted = text.trim_start_matches('@').trim().to_lowercase();
+    let wanted = text.to_lowercase();
     let everyone = candidates(book);
     let found: Vec<&Candidate> = everyone
         .iter()
