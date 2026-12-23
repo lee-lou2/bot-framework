@@ -165,20 +165,11 @@ impl SlackGateway {
         if !valid_request_id(&request) {
             return true;
         }
-        let stripped = strip_mention(&message.text, &install.bot_user);
-        let thread_ts = message
-            .thread_ts
-            .clone()
-            .unwrap_or_else(|| message.ts.clone());
-        if is_stop_phrase(&stripped) {
+        let text = strip_mention(&message.text, &install.bot_user);
+        let home = message.thread_ts.as_deref().unwrap_or_default();
+        if is_stop_phrase(&text, &self.ingress.host().slack.stop_words) {
             match self
-                .try_stop_mention(
-                    install,
-                    &routes,
-                    &message.channel,
-                    &thread_ts,
-                    &message.user,
-                )
+                .try_stop_mention(install, &routes, &message.channel, home, &message.user)
                 .await
             {
                 StopMention::Pass => {}
@@ -199,12 +190,14 @@ impl SlackGateway {
                 channel: message.channel,
                 user: message.user,
                 ts: message.ts,
-                raw_thread_ts: message.thread_ts,
-                thread_ts,
+                // A 1:1 chat is one conversation; only replies the user puts in a thread stay in that thread.
+                home: message.thread_ts.clone(),
+                thread_ts: message.thread_ts,
+                text,
                 files: message.files,
-                file_refs: message.file_refs,
+                forwarded: message.forwarded,
                 event_id: message.event_id,
-                body: json!({"text": stripped}),
+                body: json!({}),
                 event: Event::Message,
                 track_ux: true,
             },

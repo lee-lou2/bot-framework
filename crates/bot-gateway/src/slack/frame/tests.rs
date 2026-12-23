@@ -48,7 +48,8 @@ fn a_channel_mention_keeps_its_team_thread_and_files() {
         (m.user.as_str(), m.ts.as_str(), m.thread_ts),
         ("U1", "10.1", None)
     );
-    assert_eq!(m.files, ["F1", "F2"]);
+    let ids: Vec<&str> = m.files.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(ids, ["F1", "F2"]);
     let inside = events(
         r#"{"type":"app_mention","user":"U1","text":"x","ts":"11.1","thread_ts":"10.1","channel":"C1"}"#,
     );
@@ -69,7 +70,7 @@ fn only_plain_human_dms_become_direct_messages() {
     let with_file = events(
         r#"{"type":"message","subtype":"file_share","channel_type":"im","user":"U1","ts":"1.2","channel":"D1","files":[{"id":"F9"}]}"#,
     );
-    assert_eq!(message(parse_socket(&with_file).0).files, ["F9"]);
+    assert_eq!(message(parse_socket(&with_file).0).files[0].id, "F9");
     for ignored in [
         r#"{"type":"message","subtype":"message_changed","channel_type":"im","channel":"D1","user":"U1","ts":"1"}"#,
         r#"{"type":"message","channel_type":"im","user":"U9","bot_id":"B1","text":"x","ts":"1.4","channel":"D1"}"#,

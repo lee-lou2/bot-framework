@@ -2,6 +2,7 @@
 //!
 //! Filled only for bots with `group_context` set. Messages are untrusted text from anyone in the chat and reach the
 //! database solely inside the payload of a request that called the bot.
+use crate::chat::newest_within;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, VecDeque},
@@ -9,11 +10,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub(crate) const MAX_MESSAGE_CHARS: usize = 1_000;
 const MAX_AGE_SECS: u64 = 24 * 60 * 60;
 const MAX_ROOMS: usize = 256;
-/// Total JSON size per request; the newest messages win.
-const MAX_CONTEXT_BYTES: usize = 32 * 1024;
 
 /// `(bot_id, chat_id, forum topic)`; topics never see each other's messages.
 pub(crate) type Room = (u64, i64, Option<u64>);
@@ -75,23 +73,15 @@ impl GroupContext {
     /// Unanswered messages around `message_id`, oldest first, within `budget` bytes of JSON.
     pub(crate) fn around(&self, room: Room, message_id: u64, budget: usize) -> Vec<Value> {
         let oldest = unix_now().saturating_sub(MAX_AGE_SECS);
-        let budget = budget.min(MAX_CONTEXT_BYTES);
-        let mut used = 0usize;
-        let mut items: Vec<Value> = self
+        let messages = self
             .rooms()
             .get(&room)
             .into_iter()
             .flatten()
-            .rev()
             .filter(|m| m.message_id != message_id && m.at >= oldest)
             .map(|m| json!({"name": m.name, "at": m.at, "text": m.text}))
-            .take_while(|item| {
-                used += item.to_string().len() + 1;
-                used <= budget
-            })
             .collect();
-        items.reverse();
-        items
+        newest_within(messages, budget)
     }
 
     /// Forgets a call that was answered and everything before it; the conversation history now holds that exchange.

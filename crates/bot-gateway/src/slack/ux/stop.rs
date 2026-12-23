@@ -116,7 +116,7 @@ impl SlackUx {
         true
     }
 
-    /// Intercepts a stop mention in a thread with an active run and cancels it directly.
+    /// Intercepts a stop mention and cancels every active run of that conversation the actor may stop.
     pub async fn on_stop_mention(
         &self,
         ingress: &Ingress,
@@ -126,12 +126,11 @@ impl SlackUx {
         thread_ts: &str,
         user: &str,
     ) -> StopMention {
-        let Some(active) = self.active_by_thread(channel, thread_ts) else {
+        let mut running = self.active_in_thread(channel, thread_ts);
+        running.retain(|active| active.info.profile == install.profile);
+        let Some(latest) = running.first().cloned() else {
             return StopMention::Pass;
         };
-        if active.info.profile != install.profile {
-            return StopMention::Pass;
-        }
         let Some(actor) = (!user.is_empty())
             .then(|| identity::slack(&install.alias, user))
             .flatten()
@@ -143,11 +142,16 @@ impl SlackUx {
             Err(Error::Unavailable) => return StopMention::Retry,
             Err(_) => return StopMention::Handled,
         }
-        if !can_stop(snapshot, &actor, &active.info.principal) {
-            self.deny_stop(&active, user).await;
+        running.retain(|active| can_stop(snapshot, &actor, &active.info.principal));
+        if running.is_empty() {
+            self.deny_stop(&latest, user).await;
             return StopMention::Handled;
         }
-        if self.confirm_stop(&active, actor).await {
+        let mut settled = true;
+        for active in &running {
+            settled &= self.confirm_stop(active, actor.clone()).await;
+        }
+        if settled {
             StopMention::Handled
         } else {
             StopMention::Retry

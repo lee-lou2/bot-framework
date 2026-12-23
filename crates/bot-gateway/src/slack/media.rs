@@ -2,26 +2,16 @@
 use super::{
     SlackGateway,
     api::{Body, Raw},
-    frame::{FileRef, parse_file_ref, parse_file_refs},
-    socket::Installation,
+    frame::{FileRef, parse_file_ref},
 };
+use crate::chat::Shown;
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use bot_core::media::{ImagePart, MAX_IMAGE_BYTES, MAX_IMAGES_PER_TURN};
-use serde_json::Value;
-use std::{
-    cmp::Ordering,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, time::Duration};
 
 /// Maximum width or height accepted before falling back to Slack-generated thumbnails.
 pub(super) const MAX_IMAGE_PX: u32 = 4000;
-/// Overall budget staying inside Slack Socket Mode's 3-second ack deadline.
-const FETCH_BUDGET: Duration = Duration::from_millis(2400);
 const PER_FILE_TIMEOUT: Duration = Duration::from_millis(1800);
-/// Maximum prior thread messages inspected before the bot's own previous reply.
-const MAX_THREAD_LOOKBACK: usize = 10;
-/// Maximum `conversations.replies` pages traversed for long threads within `FETCH_BUDGET`.
-const MAX_REPLY_PAGES: usize = 5;
 /// JSON framing overhead reserved per serialized `ImagePart` entry in `body.images`.
 const IMAGE_JSON_OVERHEAD: usize = 64;
 
@@ -65,21 +55,21 @@ pub(super) fn is_image_candidate(file: &FileRef) -> bool {
     generic_mime && file.filetype.as_deref().is_some_and(is_direct_filetype)
 }
 
-/// Returns candidate download URLs in preference order: original first when format/size/dimensions qualify, then thumbnails.
-pub(super) fn candidate_urls(file: &FileRef) -> Vec<&str> {
-    let mut urls = Vec::new();
-    let allow_original = !is_thumb_convertible(file)
+/// The original, when its format, size, and dimensions qualify.
+fn original_url(file: &FileRef) -> Option<&str> {
+    let allowed = !is_thumb_convertible(file)
         && file.size.is_none_or(|s| s <= MAX_IMAGE_BYTES as u64)
         && file.original_w.is_none_or(|w| w <= MAX_IMAGE_PX)
         && file.original_h.is_none_or(|h| h <= MAX_IMAGE_PX);
-    if allow_original
-        && let Some(url) = file
-            .url_private_download
-            .as_deref()
-            .or(file.url_private.as_deref())
-    {
-        urls.push(url);
-    }
+    file.url_private_download
+        .as_deref()
+        .or(file.url_private.as_deref())
+        .filter(|_| allowed)
+}
+
+/// Download URLs in preference order: the original, then thumbnails from large to small.
+pub(super) fn candidate_urls(file: &FileRef) -> Vec<&str> {
+    let mut urls: Vec<&str> = original_url(file).into_iter().collect();
     for thumb in &file.thumbs {
         let s = thumb.as_str();
         if !urls.contains(&s) {
@@ -211,265 +201,83 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
-fn parse_ts(ts: &str) -> Option<(u64, u64)> {
-    let (secs, micros) = ts.split_once('.')?;
-    Some((secs.parse().ok()?, micros.parse().ok()?))
-}
-
-fn compare_ts(a: &str, b: &str) -> Ordering {
-    match (parse_ts(a), parse_ts(b)) {
-        (Some(x), Some(y)) => x.cmp(&y),
-        _ => a.cmp(b),
-    }
-}
-
-/// Picks up to `MAX_IMAGES_PER_TURN` recent image files from `current_ts` and preceding unmentioned thread messages
-/// back to the bot's own previous reply (in chronological order).
-pub(super) fn select_thread_images(
-    messages: &[Value],
-    current_ts: &str,
-    bot_user: &str,
-) -> Vec<FileRef> {
-    let mut eligible: Vec<&Value> = messages
-        .iter()
-        .filter(|m| {
-            m["ts"]
-                .as_str()
-                .is_some_and(|ts| compare_ts(ts, current_ts) != Ordering::Greater)
-        })
-        .collect();
-    eligible.sort_by(|a, b| {
-        compare_ts(
-            a["ts"].as_str().unwrap_or_default(),
-            b["ts"].as_str().unwrap_or_default(),
-        )
-    });
-    let mut collected_rev: Vec<FileRef> = Vec::new();
-    let mut prior_checked = 0usize;
-    for msg in eligible.into_iter().rev() {
-        let ts = msg["ts"].as_str().unwrap_or_default();
-        if ts != current_ts {
-            if msg["user"].as_str() == Some(bot_user) || prior_checked >= MAX_THREAD_LOOKBACK {
-                break;
-            }
-            prior_checked += 1;
-        }
-        let mut refs: Vec<FileRef> = parse_file_refs(msg)
-            .into_iter()
-            .filter(is_image_candidate)
-            .collect();
-        refs.reverse();
-        collected_rev.extend(refs);
-        if collected_rev.len() >= MAX_IMAGES_PER_TURN {
-            collected_rev.truncate(MAX_IMAGES_PER_TURN);
-            break;
-        }
-    }
-    collected_rev.reverse();
-    collected_rev
+/// Images ready for the model and how each file was shown, by file ID.
+#[derive(Default)]
+pub(super) struct Images {
+    pub parts: Vec<ImagePart>,
+    pub shown: HashMap<String, Shown>,
 }
 
 impl SlackGateway {
-    /// Best-effort bounded download of Slack image attachments for inline multimodal input.
-    /// Never fails or delays admission past `FETCH_BUDGET`, and trims images to fit `max_body_bytes`.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) async fn resolve_inline_images(
-        &self,
-        install: &Installation,
-        channel: &str,
-        ts: &str,
-        raw_thread_ts: Option<&str>,
-        file_refs: &[FileRef],
-        file_ids: &[String],
-        max_body_bytes: usize,
-        base_body_len: usize,
-    ) -> Vec<ImagePart> {
-        if max_body_bytes <= base_body_len.saturating_add(128) {
-            return Vec::new();
-        }
-        let has_current_files = !file_refs.is_empty() || !file_ids.is_empty();
-        if !has_current_files && raw_thread_ts.is_none() {
-            return Vec::new();
-        }
-        let deadline = Instant::now() + FETCH_BUDGET;
-        let fut = self.resolve_inline_images_inner(
-            install,
-            channel,
-            ts,
-            raw_thread_ts,
-            file_refs,
-            file_ids,
-            max_body_bytes,
-            base_body_len,
-            deadline,
-        );
-        match tokio::time::timeout(FETCH_BUDGET, fut).await {
-            Ok(images) => images,
-            Err(_) => {
-                tracing::warn!(
-                    workspace = %install.alias,
-                    "timed out fetching Slack inline images — admitting message text without images"
-                );
-                Vec::new()
+    /// Files that may be images, completed through `files.info` when the event left out their details.
+    async fn image_files(&self, token: &str, files: &[FileRef]) -> Vec<FileRef> {
+        let asked = files.iter().map(|file| async move {
+            if is_image_candidate(file) && !candidate_urls(file).is_empty() {
+                return Some(file.clone());
             }
-        }
+            let undescribed = file.mimetype.is_none() && file.filetype.is_none();
+            if file.is_external
+                || file.mode.as_deref() == Some("external")
+                || !(undescribed || is_image_candidate(file))
+            {
+                return None;
+            }
+            let form = vec![("file", file.id.clone())];
+            let reply = self
+                .creds
+                .call_passive("files.info", token, Body::Form(form))
+                .await;
+            let Raw::Ok(reply) = reply else {
+                return None;
+            };
+            parse_file_ref(&reply["file"])
+                .filter(|file| is_image_candidate(file) && !candidate_urls(file).is_empty())
+        });
+        futures_util::future::join_all(asked)
+            .await
+            .into_iter()
+            .flatten()
+            .take(MAX_IMAGES_PER_TURN)
+            .collect()
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn resolve_inline_images_inner(
-        &self,
-        install: &Installation,
-        channel: &str,
-        ts: &str,
-        raw_thread_ts: Option<&str>,
-        file_refs: &[FileRef],
-        file_ids: &[String],
-        max_body_bytes: usize,
-        base_body_len: usize,
-        deadline: Instant,
-    ) -> Vec<ImagePart> {
-        let mut candidates: Vec<FileRef> = file_refs
-            .iter()
-            .filter(|f| is_image_candidate(f) && !candidate_urls(f).is_empty())
-            .take(MAX_IMAGES_PER_TURN)
-            .cloned()
-            .collect();
-        // Collect file IDs arriving without URLs/metadata (e.g. minimal event stubs) for `files.info` fallback.
-        let mut metadata_missing_ids: Vec<&str> = file_refs
-            .iter()
-            .filter(|f| {
-                !f.is_external
-                    && f.mode.as_deref() != Some("external")
-                    && candidate_urls(f).is_empty()
-                    && (is_image_candidate(f) || (f.mimetype.is_none() && f.filetype.is_none()))
-            })
-            .map(|f| f.id.as_str())
-            .collect();
-        for id in file_ids {
-            if !file_refs.iter().any(|f| f.id == *id)
-                && !metadata_missing_ids.contains(&id.as_str())
-            {
-                metadata_missing_ids.push(id.as_str());
-            }
-        }
-        let needs_token =
-            !candidates.is_empty() || !metadata_missing_ids.is_empty() || raw_thread_ts.is_some();
-        if !needs_token {
-            return Vec::new();
-        }
-        let Some(token) = self.creds.bot_token(&install.profile, &install.alias).await else {
-            return Vec::new();
-        };
-        if candidates.len() < MAX_IMAGES_PER_TURN && !metadata_missing_ids.is_empty() {
-            for id in metadata_missing_ids
-                .into_iter()
-                .take(MAX_IMAGES_PER_TURN - candidates.len())
-            {
-                if deadline.checked_duration_since(Instant::now()).is_none() {
-                    break;
-                }
-                if let Raw::Ok(reply) = self
-                    .creds
-                    .call_passive(
-                        "files.info",
-                        &token,
-                        Body::Form(vec![("file", id.to_owned())]),
-                    )
-                    .await
-                    && let Some(parsed) = parse_file_ref(&reply["file"])
-                    && is_image_candidate(&parsed)
-                    && !candidate_urls(&parsed).is_empty()
-                {
-                    candidates.push(parsed);
-                }
-            }
-        }
-        if candidates.is_empty()
-            && let Some(root) = raw_thread_ts
-        {
-            // `conversations.replies` returns oldest-first; paginate to reach the tail right before `ts`.
-            let mut all_messages: Vec<Value> = Vec::new();
-            let mut cursor: Option<String> = None;
-            for _ in 0..MAX_REPLY_PAGES {
-                if deadline.checked_duration_since(Instant::now()).is_none() {
-                    break;
-                }
-                let mut form = vec![
-                    ("channel", channel.to_owned()),
-                    ("ts", root.to_owned()),
-                    ("latest", ts.to_owned()),
-                    ("inclusive", "true".to_owned()),
-                    ("limit", "100".to_owned()),
-                ];
-                if let Some(ref c) = cursor {
-                    form.push(("cursor", c.clone()));
-                }
-                let Raw::Ok(reply) = self
-                    .creds
-                    .call_passive("conversations.replies", &token, Body::Form(form))
-                    .await
-                else {
-                    break;
-                };
-                if let Some(page) = reply["messages"].as_array() {
-                    all_messages.extend(page.iter().cloned());
-                }
-                let next = reply["response_metadata"]["next_cursor"]
-                    .as_str()
-                    .filter(|c| !c.is_empty())
-                    .map(str::to_owned);
-                match next {
-                    Some(c) => cursor = Some(c),
-                    None => break,
-                }
-            }
-            if !all_messages.is_empty() {
-                candidates = select_thread_images(&all_messages, ts, &install.bot_user);
-            }
-        }
-        if candidates.is_empty() {
-            return Vec::new();
-        }
-        let mut used_bytes = base_body_len.saturating_add(32);
-        let mut images = Vec::new();
-        for file in candidates.into_iter().take(MAX_IMAGES_PER_TURN) {
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                break;
-            };
-            if remaining.is_zero() {
-                break;
-            }
-            let Some(part) = self
-                .download_image(&token, &file, remaining.min(PER_FILE_TIMEOUT))
-                .await
-            else {
+    /// Downloads up to `MAX_IMAGES_PER_TURN` images side by side and keeps those that fit `room` bytes of JSON.
+    pub(super) async fn load_images(&self, token: &str, files: &[FileRef], room: usize) -> Images {
+        let files = self.image_files(token, files).await;
+        let loaded =
+            futures_util::future::join_all(files.iter().map(|f| self.download_image(token, f)))
+                .await;
+        let (mut images, mut used) = (Images::default(), 0usize);
+        for (file, loaded) in files.iter().zip(loaded) {
+            let Some((part, reduced)) = loaded else {
                 continue;
             };
-            let entry_bytes = part.data.len() + part.media_type.len() + IMAGE_JSON_OVERHEAD;
-            if used_bytes.saturating_add(entry_bytes) > max_body_bytes {
+            let bytes = part.data.len() + part.media_type.len() + IMAGE_JSON_OVERHEAD;
+            if used + bytes > room {
                 tracing::warn!(
-                    workspace = %install.alias,
-                    limit = max_body_bytes,
-                    "omitting Slack inline image exceeding gateway.limits.body_bytes"
+                    room,
+                    "leaving out a Slack image that would exceed gateway.limits.body_bytes"
                 );
-                break;
+                continue;
             }
-            used_bytes += entry_bytes;
-            images.push(part);
+            used += bytes;
+            images.parts.push(part);
+            let shown = Shown {
+                number: images.parts.len(),
+                reduced,
+                original: file.original_w.zip(file.original_h),
+            };
+            images.shown.insert(file.id.clone(), shown);
         }
         images
     }
 
-    async fn download_image(
-        &self,
-        token: &str,
-        file: &FileRef,
-        timeout: Duration,
-    ) -> Option<ImagePart> {
+    /// The best copy that passes every check, and whether it is smaller than the original.
+    async fn download_image(&self, token: &str, file: &FileRef) -> Option<(ImagePart, bool)> {
         for url in candidate_urls(file) {
             let Some(bytes) = self
                 .api
-                .get_file_bytes(url, token, MAX_IMAGE_BYTES, timeout)
+                .get_file_bytes(url, token, MAX_IMAGE_BYTES, PER_FILE_TIMEOUT)
                 .await
             else {
                 continue;
@@ -483,9 +291,8 @@ impl SlackGateway {
             if w == 0 || h == 0 || w > MAX_IMAGE_PX || h > MAX_IMAGE_PX {
                 continue;
             }
-            let encoded = B64.encode(&bytes);
-            if let Ok(part) = ImagePart::validated(mime, &encoded) {
-                return Some(part);
+            if let Ok(part) = ImagePart::validated(mime, &B64.encode(&bytes)) {
+                return Some((part, original_url(file) != Some(url)));
             }
         }
         None

@@ -2,10 +2,11 @@
 use super::{
     SlackGateway,
     channel::{self, ChannelVerdict, EXTERNAL_SHARED, NOT_CHANNEL},
-    frame::{FileRef, Message, Post, Reaction},
+    frame::{FileRef, Forwarded, Message, Post, Reaction},
     handle::mentions_bot,
     human::{Actor, NOT_HUMAN},
     socket::Installation,
+    surroundings::Said,
     ux::{StopMention, TrackedRun, is_stop_phrase},
 };
 use crate::{
@@ -18,6 +19,7 @@ use crate::{
 };
 use bot_core::{
     id::{BindingId, PrincipalId, RequestId},
+    intake::{SURROUNDINGS, SURROUNDINGS_MISSING},
     profile::Adapter,
     slack::{BotThread, SlackEvent, SlackSource, SourceKind},
     state::{Conversation, ConversationKind},
@@ -36,11 +38,16 @@ pub(super) struct SlackAdmission {
     pub channel: String,
     pub user: String,
     pub ts: String,
-    pub raw_thread_ts: Option<String>,
-    pub thread_ts: String,
-    pub files: Vec<String>,
-    pub file_refs: Vec<FileRef>,
+    /// Root of the thread this message replies in.
+    pub thread_ts: Option<String>,
+    /// Thread that holds the conversation and its replies; `None` is the 1:1 channel itself.
+    pub home: Option<String>,
+    /// Slack markup without the bot's own mention.
+    pub text: String,
+    pub files: Vec<FileRef>,
+    pub forwarded: Vec<Forwarded>,
     pub event_id: Option<String>,
+    /// Payload fields besides the text and what surrounds it.
     pub body: Value,
     pub event: Event,
     pub track_ux: bool,
@@ -53,8 +60,8 @@ pub(super) struct ChannelMsg {
     pub text: String,
     pub ts: String,
     pub thread_ts: Option<String>,
-    pub files: Vec<String>,
-    pub file_refs: Vec<FileRef>,
+    pub files: Vec<FileRef>,
+    pub forwarded: Vec<Forwarded>,
     pub event_id: Option<String>,
     pub mention_event: bool,
 }
@@ -69,7 +76,7 @@ impl From<Message> for ChannelMsg {
             ts: message.ts,
             thread_ts: message.thread_ts,
             files: message.files,
-            file_refs: message.file_refs,
+            forwarded: message.forwarded,
             event_id: message.event_id,
             mention_event: true,
         }
@@ -120,30 +127,45 @@ impl SlackGateway {
         stop: &CancellationToken,
     ) -> bool {
         let catch_all = matches!(msg.real, Real::SlackChannels { .. });
-        // Resolve inline images only for registered members of this profile so non-members trigger zero Slack API calls.
-        let is_member = routes.find(&msg.real).is_some_and(|route| {
+        msg.body["text"] = json!(msg.text);
+        let mut attachments = Vec::new();
+        // Look around only for registered members of this profile so non-members trigger zero Slack API calls.
+        if routes.find(&msg.real).is_some_and(|route| {
             route.snapshot.id == install.profile
                 && route.snapshot.members.contains_key(&msg.principal)
-        });
-        if is_member {
-            let base_len = msg.body.to_string().len();
-            let images = self
-                .resolve_inline_images(
-                    install,
-                    &msg.channel,
-                    &msg.ts,
-                    msg.raw_thread_ts.as_deref(),
-                    &msg.file_refs,
-                    &msg.files,
-                    self.ingress.limits().body_bytes,
-                    base_len,
-                )
+        }) {
+            let limits = *self.ingress.limits();
+            let workspace = self.ingress.host().slack.workspaces.get(&install.alias);
+            let said = Said {
+                channel: &msg.channel,
+                user: &msg.user,
+                ts: &msg.ts,
+                thread: msg.thread_ts.as_deref(),
+                direct: msg.kind == ConversationKind::Direct,
+                text: &msg.text,
+                files: &msg.files,
+                forwarded: &msg.forwarded,
+            };
+            let context_messages = workspace.map_or(0, |ws| ws.context_messages);
+            let seen = self
+                .look_around(install, &said, context_messages, limits.body_bytes)
                 .await;
-            if !images.is_empty()
-                && let Some(obj) = msg.body.as_object_mut()
-                && let Ok(val) = serde_json::to_value(&images)
-            {
-                obj.insert("images".to_owned(), val);
+            attachments = seen.file_ids;
+            attachments.truncate(limits.attachments);
+            msg.body["text"] = json!(seen.text);
+            for (key, value) in [
+                ("sender_name", seen.sender_name.map(Value::from)),
+                ("channel_name", seen.channel_name.map(Value::from)),
+                (SURROUNDINGS, seen.surroundings.map(Value::from)),
+                (SURROUNDINGS_MISSING, seen.missing.then(|| json!(true))),
+                (
+                    "images",
+                    (!seen.images.is_empty()).then(|| json!(seen.images)),
+                ),
+            ] {
+                if let Some(value) = value {
+                    msg.body[key] = value;
+                }
             }
         }
         let inbound = Inbound {
@@ -153,10 +175,9 @@ impl SlackGateway {
             conversation: Conversation {
                 kind: msg.kind,
                 id: msg.channel.clone(),
-                thread: Some(msg.thread_ts.clone()),
+                thread: msg.home.clone(),
             },
-            attachments: msg
-                .files
+            attachments: attachments
                 .iter()
                 .map(|id| format!("slack:{}/{id}", install.alias))
                 .collect(),
@@ -168,7 +189,7 @@ impl SlackGateway {
             team: msg.team.clone(),
             channel: msg.channel.clone(),
             ts: msg.ts.clone(),
-            thread_ts: msg.raw_thread_ts,
+            thread_ts: msg.thread_ts,
             event_id: msg.event_id.unwrap_or(msg.request),
             reaction: None,
         };
@@ -186,7 +207,7 @@ impl SlackGateway {
                     workspace: install.alias.clone(),
                     team: msg.team,
                     channel: msg.channel,
-                    thread_ts: msg.thread_ts,
+                    thread_ts: msg.home.unwrap_or_default(),
                     msg_ts: msg.ts,
                     user: msg.user,
                     principal: msg.principal,
@@ -291,9 +312,12 @@ impl SlackGateway {
             return true;
         };
         let mentioned = msg.mention_event || mentions_bot(&msg.text, &install.bot_user);
+        let text = super::handle::strip_mention(&msg.text, &install.bot_user);
         let root = msg.thread_ts.as_deref().filter(|root| *root != msg.ts);
         let pick = if mentioned && matched.events.contains(&SlackEvent::Mention) {
             Pick::Mention
+        } else if speaks_to_others(&text) {
+            return true;
         } else if let (Some(root), true) = (root, matched.events.contains(&SlackEvent::ThreadReply))
         {
             match self
@@ -338,12 +362,11 @@ impl SlackGateway {
                 return true;
             }
         }
-        let text = super::handle::strip_mention(&msg.text, &install.bot_user);
-        let thread_ts = msg.thread_ts.clone().unwrap_or_else(|| msg.ts.clone());
+        let home = msg.thread_ts.clone().unwrap_or_else(|| msg.ts.clone());
         let is_mention = matches!(pick, Pick::Mention);
-        if is_mention && is_stop_phrase(&text) {
+        if is_stop_phrase(&text, &self.ingress.host().slack.stop_words) {
             match self
-                .try_stop_mention(install, &routes, &msg.channel, &thread_ts, &msg.user)
+                .try_stop_mention(install, &routes, &msg.channel, &home, &msg.user)
                 .await
             {
                 StopMention::Pass => {}
@@ -352,11 +375,11 @@ impl SlackGateway {
             }
         }
         let (event, source_kind, body) = match &pick {
-            Pick::Mention => (Event::Message, SourceKind::Message, json!({"text": text})),
+            Pick::Mention => (Event::Message, SourceKind::Message, json!({})),
             Pick::Reply(root) => (
                 Event::ThreadReply,
                 SourceKind::ThreadReply,
-                json!({"text": text, "channel": msg.channel, "ts": msg.ts, "thread_ts": root}),
+                json!({"channel": msg.channel, "ts": msg.ts, "thread_ts": root}),
             ),
         };
         self.admit_slack_message(
@@ -372,10 +395,11 @@ impl SlackGateway {
                 channel: msg.channel,
                 user: msg.user,
                 ts: msg.ts,
-                raw_thread_ts: msg.thread_ts,
-                thread_ts,
+                thread_ts: msg.thread_ts,
+                home: Some(home),
+                text,
                 files: msg.files,
-                file_refs: msg.file_refs,
+                forwarded: msg.forwarded,
                 event_id: msg.event_id,
                 body,
                 event,
@@ -411,7 +435,7 @@ impl SlackGateway {
                 ts: post.ts,
                 thread_ts: post.thread_ts,
                 files: post.files,
-                file_refs: post.file_refs,
+                forwarded: post.forwarded,
                 event_id: post.event_id,
                 mention_event: false,
             },
@@ -524,6 +548,11 @@ impl SlackGateway {
             .await
             .settled()
     }
+}
+
+/// A message that opens by calling a person, a group, or everyone is not a follow-up to the bot.
+fn speaks_to_others(text: &str) -> bool {
+    text.starts_with("<@") || text.starts_with("<!")
 }
 
 fn thread_key(

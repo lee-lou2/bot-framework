@@ -33,7 +33,7 @@ fn bodies(rig: &TelegramRig) -> Vec<Value> {
 
 /// `name: text` of every surrounding message sent along with the request.
 fn context(body: &Value) -> Vec<String> {
-    let items = body["group_context"].as_array().cloned();
+    let items = body["surroundings"].as_array().cloned();
     items
         .unwrap_or_default()
         .iter()
@@ -78,7 +78,7 @@ async fn a_call_brings_the_surrounding_messages_oldest_first_and_only_when_enabl
             "Sam: [Attachment: photo]"
         ]
     );
-    let sent_at = body["group_context"][0]["at"].as_u64().unwrap();
+    let sent_at = body["surroundings"][0]["at"].as_u64().unwrap();
     assert!(now() - sent_at >= 100, "Telegram's own send time");
     assert_eq!(body["text"], "what do you think?");
     let accepted = rig.store.inner.accepted();
@@ -87,7 +87,7 @@ async fn a_call_brings_the_surrounding_messages_oldest_first_and_only_when_enabl
 
     let mut off = TelegramRig::start(json!({})).await;
     off.receive(chatter()).await;
-    assert!(bodies(&off)[0].get("group_context").is_none());
+    assert!(bodies(&off)[0].get("surroundings").is_none());
 }
 
 #[tokio::test]
@@ -201,5 +201,5 @@ async fn direct_messages_never_carry_group_context() {
         accepted[0].conversation,
         format!("direct:{BOT_ID}/{USER_ID}:")
     );
-    assert!(bodies(&rig)[0].get("group_context").is_none());
+    assert!(bodies(&rig)[0].get("surroundings").is_none());
 }

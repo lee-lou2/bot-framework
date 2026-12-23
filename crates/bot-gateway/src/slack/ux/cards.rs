@@ -19,9 +19,17 @@ const STEPS: [&str; 4] = [
 const STOP_NOTE: &str = "If the buttons are not visible, mention me in this thread with \"stop\".";
 const AUTO_SEND_NOTICE: &str = "Sent automatically";
 
-/// Matches only standalone stop commands (ignoring case, whitespace, and punctuation)
+/// Lowercase letters and digits only, so case, spaces, and punctuation do not matter.
+fn fold(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Matches only standalone stop commands (built-in ones and the host's `extra`)
 /// so normal questions containing stop words are not intercepted.
-pub fn is_stop_phrase(text: &str) -> bool {
+pub fn is_stop_phrase(text: &str, extra: &[String]) -> bool {
     const COMMANDS: [&str; 6] = [
         "stop",
         "cancel",
@@ -31,12 +39,9 @@ pub fn is_stop_phrase(text: &str) -> bool {
         "cancelplease",
     ];
     let text = text.split(AUTO_SEND_NOTICE).next().unwrap_or_default();
-    let t: String = text
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect();
-    COMMANDS.contains(&t.as_str())
+    let said = fold(text);
+    !said.is_empty()
+        && (COMMANDS.contains(&said.as_str()) || extra.iter().any(|word| fold(word) == said))
 }
 
 fn elapsed_label(secs: u64) -> String {
@@ -208,16 +213,30 @@ mod tests {
 
     #[test]
     fn stop_phrase_matches_only_exact_commands() {
-        assert!(is_stop_phrase("stop"));
-        assert!(is_stop_phrase("Cancel please"));
-        assert!(is_stop_phrase("STOP!"));
-        assert!(is_stop_phrase("  abort. "));
-        assert!(is_stop_phrase("halt"));
-        assert!(is_stop_phrase("stop please Sent automatically · test"));
-        assert!(!is_stop_phrase("stop this"));
-        assert!(!is_stop_phrase("why is the server stopped"));
-        assert!(!is_stop_phrase("don't stop"));
-        assert!(!is_stop_phrase(""));
+        let extra = ["Halt now".to_owned(), "그만".to_owned()];
+        for text in [
+            "stop",
+            "Cancel please",
+            "STOP!",
+            "  abort. ",
+            "halt",
+            "stop please Sent automatically · test",
+            "halt NOW",
+            "그만!",
+        ] {
+            assert!(is_stop_phrase(text, &extra), "{text}");
+        }
+        for text in [
+            "stop this",
+            "why is the server stopped",
+            "don't stop",
+            "",
+            "그만두면 어때",
+        ] {
+            assert!(!is_stop_phrase(text, &extra), "{text}");
+        }
+        assert!(!is_stop_phrase("그만", &[]));
+        assert!(!is_stop_phrase("", &["!".to_owned()]));
     }
 
     #[test]

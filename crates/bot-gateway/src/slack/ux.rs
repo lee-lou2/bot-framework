@@ -17,6 +17,7 @@ use bot_core::{
     state::RunState,
 };
 use cards::{STOP_ACK, STOP_FINISHED, describe_progress, stop_card_blocks};
+use serde_json::json;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{
@@ -32,6 +33,9 @@ pub(super) const EYES: &str = "eyes";
 const DONE: &str = "white_check_mark";
 const FAIL: &str = "x";
 
+/// Default copy when a run dies; `slack.workspaces.<alias>.failure_notice` replaces it.
+const FAILURE_NOTICE: &str = "Sorry, I couldn't finish that request. Please try again.";
+
 const POLL_EVERY: Duration = Duration::from_millis(750);
 const WATCH_LIMIT: Duration = Duration::from_secs(30 * 60);
 const MAX_SEEN_RUNS: usize = 2048;
@@ -41,6 +45,7 @@ pub struct TrackedRun {
     pub workspace: String,
     pub team: String,
     pub channel: String,
+    /// Thread that receives the reply; empty for a 1:1 conversation outside any thread.
     pub thread_ts: String,
     pub msg_ts: String,
     pub user: String,
@@ -195,17 +200,24 @@ impl SlackUx {
         }
     }
 
+    /// Runs still active in a thread, newest first.
+    pub(super) fn active_in_thread(&self, channel: &str, thread_ts: &str) -> Vec<Arc<ActiveRun>> {
+        let table = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        let stack = table.by_thread.get(&Self::key(channel, thread_ts));
+        stack
+            .into_iter()
+            .flatten()
+            .rev()
+            .filter_map(|id| table.by_run.get(id).cloned())
+            .collect()
+    }
+
     pub(super) fn active_by_thread(
         &self,
         channel: &str,
         thread_ts: &str,
     ) -> Option<Arc<ActiveRun>> {
-        let table = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        let stack = table.by_thread.get(&Self::key(channel, thread_ts))?;
-        stack
-            .iter()
-            .rev()
-            .find_map(|id| table.by_run.get(id).cloned())
+        self.active_in_thread(channel, thread_ts).into_iter().next()
     }
 
     pub(super) fn active_by_run(&self, run_id: &str) -> Option<Arc<ActiveRun>> {
@@ -270,6 +282,10 @@ impl SlackUx {
             self.remove_active(info);
             self.retire_run(&info.channel, &info.thread_ts, &info.run, false)
                 .await;
+            // Too late for progress feedback, but a run that died this fast has told the user nothing yet.
+            if progress.state == RunState::Dead {
+                self.send_failure_notice(info).await;
+            }
             return;
         }
         self.react(
@@ -386,9 +402,32 @@ impl SlackUx {
                     FAIL,
                 )
                 .await;
+                self.send_failure_notice(info).await;
             }
             // Watch deadline or graceful shutdown: run may still be active, so do not react with :x:.
             None | Some(_) => {}
+        }
+    }
+
+    /// Tells the requester that their run died, where they asked.
+    async fn send_failure_notice(&self, info: &TrackedRun) {
+        let workspace = self.creds.host().slack.workspaces.get(&info.workspace);
+        let text = workspace
+            .and_then(|ws| ws.failure_notice.as_deref())
+            .unwrap_or(FAILURE_NOTICE);
+        let blocks = vec![json!({"type": "markdown", "text": text})];
+        let posted = self
+            .post_blocks(
+                &info.profile,
+                &info.workspace,
+                &info.channel,
+                &info.thread_ts,
+                blocks,
+                text,
+            )
+            .await;
+        if posted.is_none() {
+            tracing::warn!(profile = %info.profile.0, run = %info.run.0, "failed to deliver Slack failure notice");
         }
     }
 }

@@ -3,6 +3,7 @@ use super::{
     SlackGateway,
     api::{Body, Raw},
     creds::Credentials,
+    people::channel_name,
     socket::Installation,
 };
 use crate::host::is_slack_id;
@@ -111,7 +112,11 @@ impl SlackGateway {
             )
         };
         match tokio::time::timeout(LOOKUP_LIMIT, lookup).await {
-            Ok(Some(Raw::Ok(reply))) => judge(&reply, channel, &install.team),
+            Ok(Some(Raw::Ok(reply))) => {
+                self.people
+                    .remember(&install.alias, channel, channel_name(&reply));
+                judge(&reply, channel, &install.team)
+            }
             Ok(Some(Raw::Error(code))) if code == "missing_scope" => {
                 ChannelVerdict::Refused(SCOPE_MISSING)
             }

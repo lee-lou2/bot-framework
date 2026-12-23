@@ -12,8 +12,11 @@ pub mod frame;
 mod handle;
 mod human;
 mod media;
+mod people;
 pub mod send;
 pub mod socket;
+mod surroundings;
+mod text;
 pub mod ux;
 
 use crate::ingress::Ingress;
@@ -55,6 +58,7 @@ pub struct SlackGateway {
     secrets: Arc<dyn SecretStore>,
     creds: Arc<Credentials>,
     api: SlackApi,
+    people: people::People,
     /// Evidence store for `thread_reply`; when absent, no thread replies are admitted.
     threads: Option<Arc<dyn BotThreads>>,
     ux: Option<Arc<ux::SlackUx>>,
@@ -82,6 +86,7 @@ impl SlackGateway {
             secrets,
             creds,
             api,
+            people: people::People::default(),
             threads: None,
             ux: None,
             shutdown: CancellationToken::new(),

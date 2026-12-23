@@ -1,4 +1,5 @@
 //! Telegram update parsing for group mentions, sender names, quoted replies, forum topics, and inbound attachments.
+use crate::chat::one_line;
 use bot_core::identity::display_name;
 use serde_json::Value;
 
@@ -178,35 +179,6 @@ fn is_forum_service_reply(reply: &Value) -> bool {
         && reply["caption"].as_str().is_none()
 }
 
-/// Flattens untrusted text to one control-free line of at most `max_chars` characters.
-pub(crate) fn scrub_snippet(raw: &str, max_chars: usize) -> String {
-    let mut out = String::new();
-    let mut prev_ws = false;
-    let mut count = 0usize;
-    for ch in raw.trim().chars() {
-        let mapped = if ch.is_control() || matches!(ch, '\u{85}' | '\u{2028}' | '\u{2029}') {
-            ' '
-        } else {
-            ch
-        };
-        if mapped.is_whitespace() {
-            if prev_ws {
-                continue;
-            }
-            prev_ws = true;
-        } else {
-            prev_ws = false;
-        }
-        if count >= max_chars {
-            out.push('…');
-            break;
-        }
-        out.push(mapped);
-        count += 1;
-    }
-    out.trim().to_owned()
-}
-
 /// Formats untrusted quoted context when the user replied to an earlier message (ignoring forum creation stubs).
 pub(crate) fn reply_context_prefix(message: &Value, bot_id: u64) -> Option<String> {
     let reply = message.get("reply_to_message")?;
@@ -226,7 +198,7 @@ pub(crate) fn reply_context_prefix(message: &Value, bot_id: u64) -> Option<Strin
         .and_then(|q| q["text"].as_str())
         .or_else(|| reply["text"].as_str())
         .or_else(|| reply["caption"].as_str())
-        .map(|s| scrub_snippet(s, MAX_QUOTE_CHARS))
+        .map(|s| one_line(s, MAX_QUOTE_CHARS))
         .filter(|s| !s.is_empty());
     let content = match quoted {
         Some(text) => text,
@@ -284,7 +256,7 @@ pub(crate) fn extract_attachments(
     if let Some(doc) = message.get("document") {
         let name = doc["file_name"]
             .as_str()
-            .map(|s| scrub_snippet(s, 80))
+            .map(|s| one_line(s, 80))
             .filter(|s| !s.is_empty());
         let label = match name {
             Some(name) => format!("document {name}"),

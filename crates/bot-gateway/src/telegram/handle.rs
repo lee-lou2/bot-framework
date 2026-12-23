@@ -6,16 +6,16 @@ use super::{
     api::Raw,
     cards::is_the_card,
     creds::BotCheck,
-    group_context::{Heard, MAX_MESSAGE_CHARS, unix_now},
+    group_context::{Heard, unix_now},
     parse::{
         extract_attachments, forum_topic_id, mentions_bot, negative_i64, positive_u64,
-        replies_to_bot, reply_context_prefix, reply_to_message_id, scrub_snippet, sender_name,
-        strip_bot_mention,
+        replies_to_bot, reply_context_prefix, reply_to_message_id, sender_name, strip_bot_mention,
     },
     render::{parse_callback, resolved_card_text, status_line},
     ux::TrackedRun,
 };
 use crate::{
+    chat::{MAX_MESSAGE_CHARS, one_line},
     entrance::Real,
     identity,
     inbound::{Event, Inbound, valid_request_id},
@@ -25,6 +25,7 @@ use crate::{
 };
 use bot_core::{
     id::{ApprovalId, ProfileId, RequestId},
+    intake::SURROUNDINGS,
     ledger::ApprovalState,
     port::Error,
     state::{Conversation, ConversationKind},
@@ -35,7 +36,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 const RETRY_NOTICE: &str = "Could not process right now — please try clicking again shortly.";
-/// JSON overhead of adding `"group_context":[…]` to a request body.
+/// JSON overhead of adding `"surroundings":[…]` to a request body.
 const CONTEXT_KEY_BYTES: usize = 32;
 
 impl TelegramGateway {
@@ -162,7 +163,7 @@ impl TelegramGateway {
                     message_id,
                     name: name.clone().unwrap_or_else(|| principal.0.clone()),
                     at: message["date"].as_u64().unwrap_or_else(unix_now),
-                    text: scrub_snippet(said, MAX_MESSAGE_CHARS),
+                    text: one_line(said, MAX_MESSAGE_CHARS),
                 },
             );
         }
@@ -211,7 +212,7 @@ impl TelegramGateway {
             let spare = self.ingress.limits().body_bytes.saturating_sub(used);
             let around = self.group_context.around(room, message_id, spare);
             if !around.is_empty() {
-                body["group_context"] = json!(around);
+                body[SURROUNDINGS] = json!(around);
             }
         }
         let inbound = Inbound {

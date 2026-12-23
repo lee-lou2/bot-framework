@@ -124,7 +124,11 @@ fn task_chunk(title: &str, status: &str) -> serde_json::Value {
 
 impl SlackUx {
     /// Records `info.run`'s latest progress status and updates the thread's single stream if this run owns it.
+    /// Slack streams only into threads, so a 1:1 conversation outside a thread keeps just its reactions.
     pub(super) async fn update_status(&self, seq: u64, info: &TrackedRun, status: Option<&str>) {
+        if info.thread_ts.is_empty() {
+            return;
+        }
         let status = status.filter(|s| !s.is_empty()).map(str::to_owned);
         let slot = self.stream_slot(&info.channel, &info.thread_ts);
         let mut guard = slot.lock().await;

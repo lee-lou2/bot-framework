@@ -1,5 +1,4 @@
 use super::*;
-use serde_json::json;
 
 #[test]
 fn candidate_urls_falls_back_to_thumbs_for_oversized_tall_or_heic_images() {
@@ -119,20 +118,4 @@ fn image_dimensions_parses_png_gif_jpeg_and_webp() {
         ),
         None
     );
-}
-
-#[test]
-fn select_thread_images_stops_at_previous_bot_reply_and_keeps_chronological_order() {
-    let messages = vec![
-        json!({"ts": "100.000001", "user": "U1", "files": [{"id": "FOLD", "mimetype": "image/png"}]}),
-        json!({"ts": "100.000002", "user": "UBOT", "text": "done"}),
-        json!({"ts": "100.000003", "user": "U1", "files": [{"id": "F1", "mimetype": "image/png"}]}),
-        json!({"ts": "100.000004", "user": "UOTHERBOT", "text": "other bot reply"}),
-        json!({"ts": "100.000005", "user": "U2", "files": [{"id": "F2", "mimetype": "image/jpeg"}]}),
-        json!({"ts": "100.000006", "user": "U1", "text": "<@UBOT> check"}),
-        json!({"ts": "100.000007", "user": "U1", "files": [{"id": "FFUTURE", "mimetype": "image/png"}]}),
-    ];
-    let picked = select_thread_images(&messages, "100.000006", "UBOT");
-    let ids: Vec<&str> = picked.iter().map(|f| f.id.as_str()).collect();
-    assert_eq!(ids, vec!["F1", "F2"]);
 }
