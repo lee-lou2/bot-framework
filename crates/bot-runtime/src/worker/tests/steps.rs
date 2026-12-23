@@ -423,10 +423,11 @@ async fn previous_turns_of_the_conversation_reach_the_model() {
         Turn {
             from: Some(PrincipalId("local:owner".into())),
             text: "What did I do yesterday?".into(),
+            ..Turn::default()
         },
         Turn {
-            from: None,
             text: "Went for a walk.".into(),
+            ..Turn::default()
         },
     ];
     assert_eq!(r.worker.execute(agent_run("r1")).await, Outcome::Succeeded);

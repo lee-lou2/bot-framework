@@ -37,6 +37,7 @@ mod evidence;
 mod finish;
 mod grants;
 mod handover;
+mod intake;
 mod memory;
 mod memory_auto;
 mod memory_ops;

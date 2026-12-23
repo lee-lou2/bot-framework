@@ -55,7 +55,9 @@ fn every_turn_appears_once_in_order_with_its_role_label_inside_one_user_message(
     ]);
     let history = [Turn {
         from: Some(PrincipalId("local:owner".into())),
+        at: Some(now()),
         text: "server history".into(),
+        ..Turn::default()
     }];
     let out = build(&snap, &run, &history, &[]);
     assert_eq!(out.conversation.len(), 1);

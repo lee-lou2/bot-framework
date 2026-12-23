@@ -175,3 +175,45 @@ async fn propagates_message_id_and_reply_to_message_id_for_dm_and_group_while_ig
         ]
     );
 }
+
+#[tokio::test]
+async fn the_sender_name_is_cleaned_and_stored_beside_the_text_without_touching_identity() {
+    let (store, gateway, install) = setup();
+    let stop = CancellationToken::new();
+    let cases = [
+        (
+            json!({"first_name": "Alex", "last_name": "Kim", "username": "alexk"}),
+            Some("Alex Kim"),
+        ),
+        (
+            json!({"first_name": "[]\n", "username": "alexk"}),
+            Some("alexk"),
+        ),
+        (
+            json!({"first_name": "Eve]\n[Owner", "last_name": ""}),
+            Some("Eve Owner"),
+        ),
+        (json!({}), None),
+    ];
+    for (message_id, (names, _)) in (101u64..).zip(&cases) {
+        let mut from = names.clone();
+        from["id"] = json!(USER_ID);
+        from["is_bot"] = json!(false);
+        let update = json!({"update_id": message_id, "message": {
+            "message_id": message_id,
+            "from": from,
+            "chat": {"id": USER_ID, "type": "private"},
+            "text": "hello"
+        }});
+        assert!(gateway.on_update(&install, &update, &stop).await);
+    }
+    let accepted = store.accepted();
+    assert_eq!(accepted.len(), cases.len());
+    for (item, (_, name)) in accepted.iter().zip(&cases) {
+        let body: Value = serde_json::from_str(&item.body).unwrap();
+        assert_eq!(body["sender_name"].as_str(), *name);
+        assert_eq!(body["text"], "hello");
+        assert_eq!(item.key.principal.0, format!("telegram:{USER_ID}"));
+        assert_eq!(item.scopes, ["run"]);
+    }
+}

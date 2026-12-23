@@ -482,3 +482,41 @@ fn telegram_dm_and_group_render_message_id_and_reply_to_message_id_when_present(
     let child_out = build(&snap, &child, &[], &[]);
     assert!(child_out.system.contains(expected), "{}", child_out.system);
 }
+
+#[test]
+fn a_telegram_requester_name_is_quoted_and_marked_unverified_next_to_the_principal() {
+    let mut snap = snapshot();
+    for (binding, source, kind, chat) in [
+        (
+            "tg-dm",
+            Adapter::TelegramDm { bot: "ops".into() },
+            ConversationKind::Direct,
+            "42",
+        ),
+        (
+            "tg-groups",
+            Adapter::TelegramGroups { bot: "ops".into() },
+            ConversationKind::Channel,
+            "-100999",
+        ),
+    ] {
+        with_binding(&mut snap, binding, source);
+        let mut run = run_context("main", &FULL, "ping");
+        run.principal = PrincipalId("telegram:42".into());
+        run.binding = BindingId(binding.into());
+        run.conversation = Conversation {
+            kind,
+            id: format!("100200/{chat}"),
+            thread: None,
+        };
+        let unnamed = build(&snap, &run, &[], &[]);
+        assert!(!unnamed.system.contains("requester_name"));
+
+        run.intake.sender_name = Some(r#"Alex "Al" Kim"#.into());
+        let named = build(&snap, &run, &[], &[]);
+        let expected = "- requester: telegram:42\n\
+                        - requester_name: \"Alex \\\"Al\\\" Kim\" (self-chosen, unverified)\n\
+                        - format: ";
+        assert!(named.system.contains(expected), "{}", named.system);
+    }
+}

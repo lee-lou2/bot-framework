@@ -184,6 +184,7 @@ const FULL: [&str; 3] = ["run", "calendar.read", "calendar.delete"];
 
 mod builtin;
 mod chat;
+mod history;
 mod request;
 
 #[test]
@@ -343,6 +344,7 @@ fn history_becomes_messages_and_old_turns_are_dropped_first() {
     let turn = |from: Option<&str>, text: &str| Turn {
         from: from.map(|p| PrincipalId(p.into())),
         text: text.into(),
+        ..Turn::default()
     };
     let history = [
         turn(Some("local:owner"), "hello"),
@@ -523,10 +525,11 @@ fn oversized_korean_reply_clips_cleanly_without_orphaning_preceding_user_turn() 
         Turn {
             from: Some(PrincipalId("local:owner".into())),
             text: user_big,
+            ..Turn::default()
         },
         Turn {
-            from: None,
             text: reply_big,
+            ..Turn::default()
         },
     ];
     let out = build(&snap, &run, &history, &[]);

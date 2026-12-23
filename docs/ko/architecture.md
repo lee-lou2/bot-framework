@@ -63,6 +63,8 @@ VM CLI 모드(`claude-cli`, `codex-cli`, `agy-cli`)에서 워커는 공유 앵�
 
 워커는 프로바이더 KV 캐시가 턴 사이에 유지되도록 정적 섹션(에이전트 지침, 스킬 본문, `knowledge/knowledge.yaml` 활성 시 `GUIDE.md` 기반 `## Knowledge Guide`, `inline_cached` 컬렉션 또는 일반 `knowledge/*.md` 정적 문서 기반 `## Knowledge`, `tool_exposure` 지연 모드 시 `## Deferred Tools`)을 앞에 두고 요청별 동적 섹션(호스트가 인증한 `## Request Context` — 채널·기원, 대화·스레드·메시지 식별자, HTTP 경로 또는 API 모델, 요청자, 첨부 참조, 위임된 자식에게 자동 상속 — 과 일반·선언형 지식 실행 모두에서 항상 출력되는 `## Current Time` 기준 시각 프레이밍)을 뒤에 배치해 읽기 전용 `/bot/AGENTS.md`로 조합합니다(`claude-cli`는 `--append-system-prompt-file /bot/AGENTS.md`로, `codex-cli`와 `agy-cli`는 `/bot`에서 자동 로드하며 `agy-cli`는 24 KB 규칙 제한을 넘기지 않도록 필요 시 도구 스키마를 stdin으로 넘깁니다). 회상된 메모리는 구성원이 편집할 수 있으므로 출처 태그를 붙여 신뢰된 시스템 지침이 아닌 사용자 입력으로 주입합니다.
 
+대화 이력(최대 20회 실행, 64 KiB)의 이전 사용자 메시지에는 프로필 시간대 기준 `[이름 · MM-DD HH:MM]` 표시를 붙여 누가 얼마나 전에 말했는지 모델이 알 수 있게 합니다. 시각은 모든 채널에서 호스트가 접수한 시각이고, 이름은 Telegram에서만 오며 본인이 정한 값이므로 인증된 `requester` 옆에 `requester_name`(미검증 표시)으로도 보여 줍니다. 에이전트의 답에는 표시를 붙이지 않으며, OpenAI 호환 API 실행은 호출자가 보낸 턴만 사용합니다.
+
 | CLI 러너 | 모델 릴레이 경로 | 도구 릴레이 및 인증 | 복구 및 재개 |
 |---|---|---|---|
 | `claude-cli` | `POST /v1/messages` (`Anthropic`, `ANTHROPIC_BASE_URL` / `ANTHROPIC_API_KEY`) | `/work/mcp.claude.json`(`Bearer ${RELAY_TOKEN}`)으로 `POST /mcp` 호출; `_meta["claudecode/toolUseId"]` 매칭. | 감사된 JSONL 세션 추적 + 브로커 회상 도구 출력으로 `--resume`. |

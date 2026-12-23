@@ -8,7 +8,7 @@ use super::{
     creds::BotCheck,
     parse::{
         extract_attachments, forum_topic_id, mentions_bot, negative_i64, positive_u64,
-        replies_to_bot, reply_context_prefix, reply_to_message_id, strip_bot_mention,
+        replies_to_bot, reply_context_prefix, reply_to_message_id, sender_name, strip_bot_mention,
     },
     render::{parse_callback, resolved_card_text, status_line},
     ux::TrackedRun,
@@ -171,6 +171,9 @@ impl TelegramGateway {
         });
         if let Some(reply_id) = reply_to_message_id(message) {
             body["reply_to_message_id"] = json!(reply_id.to_string());
+        }
+        if let Some(name) = sender_name(from) {
+            body["sender_name"] = json!(name);
         }
         let inbound = Inbound {
             real,

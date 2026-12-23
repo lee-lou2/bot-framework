@@ -202,9 +202,13 @@ pub struct Beat {
 }
 
 /// Prior conversation turn; `from: None` denotes an agent reply.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Turn {
     pub from: Option<PrincipalId>,
+    /// Self-chosen, unverified display name of `from` (see `identity::display_name`).
+    pub name: Option<String>,
+    /// When the request was accepted; `None` for agent replies.
+    pub at: Option<SystemTime>,
     pub text: String,
 }
 

@@ -147,6 +147,7 @@ async fn an_api_root_uses_only_the_callers_turns_and_never_the_server_history() 
     lock(&r.runs.state).history = vec![Turn {
         from: Some(PrincipalId("local:owner".into())),
         text: "server history turn".into(),
+        ..Turn::default()
     }];
     let ctx = api_root(
         "r1",

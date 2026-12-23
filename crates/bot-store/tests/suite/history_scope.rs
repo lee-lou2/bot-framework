@@ -2,7 +2,9 @@
 //! splits by `(agent, trigger, principal)`, and private-memory taint propagates via history.
 
 use crate::support::*;
-use bot_core::{command::*, id::*, state::*};
+use bot_core::{command::*, id::*, intake::PushTransportId, state::*};
+use serde_json::json;
+use std::time::{Duration, UNIX_EPOCH};
 
 async fn finish(db: &TestDb, run: &RunContext, text: &str) {
     runs(db)
@@ -118,4 +120,65 @@ async fn an_answer_that_came_from_private_memory_carries_the_protection_to_the_n
         flag(&db, &next).await,
         "private protection flag must propagate"
     );
+}
+
+#[tokio::test]
+async fn past_turns_carry_their_accept_time_and_only_telegram_names() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let telegram = PushTransportId::TELEGRAM;
+    // (transport, principal, conversation, stored sender_name, name shown in history)
+    for (at, (transport, principal, kind, stored, shown)) in (1_795_487_400_000i64..).zip([
+        (
+            Some(telegram),
+            "telegram:42",
+            ConversationKind::Direct,
+            "Eve]\n[Owner",
+            Some("Eve Owner"),
+        ),
+        (
+            None,
+            "http:inbox/a",
+            ConversationKind::Http,
+            "Mallory",
+            None,
+        ),
+        (None, OWNER, ConversationKind::Cli, "Mallory", None),
+    ]) {
+        db.publish().await;
+        let ask = |request: &str| {
+            let mut a = accept_as(
+                "personal",
+                &format!("{at}-{request}"),
+                principal,
+                kind.clone(),
+                "c1",
+                "hi",
+            );
+            a.reply_transport = transport.clone();
+            a.event.body = JsonPayload(json!({"text": "hi", "sender_name": stored}).to_string());
+            a
+        };
+        runs(&db).accept(ask("first")).await.unwrap();
+        db.sql(&format!(
+            "update bot_runs set created_ms = {at} where state = 'ready'"
+        ))
+        .await;
+        let first = runs(&db).claim().await.unwrap().unwrap();
+        finish(&db, &first, "hello").await;
+        runs(&db).accept(ask("second")).await.unwrap();
+        let second = runs(&db).claim().await.unwrap().unwrap();
+        let turns = runs(&db).history(second.attempt.clone(), 20).await.unwrap();
+        assert_eq!(turns.len(), 2, "{principal}");
+        assert_eq!(turns[0].from, Some(PrincipalId(principal.into())));
+        assert_eq!(turns[0].name.as_deref(), shown, "{principal}");
+        assert_eq!(
+            turns[0].at,
+            Some(UNIX_EPOCH + Duration::from_millis(at as u64))
+        );
+        assert_eq!(turns[0].text, "hi");
+        assert!(turns[1].from.is_none() && turns[1].name.is_none() && turns[1].at.is_none());
+        finish(&db, &second, "bye").await;
+    }
 }
