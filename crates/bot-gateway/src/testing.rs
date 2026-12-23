@@ -2,6 +2,7 @@
 pub mod api;
 pub mod cards;
 pub mod catalog;
+mod features;
 pub mod ports;
 pub mod slack;
 
@@ -83,18 +84,6 @@ impl Fixture {
             Binding {
                 agent: AgentId(agent.into()),
                 source,
-            },
-        );
-        self
-    }
-
-    pub fn feature(mut self, id: &str, read: &[&str]) -> Self {
-        self.snapshot.features.insert(
-            id.into(),
-            bot_core::access::Feature {
-                title: id.into(),
-                read: read.iter().map(|s| (*s).to_owned()).collect(),
-                write: Default::default(),
             },
         );
         self

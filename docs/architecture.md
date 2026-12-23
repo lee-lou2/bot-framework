@@ -55,6 +55,8 @@ Start all four roles together on one host with `bot serve --role all`, or split 
 - **Broker:** Single authorization, approval, and audit gate (`Broker::call`). Launches local MCP servers in `srt` or connects directly to host-registered remote Streamable HTTP servers ([MCP Tools](plugins.md)). Also proxies upstream model calls for VM-hosted CLIs.
 - **Store & Admin:** `bot-store` persists intake, queues, memory, approvals, receipts, and outbox rows in PostgreSQL. `bot-admin` serves the axum Admin UI/API scoped to caller permissions and exports OTLP traces/logs (linking request, child, attempt, and tool IDs) plus Sentry-compatible issues without affecting ledger durability if collectors fail.
 
+Every role reads profiles through one catalog that lays the database's access rows over snapshots declaring [`features`](profile-spec.md#features-access-changed-from-chat); activation, profile bundles, grants, and static schedules use the profile as written.
+
 The eight core concepts — **profile** (isolation unit), **agent** (role folder), **skill** (instructions + tools), **gateway** (ingress/egress), **trigger** (activation condition), **run** (unit of work), **broker** (tool gate), and **effect** (external write) — plus crate-specific code names are mapped in the [Glossary](glossary.md).
 
 ### How VM-Hosted Model CLIs Connect to the Broker

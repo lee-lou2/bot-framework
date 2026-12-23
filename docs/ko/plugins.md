@@ -103,7 +103,7 @@ bot mcp sync <skill-dir-under-BOT_PROFILES>
 
 ## 모델에 노출되는 내장 도구
 
-프레임워크 예약 도구 ID 20개(`delegate`, `tool.search`, `knowledge.search`, `knowledge.read`, `math.eval`, `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`, `schedule.deliver`, `request.stop`, `skill.inspect`, `skill.create`, `skill.update`, `skill.delete`, `mcp.add`, `mcp.remove`)는 `tools.yaml`에 선언할 수 없습니다.
+프레임워크 예약 도구 ID 23개(`delegate`, `tool.search`, `knowledge.search`, `knowledge.read`, `math.eval`, `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`, `schedule.deliver`, `request.stop`, `skill.inspect`, `skill.create`, `skill.update`, `skill.delete`, `mcp.add`, `mcp.remove`, `access.list`, `access.grant`, `access.revoke`)는 `tools.yaml`에 선언할 수 없습니다.
 
 - `anthropic-api`, `openai-api`, `openai-responses`, `gemini-api` 및 VM CLI 러너는 에이전트 스코프 상한 내에 있을 때 `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`, `math.eval`을 노출하며, `run`만 있으면 되는 `request.stop`도 노출합니다. 직계 자식이 있는 에이전트에는 `delegate`(`{"agent":"main/research","instruction":"Summarize today's agenda"}`)를, 지연 도구 탐색(`tool_exposure: deferred` 또는 16개 초과 `auto`)이 활성화된 경우 `tool.search`를, 프로필 또는 에이전트의 `knowledge/knowledge.yaml`이 검색 가능한 컬렉션(`indexed_graph`, `decision_tree`, `synced_source`)을 선언한 경우 `knowledge.search`/`knowledge.read`를 추가로 노출합니다. `schedule.deliver`는 호스트가 전달 초안 승인용으로 내부 사용합니다.
 
@@ -127,6 +127,20 @@ bot mcp sync <skill-dir-under-BOT_PROFILES>
 - 관리 변경은 원자적으로 처리됩니다. 검증, 설치, DB 오류가 발생하면 디스크 수정이 롤백됩니다. 성공 시 기존 `bot_grants`를 유지한 채 새 번들과 활성 리비전을 커밋하고 재시작 없이 프로세스 내 레지스트리·러너·샌드박스·결정 게이트를 핫 리로드합니다.
 - 비밀 값(`secret_value`, `secret_values`)은 `Redactor`에 등록되고 SOPS(`sops set`) 또는 키체인(`bot/<profile>/<name>`)에 즉시 캐시 플러시와 함께 암호화 저장되며, 평문 파일이나 승인 카드에는 절대 기록되지 않습니다. `BOT_SECRETS=env`에서는 런타임 비밀 쓰기가 거부되므로(`secret_store_failed`), `BOT_SECRET__<PROFILE>__<NAME>`을 미리 설정하고 `secret_value`/`secret_values`를 생략하거나 `sops:<file>` / `keychain`을 사용해야 합니다.
 - 브로커는 모든 내장 도구 호출마다 고정 리비전과 현재 권한을 검사합니다. `memory.share`는 소유자가 자신의 DM이나 `bot chat`에서 정확한 본문을 승인해야 합니다. `memory.search`는 턴 시작 회상과 동일한 가시성 및 `private_memory_read` 오염 규칙으로 하이브리드(임베딩 + 어휘) 회상을 수행하며, `query`를 빼거나 비우면 볼 수 있는 기억을 최신순으로 최대 50건 나열하고 더 오래된 것이 있으면 `more`를 붙입니다. `memory.save`(1:1 DM/CLI 비공개 전용, 소유자당 활성 500건 상한, 정확/근접 중복 자동 생략, 선택적 `kind: "core"|"fact"` 및 본인 비공개 항목에 대한 비파괴 `supersedes`)는 `policy.approve`에 `memory.save`가 포함된 경우에만 소유자 승인을 요구하며(승인 통과 후에만 임베딩 계산), 스코프가 허용된 경우 런타임이 간결한 `## Memory` 지침을 주입해 모델이 장기 사실을 능동적으로 저장하도록 돕고, 결과에는 비슷한 본인 비공개 기억을 최대 3개(`similar`: ID, 저장 날짜, 앞 120자, `memory.search`와 같은 순위) 함께 주어 낡은 것을 지우거나 대체할 수 있게 하며, `host.json`의 `memory_judge`를 설정하면 1:1 DM/CLI 사용자 턴의 저장·갱신·삭제 판단까지 자동화할 수 있습니다. `memory.forget`은 1:1 DM/CLI에서 본인 소유 기억 1건을 소프트 삭제합니다(그 기억의 모든 판에서 본문과 임베딩 컬럼을 비우며, `policy.approve`에 `memory.forget`이 포함되면 소유자 승인을 요구). 확정된 거부는 호출 ID 기준으로 결정적으로 재생됩니다([reliability.md](reliability.md)).
+
+### 권한 도구
+
+[`features`](profile-spec.md#기능-대화에서-바꾸는-권한)가 있는 프로필에서 해당 스코프(`access.list`, `access.grant`, `access.revoke`)를 가진 슈퍼관리자에게는 다음 도구도 노출됩니다.
+
+| 도구 | 등급 | 동작 |
+|---|---|---|
+| `access.list` | `read` | 기능, 사람의 역할·출처·기능별 수준, 최근 두드림(멤버가 아니라 거절된 사람). DM이나 터미널에서만 됩니다. |
+| `access.grant` | `irreversible` | `{person, name?, role?, features?: {<id>: "read"\|"write"}}`. `person`은 주체이거나 저장된(또는 마지막으로 두드린) 이름 그대로입니다. 새 사람은 슈퍼관리자가 갖지 않은 역할이 하나뿐이 아니면 `role`이 필요합니다. |
+| `access.revoke` | `write` | `{person, features?: {<id>: "none"\|"read"}}`. 낮추기만 하며 `policy.approve`에 없으면 승인 카드 없이 바로 적용됩니다. `features`를 빼면 데이터베이스로 더한 사람은 삭제되고 프로필의 사람은 차단됩니다. |
+
+- **승인:** 주기 카드에는 주체, 이름, 역할, 수준이 바뀌는 모든 기능이 보입니다. 아무도 요청하지 않은 변화(역할 변경, 남아 있던 수준)도 포함합니다. 클릭할 때나 실행할 때 결과가 달라지게 되었으면 새 카드를 다시 요청합니다.
+- **누가 쓸 수 있나:** 사람이 메시지로 시작한 실행에서만 됩니다. 예약, 깨우기, 웹훅, API 요청에서는 안 됩니다. 슈퍼관리자는 대상이 될 수 없고 서비스·API 주체는 사람이 아닙니다.
+- **불분명한 이름**은 아무것도 바꾸지 않으며, DM이나 터미널에서는 후보와 그 주체를 답합니다.
 
 ### 예약과 후속 깨우기(Wake)
 

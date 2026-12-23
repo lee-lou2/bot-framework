@@ -103,7 +103,7 @@ Tools performing multiple external writes declare `effects: true` to record step
 
 ## Built-In Tools Exposed to Models
 
-All 20 framework-reserved tool IDs (`delegate`, `tool.search`, `knowledge.search`, `knowledge.read`, `math.eval`, `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`, `schedule.deliver`, `request.stop`, `skill.inspect`, `skill.create`, `skill.update`, `skill.delete`, `mcp.add`, `mcp.remove`) cannot be declared in `tools.yaml`.
+All 23 framework-reserved tool IDs (`delegate`, `tool.search`, `knowledge.search`, `knowledge.read`, `math.eval`, `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`, `schedule.deliver`, `request.stop`, `skill.inspect`, `skill.create`, `skill.update`, `skill.delete`, `mcp.add`, `mcp.remove`, `access.list`, `access.grant`, `access.revoke`) cannot be declared in `tools.yaml`.
 
 - `anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`, and VM CLI runners expose `memory.share`, `memory.search`, `memory.save`, `memory.forget`, `schedule.create`, `schedule.list`, `schedule.cancel`, and `math.eval` when within the agent's scope cap, plus `request.stop` (which `run` covers) and `delegate` (`{"agent":"main/research","instruction":"Summarize today's agenda"}`) for agents with direct children, `tool.search` when deferred tool discovery (`tool_exposure: deferred` or `auto` with >16 skill tools) is active, and `knowledge.search`/`knowledge.read` when a profile or agent `knowledge/knowledge.yaml` configures searchable collections (`indexed_graph`, `decision_tree`, or `synced_source`). The host uses `schedule.deliver` internally for delivery-draft approval.
 
@@ -127,6 +127,20 @@ All 20 framework-reserved tool IDs (`delegate`, `tool.search`, `knowledge.search
 - Management mutations are atomic: any validation, install, or DB failure rolls back disk edits. Success commits the new bundle and active revision while preserving existing `bot_grants`, then hot-reloads the in-process registry, runners, sandboxes, and decision gate with no restart.
 - Secret values (`secret_value`, `secret_values`) are registered with `Redactor`, stored encrypted in SOPS (`sops set`) or keychain (`bot/<profile>/<name>`) with immediate cache flush, and never written to plaintext files or approval cards. Under `BOT_SECRETS=env`, runtime secret writes are rejected (`secret_store_failed`): pre-set `BOT_SECRET__<PROFILE>__<NAME>` and omit `secret_value`/`secret_values`, or use `sops:<file>` / `keychain`.
 - The broker checks pinned and current permissions on every built-in call. `memory.share` requires the owner to approve the exact body from their DM or `bot chat`. `memory.search` runs hybrid (embedding + lexical) recall under the same visibility and `private_memory_read` taint rules as turn-start recall; without `query` (or with a blank one) it lists visible entries newest first, up to 50, adding `more` when older ones exist. `memory.save` (private, 1:1 DM/CLI only, 500 active entries per owner, automatic exact/near-duplicate skipping, optional `kind: "core"|"fact"` and non-destructive `supersedes` on owner-owned private entries) requires owner approval only when `policy.approve` lists `memory.save` (computing embeddings only after approval passes); when `memory.save` is in scope, the runtime injects concise `## Memory` guidance so models save durable facts proactively, its result also lists up to three similar private notes (`similar`: ID, saved date, first 120 characters, ranked like `memory.search`) so a stale one can be forgotten or superseded, and `host.json` `memory_judge` can additionally automate save/supersede/forget decisions on 1:1 DM/CLI user turns. `memory.forget` soft-deletes one owner-visible memory in 1:1 DM/CLI (wiping body and embedding columns of every version of it, and requiring owner approval when `policy.approve` lists `memory.forget`). Confirmed rejections replay deterministically by call ID ([reliability.md](reliability.md)).
+
+### Access Tools
+
+For a profile with [`features`](profile-spec.md#features-access-changed-from-chat), super admins holding the matching scopes (`access.list`, `access.grant`, `access.revoke`) also get:
+
+| Tool | Class | Behavior |
+|---|---|---|
+| `access.list` | `read` | Features, people with roles, origin, and level per feature, and recent knocks (people turned away for not being members). Only in a DM or the terminal. |
+| `access.grant` | `irreversible` | `{person, name?, role?, features?: {<id>: "read"\|"write"}}`. `person` is a principal or a name exactly as stored or as it last knocked. A new person needs `role` unless only one role is not held by super admins. |
+| `access.revoke` | `write` | `{person, features?: {<id>: "none"\|"read"}}`. Only lowers, at once, without a card unless `policy.approve` lists it. Without `features`, an added person is removed and a profile person blocked. |
+
+- **Approval:** the grant card shows the principal, name, role, and every feature whose standing changes, including changes nobody asked for (a role change, or a level left from before). If the change would now be worked out differently, at the click or at execution, a new card is asked for.
+- **Who may:** only in runs a person started with a message, never schedules, wakes, webhooks, or API requests. Super admins cannot be targets, and service or API principals are not people.
+- **Unclear names** change nothing; in a DM or the terminal the answer lists candidates with their principals.
 
 ### Schedules and Follow-Up Wakes
 

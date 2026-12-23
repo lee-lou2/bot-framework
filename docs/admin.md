@@ -128,7 +128,7 @@ Holds occur when an external write's outcome cannot be confirmed. Multi-step too
 | Runs | All | Searchable, state-filterable run list and detail pane (lineage, compact facts grid, tool calls, effects, child runs, trace links), plus operator resume/cancel controls. |
 | Pre-approvals | Operator | Filterable status (`All`/`Active`/`Paused`), UTC daily usage meter, and emergency pause/resume controls ([Pre-Approvals UI](#pre-approvals-ui)). |
 | Structure | Operator | Dual-mode view switching between a searchable **Directory** of profiles, agents, channels, triggers, skills, tools, scopes, and secrets and an interactive pan/zoom **Graph** map with shared-resource (`needs`) edges and slide-out inspector. |
-| Access | Operator | Searchable, section-filterable view of roles, members, policy caps, tool risk/approval/scopes/secret names, and external-egress tools. |
+| Access | Operator | Searchable, section-filterable view of roles, members, policy caps, tool risk/approval/scopes/secret names, and external-egress tools. Members whose database feature levels change what their roles give show the scopes those leave them. |
 | Audit | Operator | Searchable, verdict-filterable hash-chained log and **Verify chain** action. |
 | Status | Operator | Balanced per-profile run queues, queue wait age, pending approvals, holds, and compact observability exporter health. |
 

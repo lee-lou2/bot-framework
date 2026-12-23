@@ -212,7 +212,7 @@ pub const ACCESS_GRANT: ModelTool = ModelTool {
     class: Risk::Irreversible,
     external: false,
     super_admin: true,
-    description: "Super-admin only. Give a person access: add them or change their role, and set feature levels (read or write). `person` is a principal such as telegram:123 or slack:<workspace>/U…, or a name exactly as stored or listed; an unclear name returns candidates and changes nothing. A new person needs `role` unless only one can be given. The owner approves a card showing the person and every new level before anything changes.",
+    description: "Super-admin only. Give a person access: add them or change their role, and set feature levels (read or write). `person` is a principal as access.list shows it (such as telegram:123), or a name exactly as stored or listed; an unclear name returns candidates and changes nothing. A new person needs `role` unless only one can be given. The owner approves a card showing the person and every new level before anything changes.",
     schema: r#"{"additionalProperties":false,"properties":{"features":{"additionalProperties":{"enum":["read","write"],"type":"string"},"type":"object"},"name":{"maxLength":64,"minLength":1,"type":"string"},"person":{"maxLength":128,"minLength":1,"type":"string"},"role":{"maxLength":63,"minLength":1,"type":"string"}},"required":["person"],"type":"object"}"#,
 };
 pub const ACCESS_GRANT_TOOL: &str = ACCESS_GRANT.id;
