@@ -133,10 +133,10 @@ pub struct IntakeMeta {
     /// Replied-to Telegram message ID (`message.reply_to_message.message_id`, excluding forum creation stubs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to_message_id: Option<String>,
-    /// Self-chosen display name of the Slack or Telegram sender: unverified, for prompts only.
+    /// Self-chosen display name of the sender in a chat: unverified, for prompts only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender_name: Option<String>,
-    /// Slack channel name, which members can change: unverified, for prompts only.
+    /// Name of the chat channel, which members can change: unverified, for prompts only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_name: Option<String>,
     /// A final answer of exactly `<quiet>` posts nothing.

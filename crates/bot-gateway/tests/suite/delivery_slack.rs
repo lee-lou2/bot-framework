@@ -418,7 +418,7 @@ async fn the_top_level_text_carries_the_whole_body_and_the_approval_it_asks_for(
 
     // Oversized card appends an admin UI approval notice after the full body.
     let rig = fresh().await;
-    let lines = crate::delivery::lines_of(&"\n".repeat(14_000));
+    let lines = crate::support::lines_of(&"\n".repeat(14_000));
     let long = json!({"nonce": "n2", "title": "Large change", "lines": lines});
     to_channel(&rig, 1, json!({"text": body, "approval": long}));
     rig.deliverer.tick().await.unwrap();

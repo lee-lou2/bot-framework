@@ -53,17 +53,6 @@ async fn dm_replies_use_the_dm_channel_and_broadcast_mentions_are_neutralised() 
     assert_eq!(body["text"], "&lt;!channel> hello");
 }
 
-/// Card lines for one quoted value, wrapped the way the broker wraps them.
-pub fn lines_of(content: &str) -> Vec<String> {
-    let quoted: Vec<char> = json!(content).to_string().chars().collect();
-    let mut lines: Vec<String> = quoted
-        .chunks(480)
-        .map(|chunk| format!("  {}", chunk.iter().collect::<String>()))
-        .collect();
-    lines[0] = format!("Content: {}", lines[0].trim_start());
-    lines
-}
-
 #[tokio::test]
 async fn approval_cards_carry_buttons_and_a_card_that_would_be_cut_does_not() {
     let rig = rig().await;
@@ -83,8 +72,7 @@ async fn approval_cards_carry_buttons_and_a_card_that_would_be_cut_does_not() {
     assert!(buttons.iter().all(|b| b["value"] == "n-1"));
 
     // Oversized cards omit action buttons and direct approvers to the admin UI.
-    let long =
-        json!({"nonce": "n-2", "title": "Large change", "lines": lines_of(&"\n".repeat(14_000))});
+    let long = json!({"nonce": "n-2", "title": "Large change", "lines": crate::support::lines_of(&"\n".repeat(14_000))});
     to_channel(&rig, 2, json!({"approval": long}));
     rig.deliverer.tick().await.unwrap();
     let second = &posts(&rig)[1].body;
