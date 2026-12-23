@@ -46,15 +46,46 @@ async fn a_full_page_with_no_progress_moves_on_to_the_next_page_and_rests_at_the
     );
     s.tick_users().await.unwrap();
     assert!(users.asked.lock().unwrap()[2].is_none());
-    let users = FakeUsers::new(now, vec![one("a")]);
+}
+
+#[tokio::test]
+async fn a_replaced_set_pauses_dispatch_only_until_it_is_current_again() {
+    let now = utc(2026, 11, 24, 10, 0);
+    let waiting = due(Timing::At(utc(2026, 11, 24, 9, 0)), utc(2026, 11, 24, 8, 0));
+    let users = FakeUsers::new(now, vec![waiting]);
     *users.due_error.lock().unwrap() = Some(Error::Stale);
     let s = scheduler(&users, Some(snapshot(&["local:owner"], true)), 2);
     assert!(matches!(s.tick_users().await, Err(Error::Stale)));
-    let (_keep, shutdown) = tokio::sync::watch::channel(false);
-    tokio::time::timeout(Duration::from_secs(2), s.run(shutdown))
+    let (stop, shutdown) = tokio::sync::watch::channel(false);
+    let running = tokio::spawn(async move { s.run(shutdown).await });
+    let asked = |users: &FakeUsers| users.asked.lock().unwrap().len();
+    let seen = asked(&users);
+    let until = |done: Box<dyn Fn() -> bool + Send>| async move {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !done() {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
         .await
-        .expect("stale active set must stop the scheduler loop");
+    };
+    let polled = users.clone();
+    until(Box::new(move || {
+        polled.asked.lock().unwrap().len() >= seen + 3
+    }))
+    .await
+    .expect("a stale set must keep being re-checked");
+    assert!(!running.is_finished());
     assert!(users.advanced.lock().unwrap().is_empty());
+    *users.due_error.lock().unwrap() = None;
+    let polled = users.clone();
+    until(Box::new(move || !polled.advanced.lock().unwrap().is_empty()))
+        .await
+        .expect("dispatch must resume once the set is current");
+    stop.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), running)
+        .await
+        .expect("shutdown must still end the loop")
+        .unwrap();
 }
 
 fn held_and_free() -> (Vec<DueSchedule>, DueSchedule) {

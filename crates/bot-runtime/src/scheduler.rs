@@ -38,6 +38,9 @@ pub struct Tick {
 
 type SegmentKey = (String, String, String, i64);
 
+/// This handle's active set is not the published one.
+struct Replaced;
+
 #[derive(Clone)]
 pub struct Scheduler {
     deps: Arc<SchedulerDeps>,
@@ -149,37 +152,26 @@ impl Scheduler {
         Ok(tick)
     }
 
+    /// Ticks until shutdown. A `Stale` set only pauses dispatch: a live skill or MCP edit commits its revision an
+    /// instant before this handle sees it, and a set that another process replaced simply never becomes current again.
     pub async fn run(&self, mut shutdown: watch::Receiver<bool>) {
+        let mut paused = false;
         loop {
             if *shutdown.borrow() {
                 break;
             }
-            let wait = match self.tick().await {
-                Ok(tick) if tick.backlog => Duration::ZERO,
-                Ok(_) => self.cfg.interval,
-                Err(Error::Stale) => {
-                    tracing::warn!(code = "scheduler_stale", "scheduler stopped: replaced set");
-                    break;
+            let wait = match self.pass().await {
+                Ok(wait) => {
+                    if std::mem::take(&mut paused) {
+                        tracing::info!("scheduler resumed");
+                    }
+                    wait
                 }
-                Err(_) => {
-                    tracing::warn!(code = "snapshot_unavailable", "scheduler tick failed");
+                Err(Replaced) => {
+                    if !std::mem::replace(&mut paused, true) {
+                        tracing::warn!(code = "scheduler_stale", "scheduler paused: replaced set");
+                    }
                     self.cfg.interval
-                }
-            };
-            // User schedules tick independently so trouble in one path does not stall the other.
-            let wait = match self.tick_users().await {
-                Ok(tick) if tick.backlog => Duration::ZERO,
-                Ok(_) => wait,
-                Err(Error::Stale) => {
-                    tracing::warn!(code = "scheduler_stale", "scheduler stopped: replaced set");
-                    break;
-                }
-                Err(_) => {
-                    tracing::warn!(
-                        code = "user_schedules_unavailable",
-                        "scheduler user tick failed"
-                    );
-                    wait.min(self.cfg.interval)
                 }
             };
             tokio::select! {
@@ -189,6 +181,32 @@ impl Scheduler {
                     }
                 }
                 () = tokio::time::sleep(wait) => {}
+            }
+        }
+    }
+
+    /// One pass over both paths, returning the pause before the next one.
+    async fn pass(&self) -> Result<Duration, Replaced> {
+        let wait = match self.tick().await {
+            Ok(tick) if tick.backlog => Duration::ZERO,
+            Ok(_) => self.cfg.interval,
+            Err(Error::Stale) => return Err(Replaced),
+            Err(_) => {
+                tracing::warn!(code = "snapshot_unavailable", "scheduler tick failed");
+                self.cfg.interval
+            }
+        };
+        // User schedules tick independently so trouble in one path does not stall the other.
+        match self.tick_users().await {
+            Ok(tick) if tick.backlog => Ok(Duration::ZERO),
+            Ok(_) => Ok(wait),
+            Err(Error::Stale) => Err(Replaced),
+            Err(_) => {
+                tracing::warn!(
+                    code = "user_schedules_unavailable",
+                    "scheduler user tick failed"
+                );
+                Ok(wait.min(self.cfg.interval))
             }
         }
     }
