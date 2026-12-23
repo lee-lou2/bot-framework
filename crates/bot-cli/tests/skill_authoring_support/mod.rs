@@ -26,6 +26,11 @@ pub enum Turn {
         args: Value,
     },
     Reply(String),
+    /// Replies only after `delay`, as a slow model would.
+    Slow {
+        delay: Duration,
+        reply: String,
+    },
 }
 
 pub struct RecordedRequest {
@@ -80,6 +85,11 @@ impl FakeLlm {
 
     pub fn push(&self, turns: impl IntoIterator<Item = Turn>) {
         self.script.lock().unwrap().extend(turns);
+    }
+
+    /// How many requests the model has received and not yet taken.
+    pub fn seen_count(&self) -> usize {
+        self.seen.lock().unwrap().len()
     }
 
     pub fn take_seen(&self) -> Vec<RecordedRequest> {
@@ -152,6 +162,13 @@ async fn handle_llm(
         .unwrap()
         .pop_front()
         .unwrap_or_else(|| Turn::Reply("done".into()));
+    let turn = match turn {
+        Turn::Slow { delay, reply } => {
+            tokio::time::sleep(delay).await;
+            Turn::Reply(reply)
+        }
+        other => other,
+    };
     let response = match turn {
         Turn::CallTool { prefix, args } => {
             let alias = tool_names
@@ -184,6 +201,7 @@ async fn handle_llm(
                 "usage": {"prompt_tokens": 10, "completion_tokens": 5}
             })
         }
+        Turn::Slow { .. } => unreachable!("turned into a reply above"),
         Turn::Reply(content) => json!({
             "id": format!("chatcmpl-{seq}"),
             "object": "chat.completion",
