@@ -1,11 +1,15 @@
-//! Fixed origin-conversation notices enqueued when closing a user schedule (no recipient or schedule content).
+//! Notices about user schedules in their origin conversation: closed for good (fixed text), or an occurrence that failed.
 
 use crate::{
+    codec::text_of,
     db::{R, Tx},
+    finish::{RunRow, push_reply_into},
     replies,
 };
-use bot_core::command::JsonPayload;
+use bot_core::{command::JsonPayload, schedule::FAILED_NOTICE, text::preview};
 use sqlx::{Row, postgres::PgRow};
+
+const TASK_CHARS: usize = 120;
 
 /// Locks the schedule's immutable `origin_run` before locking the schedule row to keep `run -> schedule` lock order and serialize outbox `seq` assignment.
 pub(crate) async fn lock_origin_run(tx: &mut Tx<'_>, profile: &str, schedule: &str) -> R<()> {
@@ -67,4 +71,32 @@ pub(crate) async fn push_into(
         crate::finish::hold_missing_transport_into(tx, &profile, &run, &call, audits).await?;
     }
     Ok(())
+}
+
+/// Nobody watches what a schedule starts, so a failed occurrence is told where it would have answered: once, until one
+/// of the schedule's occurrences ends well again.
+pub(crate) async fn tell_failure(
+    tx: &mut Tx<'_>,
+    run: &RunRow,
+    audits: &mut Vec<crate::audit::OwnedEntry>,
+) -> R<()> {
+    let task: Option<String> = sqlx::query_scalar(
+        "select r.input from bot_user_occurrences o join bot_runs r on r.profile = o.profile and r.id = o.run
+         where o.profile = $1 and o.run = $2 and 'dead' is distinct from (
+             select p.state from bot_user_occurrences e join bot_runs p on p.profile = e.profile and p.id = e.run
+             where e.profile = o.profile and e.schedule = o.schedule and e.at_ms < o.at_ms
+             order by e.at_ms desc limit 1)",
+    )
+    .bind(&run.profile)
+    .bind(&run.id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(task) = task else {
+        return Ok(());
+    };
+    let text = format!("{FAILED_NOTICE}\n{}", preview(&text_of(&task), TASK_CHARS));
+    let body = replies::answer(&JsonPayload(
+        serde_json::json!({ "text": text }).to_string(),
+    ))?;
+    push_reply_into(tx, &run.profile, &run.id, &body, audits).await
 }

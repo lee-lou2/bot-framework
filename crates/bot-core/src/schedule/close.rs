@@ -1,5 +1,11 @@
 //! Terminal closure reasons and user-facing notices for chat-created schedules.
 
+pub const CLOSED_NOTICE: &str =
+    "Scheduled message destination is no longer registered; schedule stopped.";
+/// First line of the notice about an occurrence that failed for good; what it was to do follows.
+pub const FAILED_NOTICE: &str =
+    "I couldn't finish a scheduled task. Ask me again if you still need it:";
+
 /// Closing a schedule with the same reason is idempotent for both audit and notice emission.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CloseReason {
@@ -32,8 +38,7 @@ impl CloseReason {
 
     /// Public notice posted back to the origin conversation; must never include recipient IDs or schedule content.
     pub fn notice(self) -> Option<&'static str> {
-        (self == Self::Unrouted)
-            .then_some("Scheduled message destination is no longer registered; schedule stopped.")
+        (self == Self::Unrouted).then_some(CLOSED_NOTICE)
     }
 }
 

@@ -216,6 +216,9 @@ pub(crate) async fn end_run_into(
     .bind(&run.id)
     .execute(&mut **tx)
     .await?;
+    if matches!(end, End::Dead(..)) && run.parent.is_none() {
+        crate::user_notice::tell_failure(tx, run, audits).await?;
+    }
     let mut woke = None;
     if let (Some(parent), Some(step)) = (&run.parent, &run.parent_step)
         && wake(tx, &run.profile, parent, "child", Some(&run.id)).await?

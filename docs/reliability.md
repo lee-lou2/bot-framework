@@ -252,3 +252,5 @@ The scheduler freezes sweep upper bound `end` on the first page and paginates (`
 | `unrouted` | Explicit destination vanished from the host registry or maps to a different target. |
 
 Only `unrouted` posts to the origin conversation: `"Scheduled message destination is no longer registered; schedule stopped."` Closure, audit, and single notice commit together (deduplicated across competing schedulers and lost replies); transient registry outages keep the cursor and retry.
+
+An occurrence that ends `dead` (for example while no model answers) is told in the origin conversation in the same commit, with the first 120 characters of its task: once, until an occurrence of that schedule ends otherwise.

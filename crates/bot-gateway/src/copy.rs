@@ -77,6 +77,9 @@ pub const TEXTS: &[&str] = &[
     "Approval request sent via DM",
     "Approval request could not be sent via DM; request closed.",
     "Could not confirm approval DM delivery; request closed.",
+    "Scheduled message destination is no longer registered; schedule stopped.",
+    "Scheduled delivery route changed; this reply was not sent.",
+    "I couldn't finish a scheduled task. Ask me again if you still need it:",
 ];
 
 /// Replacements by English text. Tool IDs, argument names, risk or reason codes, and principals on cards can be renamed the same way.

@@ -452,6 +452,47 @@ async fn a_quiet_completion_sends_no_reply_but_anything_else_still_does() {
     }
 }
 
+#[tokio::test]
+async fn a_failed_occurrence_is_told_once_until_the_schedule_works_again() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let origin = run_in(&db, "r1", OWNER, ConversationKind::Direct).await;
+    let id = make(&db, &origin, "c1", spec_cron("* * * * *", "UTC"))
+        .await
+        .unwrap();
+    db.sql("update bot_runs set state = 'succeeded', lease_until_ms = null, lease_owner = null, finished_ms = bot_now_ms(), reply_transport = 'fixture-push'")
+        .await;
+    let base = db.now_ms().await - 600_000;
+    let mut told = Vec::new();
+    for (n, fails) in [true, true, false, true].into_iter().enumerate() {
+        let hit = base + 60_000 * n as i64;
+        db.sql(&format!(
+            "update bot_user_schedules set cursor_ms = {}, next_ms = {hit}",
+            hit - 60_000
+        ))
+        .await;
+        let next = fire(hit, Some(hit + 60_000), &["run"]);
+        let run = advance(&id, hit - 60_000, Some("r1"), next);
+        users(&db).advance(run).await.unwrap().unwrap();
+        let got = runs(&db).claim().await.unwrap().unwrap();
+        if fails {
+            let failure = Failure::Permanent("model_failed");
+            runs(&db).fail(got.attempt.clone(), failure).await.unwrap();
+        } else {
+            let ok = done("<quiet>");
+            let finish = runs(&db).finish_with(got.attempt.clone(), ok, RunOutcome::default());
+            finish.await.unwrap();
+        }
+        let notices = format!(
+            "select count(*) from bot_outbox where run = '{}' and body like '%scheduled task%'",
+            got.attempt.run.0
+        );
+        told.push(db.scalar::<i64>(&notices).await);
+    }
+    assert_eq!(told, [1, 0, 0, 1]);
+}
+
 /// Inserts a due schedule directly when the origin run has already finished (calls cannot open on finished runs).
 async fn due_at_ok(
     db: &TestDb,

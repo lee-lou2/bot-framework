@@ -403,10 +403,17 @@ async fn both_dialects_approve_the_destination_then_each_draft_and_can_list_and_
             w.pg.scalar("select cursor_ms / 60000 from bot_user_schedules")
                 .await;
         let sent = "select count(*) from bot_outbox where conv_id = 'T1/C9'";
+        // A schema-local DB clock. It reads a table, because a cached plan may keep the body of a replaced function.
+        w.pg.sql(&format!(
+            "create table test_clock as select {}::bigint as ms",
+            minute * 60000
+        ))
+        .await;
+        w.pg.sql("create or replace function bot_now_ms() returns bigint language sql volatile as 'select ms from test_clock'").await;
         for i in 1..=2 {
-            // Advance the schema-local DB clock by one cron minute per iteration.
+            // One cron minute later.
             let now = (minute + i) * 60000;
-            w.pg.sql(&format!("create or replace function bot_now_ms() returns bigint language sql volatile as 'select {now}::bigint'")).await;
+            w.pg.sql(&format!("update test_clock set ms = {now}")).await;
             assert_eq!(scheduler.tick_users().await.unwrap().fired, 1);
             let draft = format!("Team summary draft #{i}");
             api.script(text(kind, &draft, None));

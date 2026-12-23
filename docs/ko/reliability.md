@@ -252,3 +252,5 @@ VM CLI 프런트(`claude-cli`, `codex-cli`, `agy-cli`)와 직접 API 워커(`ant
 | `unrouted` | 명시적 대상이 호스트 레지스트리에서 사라졌거나 다른 대상으로 매핑됨. |
 
 `unrouted`만 원 대화에 알림을 게시합니다: `"Scheduled message destination is no longer registered; schedule stopped."` 종료, 감사, 단일 알림이 함께 커밋되며(경합하는 스케줄러와 유실 응답 전반에서 중복 제거), 일시적 레지스트리 장애 시에는 커서를 유지하고 재시도합니다.
+
+회차 실행이 `dead`로 끝나면(예: 응답하는 모델이 없을 때) 같은 커밋에서 원 대화에 할 일의 첫 120자와 함께 알립니다. 그 예약의 회차가 다르게 끝날 때까지 한 번만 알립니다.
