@@ -5,14 +5,17 @@ use bot_core::{
     cli::CliRefusal,
     command::JsonPayload,
     id::MemoryId,
-    memory::{MAX_MEMORY_QUERY_BYTES, MAX_MEMORY_TEXT_BYTES, MemoryKind, forget_seal, save_seal},
+    memory::{
+        MAX_MEMORY_LIST, MAX_MEMORY_QUERY_BYTES, MAX_MEMORY_TEXT_BYTES, MemoryKind, forget_seal,
+        save_seal,
+    },
     port::Error,
 };
 use serde_json::{Value, json};
 
 pub(super) struct SearchArgs {
     pub query: String,
-    pub limit: u32,
+    pub limit: usize,
     pub sealed: Sealed,
 }
 
@@ -38,6 +41,7 @@ fn id_str(raw: &str) -> Option<MemoryId> {
         .then(|| MemoryId(raw.to_owned()))
 }
 
+/// A missing or blank query lists memory; a listing may ask for more entries than a ranked search.
 pub(super) fn parse_search(args: &JsonPayload) -> Result<SearchArgs, Error> {
     let Some(Value::Object(map)) = parse(&args.0) else {
         return Err(Error::Invalid);
@@ -45,19 +49,26 @@ pub(super) fn parse_search(args: &JsonPayload) -> Result<SearchArgs, Error> {
     if map.keys().any(|k| !matches!(k.as_str(), "query" | "limit")) {
         return Err(Error::Invalid);
     }
-    let Some(query) = map.get("query").and_then(Value::as_str) else {
-        return Err(Error::Invalid);
+    let query = match map.get("query") {
+        None => "",
+        Some(v) => v.as_str().ok_or(Error::Invalid)?,
     };
-    if query.trim().is_empty() || query.len() > MAX_MEMORY_QUERY_BYTES || query.contains('\0') {
+    if query.len() > MAX_MEMORY_QUERY_BYTES || query.contains('\0') {
         return Err(Error::Invalid);
     }
+    let listing = query.trim().is_empty();
+    let (default, cap) = match listing {
+        true => (MAX_MEMORY_LIST, MAX_MEMORY_LIST),
+        false => (10, 20),
+    };
     let limit = match map.get("limit") {
-        None => 10,
+        None => default,
         Some(v) => v
             .as_u64()
-            .and_then(|n| u32::try_from(n).ok())
-            .filter(|n| (1..=20).contains(n))
-            .ok_or(Error::Invalid)?,
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| (1..=MAX_MEMORY_LIST).contains(n))
+            .ok_or(Error::Invalid)?
+            .min(cap),
     };
     let canonical = bot_core::canon::canonicalize(&json!({ "limit": limit, "query": query }))
         .ok_or(Error::Invalid)?;

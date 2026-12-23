@@ -2,7 +2,7 @@
 
 use crate::support::*;
 use bot_core::{
-    memory::MAX_MEMORY_QUERY_BYTES,
+    memory::{MAX_MEMORY_LIST, MAX_MEMORY_QUERY_BYTES, MemoryQuery},
     state::{ConversationKind, RunContext},
 };
 
@@ -148,4 +148,29 @@ async fn recall_finds_what_is_asked_and_leaves_small_talk_and_commands_alone() {
     assert!(extra <= 2, "{extra}");
     assert!(noise <= 4, "{noisy:?}");
     assert!(long_found);
+}
+
+#[tokio::test]
+async fn an_empty_query_lists_the_newest_notes_past_the_ranked_cap() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let run = run_in(&db, "r", "local:owner", ConversationKind::Cli).await;
+    for n in 0..55 {
+        create(&db, &run, &format!("note {n:02}")).await;
+    }
+    let listed = memories(&db)
+        .search_hybrid(
+            run.attempt.clone(),
+            MemoryQuery {
+                text: String::new(),
+                embedding: None,
+                limit: MAX_MEMORY_LIST as u32 + 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), MAX_MEMORY_LIST + 1);
+    assert_eq!(listed[0].text, "note 54");
+    assert_eq!(texts(&db, &run, "note").await.len(), 16);
 }

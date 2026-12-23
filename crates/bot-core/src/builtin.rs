@@ -62,8 +62,8 @@ pub const MEMORY_SEARCH: ModelTool = ModelTool {
     class: Risk::Read,
     external: false,
     super_admin: false,
-    description: "Search visible stored memories (your private notes in DM/CLI plus profile-shared notes) by semantic meaning and keywords. Reading private memory marks the run as private-tainted.",
-    schema: r#"{"additionalProperties":false,"properties":{"limit":{"maximum":20,"minimum":1,"type":"integer"},"query":{"maxLength":1024,"minLength":1,"type":"string"}},"required":["query"],"type":"object"}"#,
+    description: "Search visible stored memories (your private notes in DM/CLI plus profile-shared notes) by meaning and keywords. Leave query out to list them newest first (up to 50) when asked what you remember; `more` means older ones exist. Reading private memory marks the run as private-tainted.",
+    schema: r#"{"additionalProperties":false,"properties":{"limit":{"maximum":50,"minimum":1,"type":"integer"},"query":{"maxLength":1024,"type":"string"}},"type":"object"}"#,
 };
 pub const MEMORY_SEARCH_TOOL: &str = MEMORY_SEARCH.id;
 
