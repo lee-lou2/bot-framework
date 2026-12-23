@@ -50,6 +50,16 @@ pub enum Builtin {
     Glob,
 }
 
+/// What a run of an agent is given besides its own prompt, skills and tools (`AGENT.md` `context`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AgentContext {
+    /// The conversation: earlier turns and their tool receipts, surroundings, attachments, memories and preferences.
+    #[default]
+    Conversation,
+    /// The request or delegated instruction alone.
+    Brief,
+}
+
 /// Controls whether skill MCP tools are declared eagerly upfront or discovered on demand via `tool.search`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ToolExposure {
@@ -74,6 +84,8 @@ pub struct Agent {
     pub builtin: BTreeSet<Builtin>,
     /// Tool schema exposure mode declared on this `AGENT.md` (not inherited; defaults to `Direct`).
     pub tool_exposure: ToolExposure,
+    /// Declared on this `AGENT.md`; [`Snapshot::is_brief`] also narrows the runs of its delegated children.
+    pub context: AgentContext,
     pub parent: Option<AgentId>,
     /// `model`, `instructions`, `env`, `scopes`, `skills`, and `knowledge` include ancestor inheritance.
     pub model: String,
@@ -237,6 +249,16 @@ impl Snapshot {
             .iter()
             .filter_map(|(id, agent)| agent.parent.is_none().then_some(id))
             .collect()
+    }
+
+    /// Whether `agent`'s runs get only their brief: it, or an agent it can be delegated by, declares `context: brief`,
+    /// so no child of a brief agent is given more of the conversation than its parent.
+    pub fn is_brief(&self, agent: &AgentId) -> bool {
+        agent.lineage().into_iter().any(|id| {
+            self.agents
+                .get(&AgentId(id))
+                .is_some_and(|a| a.context == AgentContext::Brief)
+        })
     }
 
     /// Resolves an agent by its profile-relative source directory (`Agent.dir`).

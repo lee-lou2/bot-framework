@@ -35,6 +35,13 @@
       ],
       "default": "direct"
     },
+    "context": {
+      "enum": [
+        "conversation",
+        "brief"
+      ],
+      "default": "conversation"
+    },
     "parent": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",

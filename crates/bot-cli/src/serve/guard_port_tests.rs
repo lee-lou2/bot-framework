@@ -38,6 +38,7 @@ fn single_agent_snapshot(id: &str, rev: &str, guard_yaml: &str) -> Snapshot {
                 memory_seeds: vec![],
                 triggers: vec![],
                 tool_exposure: Default::default(),
+                context: Default::default(),
                 guard_yaml: None,
             },
         )]),

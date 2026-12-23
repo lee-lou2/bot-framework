@@ -243,6 +243,7 @@ pub(super) fn snapshot(members: &[&str], with_binding: bool) -> Arc<Snapshot> {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        context: Default::default(),
         guard_yaml: None,
     };
     Arc::new(Snapshot {

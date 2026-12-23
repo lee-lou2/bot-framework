@@ -46,6 +46,7 @@ fn snapshot_with_timeout(timeout_secs: Option<u32>) -> Snapshot {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        context: Default::default(),
         guard_yaml: None,
     };
     Snapshot {

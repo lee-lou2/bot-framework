@@ -225,6 +225,8 @@ pub struct Agent {
     pub builtin: BTreeSet<Builtin>,
     /// Tool schema exposure mode declared on this agent (not inherited).
     pub tool_exposure: bot_core::profile::ToolExposure,
+    /// `context` declared on this agent (not inherited).
+    pub context: bot_core::profile::AgentContext,
     /// Ordered instruction parts: `rules.md` -> ancestors -> self.
     pub parts: Vec<String>,
     pub env: BTreeMap<String, String>,

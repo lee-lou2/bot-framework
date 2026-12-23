@@ -479,6 +479,7 @@ fn the_schedule_set_comes_from_the_snapshots_cron_triggers() {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        context: Default::default(),
         guard_yaml: None,
     };
     main.triggers.push(Trigger {
