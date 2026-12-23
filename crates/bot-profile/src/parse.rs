@@ -431,15 +431,7 @@ fn agent(
             _ => bot_core::profile::ToolExposure::Direct,
         })
         .unwrap_or_default();
-    let context = match parsed
-        .meta
-        .as_ref()
-        .and_then(|m| m.get("context"))
-        .and_then(Value::as_str)
-    {
-        Some("brief") => bot_core::profile::AgentContext::Brief,
-        _ => bot_core::profile::AgentContext::Conversation,
-    };
+    let context = bot_core::profile::AgentContext::named(field("context").as_deref());
     let env = files
         .env
         .as_deref()

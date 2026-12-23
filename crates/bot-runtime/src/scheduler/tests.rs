@@ -1,5 +1,4 @@
 //! Static cron scheduler tests: catch-up ordering, beats, segments, DST, error handling, convergence, and ScheduleSet building.
-
 use super::*;
 use crate::host::SchedulerDeps;
 use bot_core::{

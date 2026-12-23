@@ -60,6 +60,17 @@ pub enum AgentContext {
     Brief,
 }
 
+impl AgentContext {
+    /// The `AGENT.md` word; the schema admits only `conversation` and `brief`.
+    pub fn named(word: Option<&str>) -> Self {
+        if word == Some("brief") {
+            Self::Brief
+        } else {
+            Self::Conversation
+        }
+    }
+}
+
 /// Controls whether skill MCP tools are declared eagerly upfront or discovered on demand via `tool.search`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ToolExposure {
