@@ -18,7 +18,7 @@ use std::collections::HashMap;
 impl Store {
     /// Loads prior agent turns in chronological order scoped by conversation and principal boundaries, propagating private-recall taint.
     ///
-    /// Chat conversations also return requests that failed, were stopped, or still wait, because the user saw them too.
+    /// Chat conversations also return requests that failed, were stopped, or are still in progress, because the user saw them too.
     pub(crate) async fn history_of(&self, at: &Attempt, limit: u32) -> R<Vec<Turn>> {
         let (mut tx, me) = crate::memory::begin_read(self, at).await?;
         let root: String = me.get("root");
@@ -38,7 +38,7 @@ impl Store {
              where u.profile = $1 and u.binding = $2 and u.conv_kind = $3 and u.conv_id = $4
                and u.thread is not distinct from $5 and u.parent is null and not u.private
                and (u.state = 'succeeded'
-                    or ($3 in ('direct', 'channel', 'cli') and not u.quiet and u.state in ('dead', 'cancelled', 'waiting')))
+                    or ($3 in ('direct', 'channel', 'cli') and not u.quiet))
                and u.target->>'kind' = 'agent' and u.id <> $6 and u.id <> $12 and u.created_ms <= $7
                and ($3 <> 'http' or u.principal = $8)
                and ($3 <> 'scheduled' or (u.agent = $9 and u.trigger is not distinct from $10 and u.principal = $8))
@@ -86,8 +86,8 @@ impl Store {
                 calls: calls.remove(row.get::<&str, _>("id")).unwrap_or_default(),
                 ending: match row.get("state") {
                     "succeeded" => Ending::Replied,
-                    "waiting" => Ending::Pending,
-                    _ => Ending::Unanswered,
+                    "dead" | "cancelled" => Ending::Unanswered,
+                    _ => Ending::Pending,
                 },
                 ..Turn::default()
             });

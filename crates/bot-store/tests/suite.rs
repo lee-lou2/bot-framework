@@ -40,8 +40,8 @@ mod broker_flow;
 mod card_failure;
 #[path = "suite/card_jobs.rs"]
 mod card_jobs;
-#[path = "suite/chat_order.rs"]
-mod chat_order;
+#[path = "suite/chat_history.rs"]
+mod chat_history;
 #[path = "suite/cli_checkpoint.rs"]
 mod cli_checkpoint;
 #[path = "suite/create_card_fingerprint.rs"]

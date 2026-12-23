@@ -408,9 +408,7 @@ async fn claimed_jobs_and_receipts_carry_slack_channel_thread_source_for_root_an
         }),
         chain: None,
         knowledge_scope: None,
-        in_order: false,
         quiet: false,
-        covers_earlier: false,
     };
     db.store.accept_with(cmd, extras).await.unwrap();
     let parent = runs(&db).claim().await.unwrap().unwrap();

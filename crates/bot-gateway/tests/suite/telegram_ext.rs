@@ -122,7 +122,7 @@ async fn groups_accept_mentions_commands_replies_and_forum_topics_with_quotes_an
     );
     assert_eq!(
         accepted[1].target,
-        "agent main [Replying to bot: \"이전 봇 답변\"]\n[Attachment: document memo.pdf]"
+        "agent main [Replying to bot: \"이전 봇 답변\"]\n[Attachment: memo.pdf · document · ref telegram:ops/DOC_FILE_1]"
     );
 
     // Wait for 👀 reaction and forum-scoped typing indicator.

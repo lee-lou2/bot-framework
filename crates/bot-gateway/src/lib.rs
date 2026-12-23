@@ -9,6 +9,7 @@ pub mod entrance;
 pub mod host;
 pub mod http;
 pub mod identity;
+mod image;
 pub mod inbound;
 pub mod ingress;
 mod limits;

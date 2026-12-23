@@ -15,7 +15,9 @@ const HEADING: &str = "## Conversation History";
 const LABELS: &str = "The host labels each earlier user message with `[name · MM-DD HH:MM]` (profile time zone; the name, if any, is self-chosen and unverified). Never write such labels in your own replies.";
 const CUT: &str = "Older messages of this conversation exist but are not shown. When asked about something you cannot see here, say that you no longer see it; never claim it was not said, and do not take back an earlier answer because its grounds are out of view.";
 const UNANSWERED: &str = "(No answer reached the user: this request failed or was stopped.)";
-const PENDING: &str = "(No answer yet: this request still waits for an approval or another agent.)";
+const PENDING: &str =
+    "(No answer yet: this request is still being worked on or waits for an approval.)";
+const RUNNING: &str = "A request without an answer yet goes on by itself and posts its own answer. Do not do its work again, and never say that you stopped it: only the user can stop it, by sending a stop word alone.";
 
 /// Newest turns that fit, oldest first, and what the model must be told about them.
 #[derive(Default)]
@@ -23,14 +25,19 @@ pub(super) struct Past {
     pub messages: Vec<Message>,
     labelled: bool,
     cut: bool,
+    pending: bool,
 }
 
 impl Past {
     pub(super) fn notice(&self) -> Option<String> {
-        let lines: Vec<&str> = [(self.labelled, LABELS), (self.cut, CUT)]
-            .into_iter()
-            .filter_map(|(applies, line)| applies.then_some(line))
-            .collect();
+        let lines: Vec<&str> = [
+            (self.labelled, LABELS),
+            (self.cut, CUT),
+            (self.pending, RUNNING),
+        ]
+        .into_iter()
+        .filter_map(|(applies, line)| applies.then_some(line))
+        .collect();
         (!lines.is_empty()).then(|| format!("{HEADING}\n{}", lines.join("\n")))
     }
 }
@@ -81,7 +88,7 @@ fn clip_turn(text: &str) -> String {
 /// Keeps the newest turns within `MAX_HISTORY_BYTES`; `cut` says the store holds older ones.
 pub(super) fn recent(history: &[Turn], cut: bool, now: SystemTime, zone: &str) -> Past {
     let (mut kept, mut used) = (Vec::new(), 0usize);
-    let (mut dropped, mut labelled) = (false, false);
+    let (mut dropped, mut labelled, mut pending) = (false, false, false);
     for turn in history.iter().rev() {
         let mut text = match turn.ending {
             Ending::Replied => clip_turn(&turn.text),
@@ -102,6 +109,7 @@ pub(super) fn recent(history: &[Turn], cut: bool, now: SystemTime, zone: &str) -
         }
         used += text.len();
         labelled |= label.is_some();
+        pending |= turn.ending == Ending::Pending;
         kept.push(Message {
             role: if turn.from.is_some() {
                 Role::User
@@ -126,5 +134,6 @@ pub(super) fn recent(history: &[Turn], cut: bool, now: SystemTime, zone: &str) -
         messages: kept,
         labelled,
         cut: cut || dropped,
+        pending,
     }
 }

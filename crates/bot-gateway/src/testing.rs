@@ -242,9 +242,7 @@ pub struct Accepted {
     pub chain: Option<PassChain>,
     pub knowledge_scope: Option<String>,
     pub attachments: Vec<String>,
-    pub in_order: bool,
     pub quiet: bool,
-    pub covers_earlier: bool,
 }
 
 #[derive(Default)]
@@ -350,9 +348,7 @@ impl RunStore for MemoryStore {
             chain: extras.chain,
             knowledge_scope: extras.knowledge_scope,
             attachments: command.event.attachments.clone(),
-            in_order: extras.in_order,
             quiet: extras.quiet,
-            covers_earlier: extras.covers_earlier,
         };
         let mut inner = self.inner.lock().unwrap();
         let result = if let Some(error) = inner.fail_next.take() {

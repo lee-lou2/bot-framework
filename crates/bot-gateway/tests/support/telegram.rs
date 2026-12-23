@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::post,
+    routing::{get, post},
 };
 use bot_core::profile::{Adapter, Snapshot};
 use bot_gateway::{
@@ -19,7 +19,7 @@ use bot_gateway::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -42,6 +42,7 @@ struct FakeState {
     calls: Mutex<Vec<RecordedCall>>,
     updates: Mutex<VecDeque<Value>>,
     failures: Mutex<VecDeque<(String, StatusCode, Value)>>,
+    files: Mutex<HashMap<String, Vec<u8>>>,
     next_msg_id: Mutex<u64>,
 }
 
@@ -56,10 +57,12 @@ impl FakeTelegram {
             calls: Mutex::new(Vec::new()),
             updates: Mutex::new(VecDeque::new()),
             failures: Mutex::new(VecDeque::new()),
+            files: Mutex::default(),
             next_msg_id: Mutex::new(100),
         });
         let app = Router::new()
             .route("/{bot}/{method}", post(handle))
+            .route("/file/{bot}/files/{id}", get(download))
             .with_state(state.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -68,6 +71,14 @@ impl FakeTelegram {
             base: format!("http://{addr}/"),
             state,
         }
+    }
+
+    pub fn serve_file(&self, file_id: &str, bytes: Vec<u8>) {
+        self.state
+            .files
+            .lock()
+            .unwrap()
+            .insert(file_id.to_owned(), bytes);
     }
 
     pub fn push_updates(&self, body: Value) {
@@ -119,6 +130,14 @@ fn multipart_field<'a>(body: &'a str, name: &str) -> Option<&'a str> {
     Some(&body[start..start + end])
 }
 
+async fn download(
+    State(state): State<Arc<FakeState>>,
+    Path((_bot, id)): Path<(String, String)>,
+) -> Result<Vec<u8>, StatusCode> {
+    let files = state.files.lock().unwrap();
+    files.get(&id).cloned().ok_or(StatusCode::NOT_FOUND)
+}
+
 async fn handle(
     State(state): State<Arc<FakeState>>,
     Path((_bot, method)): Path<(String, String)>,
@@ -146,6 +165,14 @@ async fn handle(
                 json!({"ok": true, "result": {"id": BOT_ID, "is_bot": true, "username": "ops_bot"}}),
             ),
         ),
+        "getFile" => {
+            let id = body_json.as_ref().and_then(|v| v["file_id"].as_str());
+            let path = format!("files/{}", id.unwrap_or_default());
+            (
+                StatusCode::OK,
+                Json(json!({"ok": true, "result": {"file_path": path}})),
+            )
+        }
         "getUpdates" => {
             let next = state.updates.lock().unwrap().pop_front();
             (

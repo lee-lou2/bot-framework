@@ -75,6 +75,8 @@ mod slack_ux_stream;
 mod telegram;
 #[path = "suite/telegram_ext.rs"]
 mod telegram_ext;
+#[path = "suite/telegram_files.rs"]
+mod telegram_files;
 #[path = "suite/telegram_group_context.rs"]
 mod telegram_group_context;
 #[path = "suite/telegram_ux.rs"]

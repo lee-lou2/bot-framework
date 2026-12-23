@@ -1,7 +1,11 @@
 //! Tests for Slack channel binding `events` declarations, defaults, trigger compatibility, and revision binding.
 
 use crate::support::{Files, append, base, codes, edit, snapshot};
-use bot_core::{id::BindingId, profile::Adapter, slack::SlackEvent};
+use bot_core::{
+    id::{BindingId, ProfileId},
+    profile::Adapter,
+    slack::SlackEvent,
+};
 use std::collections::BTreeSet;
 
 const TEAM: &str = "{id: team, adapter: slack, workspace: home, channel: planning, agent: main}";
@@ -178,9 +182,7 @@ fn all_channels_binding_validates_activation_coexistence_and_cross_profile_confl
     let mut allowed = host();
     allowed.slack.get_mut("home").unwrap().all_channels = true;
     let set = load_with(&all_ch, &allowed).unwrap();
-    let snap = set
-        .profile(&bot_core::id::ProfileId("personal".into()))
-        .unwrap();
+    let snap = set.profile(&ProfileId("personal".into())).unwrap();
     assert!(matches!(
         snap.bindings[&BindingId("all-ch".into())].source,
         Adapter::SlackChannel {

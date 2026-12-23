@@ -316,8 +316,6 @@ impl SlackGateway {
         let root = msg.thread_ts.as_deref().filter(|root| *root != msg.ts);
         let pick = if mentioned && matched.events.contains(&SlackEvent::Mention) {
             Pick::Mention
-        } else if speaks_to_others(&text) {
-            return true;
         } else if let (Some(root), true) = (root, matched.events.contains(&SlackEvent::ThreadReply))
         {
             match self
@@ -548,11 +546,6 @@ impl SlackGateway {
             .await
             .settled()
     }
-}
-
-/// A message that opens by calling a person, a group, or everyone is not a follow-up to the bot.
-fn speaks_to_others(text: &str) -> bool {
-    text.starts_with("<@") || text.starts_with("<!")
 }
 
 fn thread_key(

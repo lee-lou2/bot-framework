@@ -523,11 +523,9 @@ async fn a_follow_up_in_a_thread_the_bot_took_part_in_needs_no_mention_in_any_in
     };
     for (n, frame) in [
         reply(0, "C999", "100.000001", "and the refund?"),
-        reply(1, "C999", "100.000001", "<@U2> did you see this?"),
-        reply(2, "C999", "100.000001", "<!here> lunch"),
-        reply(3, "C999", "100.000002", "a thread without the bot"),
-        reply(4, "C777", "100.000001", "a channel shared outside"),
-        reply(5, "C999", "100.000001", "what about <@U2>?"),
+        reply(1, "C999", "100.000002", "a thread without the bot"),
+        reply(2, "C777", "100.000001", "a channel shared outside"),
+        reply(3, "C999", "100.000001", "<@U2> did you see this?"),
     ]
     .into_iter()
     .enumerate()
@@ -539,9 +537,13 @@ async fn a_follow_up_in_a_thread_the_bot_took_part_in_needs_no_mention_in_any_in
     let targets: Vec<&str> = accepted.iter().map(|r| r.target.as_str()).collect();
     assert_eq!(
         targets,
-        ["agent main and the refund?", "agent main what about @U2?"]
+        [
+            "agent main and the refund?",
+            "agent main @U2 did you see this?"
+        ],
+        "the model decides whether a message is for it"
     );
-    assert!(accepted.iter().all(|r| r.quiet && r.in_order));
+    assert!(accepted.iter().all(|r| r.quiet));
     assert_eq!(accepted[0].conversation, "channel:C999:100.000001");
     assert!(
         rig.slack.calls("reactions.add").is_empty(),

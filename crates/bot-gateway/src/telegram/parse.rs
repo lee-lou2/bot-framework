@@ -1,6 +1,9 @@
 //! Telegram update parsing for group mentions, sender names, quoted replies, forum topics, and inbound attachments.
-use crate::chat::one_line;
-use bot_core::identity::display_name;
+use crate::{
+    chat::{Shown, file_label, one_line},
+    image::MAX_IMAGE_PX,
+};
+use bot_core::{identity::display_name, media::MAX_IMAGE_BYTES};
 use serde_json::Value;
 
 const MAX_QUOTE_CHARS: usize = 1200;
@@ -202,7 +205,7 @@ pub(crate) fn reply_context_prefix(message: &Value, bot_id: u64) -> Option<Strin
         .filter(|s| !s.is_empty());
     let content = match quoted {
         Some(text) => text,
-        None if has_media(reply) => "[attachment]".to_owned(),
+        None if !uploads(reply).is_empty() => "a file".to_owned(),
         None => return None,
     };
     Some(format!("[Replying to {speaker}: \"{content}\"]"))
@@ -216,82 +219,157 @@ fn valid_file_id(raw: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
-fn has_media(message: &Value) -> bool {
-    [
+/// A copy of an uploaded picture that is small enough to show to the model.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Picture {
+    pub file_id: String,
+    pub reduced: bool,
+    pub original: Option<(u32, u32)>,
+}
+
+/// One file attached to a Telegram message.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Upload {
+    pub file_id: String,
+    pub kind: &'static str,
+    pub name: Option<String>,
+    pub size: Option<u64>,
+    pub picture: Option<Picture>,
+}
+
+impl Upload {
+    pub(crate) fn reference(&self, alias: &str) -> String {
+        format!("telegram:{alias}/{}", self.file_id)
+    }
+
+    pub(crate) fn label(&self, alias: &str, shown: Option<&Shown>) -> String {
+        let (name, reference) = (self.name.as_deref(), self.reference(alias));
+        file_label(name, Some(self.kind), self.size, &reference, shown)
+    }
+}
+
+fn dimensions(file: &Value) -> Option<(u32, u32)> {
+    let side = |key: &str| file[key].as_u64().and_then(|n| u32::try_from(n).ok());
+    side("width").zip(side("height"))
+}
+
+fn showable(file: &Value) -> bool {
+    file["file_size"]
+        .as_u64()
+        .is_none_or(|size| size <= MAX_IMAGE_BYTES as u64)
+        && dimensions(file).is_none_or(|(w, h)| w <= MAX_IMAGE_PX && h <= MAX_IMAGE_PX)
+}
+
+/// Telegram lists a photo as copies of growing size, each with its own file ID.
+fn photo(sizes: &[Value]) -> Option<Upload> {
+    let area = |size: &&Value| {
+        let (w, h) = dimensions(size).unwrap_or_default();
+        (u64::from(w) * u64::from(h), size["file_size"].as_u64())
+    };
+    let sizes = || {
+        let known = |size: &&Value| size["file_id"].as_str().is_some_and(valid_file_id);
+        sizes.iter().filter(known)
+    };
+    let largest = sizes().max_by_key(area)?;
+    let shown = sizes().filter(|size| showable(size)).max_by_key(area);
+    let id = |size: &Value| size["file_id"].as_str().unwrap_or_default().to_owned();
+    Some(Upload {
+        file_id: id(largest),
+        kind: "photo",
+        name: None,
+        size: largest["file_size"].as_u64(),
+        picture: shown.map(|size| Picture {
+            file_id: id(size),
+            reduced: size["file_id"] != largest["file_id"],
+            original: dimensions(largest),
+        }),
+    })
+}
+
+/// Files of a message and of the album parts joined to it.
+pub(crate) fn uploads(message: &Value) -> Vec<Upload> {
+    let mut found = Vec::new();
+    if let Some(sizes) = message["photo"].as_array() {
+        found.extend(photo(sizes));
+    }
+    for kind in [
         "document",
-        "photo",
         "audio",
         "voice",
         "video",
         "animation",
         "video_note",
         "sticker",
-    ]
-    .iter()
-    .any(|field| message.get(*field).is_some_and(|v| !v.is_null()))
-}
-
-pub(crate) struct InboundAttachments {
-    pub refs: Vec<String>,
-    pub summary: Option<String>,
-}
-
-/// Extracts host-scoped attachment refs (`telegram:<alias>/<file_id>`) and a safe placeholder summary for captionless uploads.
-pub(crate) fn extract_attachments(
-    message: &Value,
-    alias: &str,
-    limit: usize,
-) -> InboundAttachments {
-    let mut refs = Vec::new();
-    let mut labels = Vec::new();
-    let mut push = |file_id: Option<&str>, label: String| {
-        if refs.len() >= limit {
-            return;
-        }
-        if let Some(id) = file_id.filter(|s| valid_file_id(s)) {
-            refs.push(format!("telegram:{alias}/{id}"));
-            labels.push(label);
-        }
-    };
-    if let Some(doc) = message.get("document") {
-        let name = doc["file_name"]
-            .as_str()
-            .map(|s| one_line(s, 80))
-            .filter(|s| !s.is_empty());
-        let label = match name {
-            Some(name) => format!("document {name}"),
-            None => "document".to_owned(),
-        };
-        push(doc["file_id"].as_str(), label);
-    }
-    if let Some(photos) = message.get("photo").and_then(Value::as_array) {
-        let best = photos
-            .iter()
-            .max_by_key(|p| {
-                (
-                    p["file_size"].as_u64().unwrap_or(0),
-                    p["width"].as_u64().unwrap_or(0) * p["height"].as_u64().unwrap_or(0),
-                )
-            })
-            .or_else(|| photos.last());
-        if let Some(photo) = best {
-            push(photo["file_id"].as_str(), "photo".to_owned());
-        }
-    }
-    for (field, label) in [
-        ("audio", "audio"),
-        ("voice", "voice"),
-        ("video", "video"),
-        ("animation", "animation"),
-        ("video_note", "video_note"),
-        ("sticker", "sticker"),
     ] {
-        if let Some(media) = message.get(field) {
-            push(media["file_id"].as_str(), label.to_owned());
+        let file = &message[kind];
+        let Some(file_id) = file["file_id"].as_str().filter(|id| valid_file_id(id)) else {
+            continue;
+        };
+        // Telegram repeats an animation as a document for old clients.
+        if kind == "document" && message["animation"].is_object() {
+            continue;
         }
+        let image = matches!(
+            file["mime_type"].as_str(),
+            Some("image/png" | "image/jpeg" | "image/webp" | "image/gif")
+        );
+        found.push(Upload {
+            file_id: file_id.to_owned(),
+            kind,
+            name: file["file_name"].as_str().map(str::to_owned),
+            size: file["file_size"].as_u64(),
+            picture: (image && showable(file)).then(|| Picture {
+                file_id: file_id.to_owned(),
+                reduced: false,
+                original: None,
+            }),
+        });
     }
-    let summary = (!labels.is_empty()).then(|| format!("[Attachment: {}]", labels.join(", ")));
-    InboundAttachments { refs, summary }
+    for part in message["album"].as_array().into_iter().flatten() {
+        found.extend(uploads(part));
+    }
+    found
+}
+
+fn album_of(update: &Value) -> Option<(&Value, &Value)> {
+    let message = &update["message"];
+    message["media_group_id"]
+        .is_string()
+        .then_some((&message["chat"]["id"], &message["media_group_id"]))
+}
+
+/// The rest of an album may still be on its way when a batch ends with a part of one.
+pub(crate) fn ends_in_album(updates: &[Value]) -> bool {
+    updates.last().is_some_and(|last| album_of(last).is_some())
+}
+
+/// Telegram delivers an album as separate messages. They become one, at the place and update ID of the last part,
+/// so everything before it is handled first and the offset never passes an unhandled update.
+pub(crate) fn join_albums(updates: Vec<Value>) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::with_capacity(updates.len());
+    for update in updates {
+        let begun = album_of(&update)
+            .and_then(|album| out.iter().position(|seen| album_of(seen) == Some(album)));
+        let Some(at) = begun else {
+            out.push(update);
+            continue;
+        };
+        let mut whole = out.remove(at);
+        whole["update_id"] = update["update_id"].clone();
+        let part = &update["message"];
+        let message = &mut whole["message"];
+        for key in ["caption", "caption_entities"] {
+            if message.get(key).is_none() && part.get(key).is_some() {
+                message[key] = part[key].clone();
+            }
+        }
+        match message["album"].as_array_mut() {
+            Some(parts) => parts.push(part.clone()),
+            None => message["album"] = Value::Array(vec![part.clone()]),
+        }
+        out.push(whole);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -402,22 +480,80 @@ mod tests {
     }
 
     #[test]
-    fn extracts_largest_photo_and_document_refs() {
-        let msg = json!({
-            "document": {"file_id": "BQACAgIAAxkBA123", "file_name": "report.pdf"},
+    fn uploads_carry_a_reference_and_the_largest_copy_that_can_be_shown() {
+        let message = json!({
+            "document": {"file_id": "DOC_1", "file_name": "report.pdf", "mime_type": "application/pdf", "file_size": 45_200},
             "photo": [
-                {"file_id": "small_1", "width": 90, "height": 90, "file_size": 1000},
-                {"file_id": "large_2", "width": 1280, "height": 720, "file_size": 85000}
-            ]
+                {"file_id": "small", "width": 90, "height": 90, "file_size": 1_000},
+                {"file_id": "large", "width": 1280, "height": 720, "file_size": 85_000},
+                {"file_id": "huge", "width": 5_000, "height": 3_000, "file_size": 900_000}
+            ],
+            "voice": {"file_id": "bad/../id"},
+            "album": [{"document": {"file_id": "PIC_2", "file_name": "scan.png", "mime_type": "image/png", "file_size": 9}}]
         });
-        let got = extract_attachments(&msg, "ops", 8);
+        let found = uploads(&message);
+        let shown: Vec<_> = found
+            .iter()
+            .map(|u| {
+                let picture = u.picture.as_ref().map(|p| (p.file_id.as_str(), p.reduced));
+                (u.reference("ops"), u.kind, picture)
+            })
+            .collect();
         assert_eq!(
-            got.refs,
-            ["telegram:ops/BQACAgIAAxkBA123", "telegram:ops/large_2"]
+            shown,
+            [
+                (
+                    "telegram:ops/huge".to_owned(),
+                    "photo",
+                    Some(("large", true))
+                ),
+                ("telegram:ops/DOC_1".to_owned(), "document", None),
+                (
+                    "telegram:ops/PIC_2".to_owned(),
+                    "document",
+                    Some(("PIC_2", false))
+                ),
+            ]
         );
         assert_eq!(
-            got.summary.as_deref(),
-            Some("[Attachment: document report.pdf, photo]")
+            found[1].label("ops", None),
+            "[Attachment: report.pdf · document · 45 KB · ref telegram:ops/DOC_1]"
         );
+        let gif = json!({"animation": {"file_id": "A1"}, "document": {"file_id": "A1"}});
+        assert_eq!(uploads(&gif).len(), 1);
+    }
+
+    #[test]
+    fn album_parts_become_one_message_where_the_last_part_arrived() {
+        let part = |id: i64, chat: i64, album: &str| {
+            json!({"update_id": id, "message": {"message_id": id, "chat": {"id": chat}, "media_group_id": album,
+                "photo": [{"file_id": format!("P{id}"), "width": 1, "height": 1}]}})
+        };
+        let mut second = part(3, 7, "g1");
+        second["message"]["caption"] = json!("sum these");
+        let text =
+            json!({"update_id": 2, "message": {"message_id": 2, "chat": {"id": 7}, "text": "hi"}});
+        let batch = vec![
+            part(1, 7, "g1"),
+            text,
+            second,
+            part(4, 8, "g1"),
+            part(5, 7, "g1"),
+        ];
+        assert!(ends_in_album(&batch));
+        let joined = join_albums(batch);
+        let ids: Vec<i64> = joined
+            .iter()
+            .map(|u| u["update_id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(ids, [2, 4, 5]);
+        let album = &joined[2]["message"];
+        assert_eq!(
+            (&album["message_id"], &album["caption"]),
+            (&json!(1), &json!("sum these"))
+        );
+        let files: Vec<String> = uploads(album).into_iter().map(|u| u.file_id).collect();
+        assert_eq!(files, ["P1", "P3", "P5"]);
+        assert!(!ends_in_album(&joined[..1]));
     }
 }

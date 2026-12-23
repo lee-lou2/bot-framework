@@ -12,7 +12,7 @@ use bot_core::{
 use serde_json::Value;
 
 const MAX_ATTACHMENTS_SHOWN: usize = 16;
-const MAX_FIELD_CHARS: usize = 256;
+const MAX_FIELD_CHARS: usize = 320;
 
 fn clean(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -65,7 +65,7 @@ fn push_silence(lines: &mut Vec<String>, run: &RunContext) {
     let (key, value) = match run.origin {
         RunOrigin::Message => (
             "addressed_to_you",
-            "no; people may be talking to each other. Answer only when this message is clearly meant for you or continues what you were doing here. Otherwise reply with exactly <quiet> and nothing is posted",
+            "no, nobody called you in this message. Reply with exactly <quiet>, which posts nothing, unless it clearly asks you for something or goes on with what you were doing here. Thanks, agreement, remarks, words for someone else, and anything doubtful get <quiet>",
         ),
         _ => (
             "silence",

@@ -4,10 +4,9 @@ use crate::{
     audit::{self, OwnedEntry},
     codec::*,
     db::{R, Store, Tx},
-    finish::{End, end_run_into, run_row},
 };
 use bot_core::{
-    command::{Accept, AcceptExtras, Envelope, HttpRoute},
+    command::{Accept, AcceptExtras, HttpRoute},
     id::*,
     intake::{PushTransportId, RequestKey, RequestState},
     port::Error,
@@ -157,42 +156,6 @@ pub(crate) async fn insert_run(
     Ok(())
 }
 
-/// The claim query leases one run per key at a time; parked runs do not block the next one.
-fn serial_key(e: &Envelope) -> String {
-    let thread = e.conversation.thread.as_deref().unwrap_or_default();
-    format!("chat:{}:{}:{thread}", e.binding.0, e.conversation.id)
-}
-
-/// Ends `quiet` requests nobody has started on, once a newer message of the same conversation covers them.
-async fn drop_queued_quiet(
-    tx: &mut Tx<'_>,
-    profile: &str,
-    serial_key: &str,
-    audits: &mut Vec<OwnedEntry>,
-) -> R<()> {
-    let rows = sqlx::query(
-        "select profile, id, parent, parent_step, attempts, cancel_requested, private
-         from bot_runs
-         where profile = $1 and serial_key = $2 and quiet and state = 'ready' and run_origin = 'message'
-         order by id for update skip locked",
-    )
-    .bind(profile)
-    .bind(serial_key)
-    .fetch_all(&mut **tx)
-    .await?;
-    for row in &rows {
-        end_run_into(
-            tx,
-            &run_row(row),
-            End::Cancelled("superseded"),
-            "system",
-            audits,
-        )
-        .await?;
-    }
-    Ok(())
-}
-
 impl Store {
     /// Deduplicates by `(profile, binding, principal, request)`: matching digest returns the original run; mismatch returns `Conflict`.
     pub(crate) async fn accept_run_with(&self, a: Accept, extras: AcceptExtras) -> R<RunId> {
@@ -270,12 +233,7 @@ impl Store {
         // Validate active revision only for fresh requests; duplicates already returned above.
         crate::active::guard_active(&mut tx, profile, &a.revision).await?;
         let origin = RunOrigin::from_ingress(&e.conversation.kind, &e.principal);
-        let serial_key = extras.in_order.then(|| serial_key(e));
-        let mut audits = Vec::new();
-        if let (true, Some(key)) = (extras.covers_earlier, &serial_key) {
-            drop_queued_quiet(&mut tx, profile, key, &mut audits).await?;
-        }
-        insert_run(&mut tx, &a, &c, &run, origin, None, serial_key.as_deref()).await?;
+        insert_run(&mut tx, &a, &c, &run, origin, None, None).await?;
         if extras.quiet {
             sqlx::query("update bot_runs set quiet = true where profile = $1 and id = $2")
                 .bind(profile)
@@ -289,7 +247,7 @@ impl Store {
         crate::evidence::bind_in(&mut tx, &a, &run, &extras).await?;
         let mut entry = OwnedEntry::new(profile, &e.principal.0, "run.accept", &run, "accepted");
         entry.args = Some(c.digest);
-        audits.push(entry);
+        let mut audits = vec![entry];
         if let Some(first) = chain.and_then(|chain| chain.candidates.first()) {
             audits.push(OwnedEntry::new(
                 profile,

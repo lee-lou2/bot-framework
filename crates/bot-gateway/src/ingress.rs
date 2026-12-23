@@ -14,7 +14,7 @@ use crate::{
 use bot_core::{
     command::{Accept, AcceptExtras, Envelope, HttpRoute, JsonPayload, Target},
     id::{PrincipalId, ProfileId, RequestId, Revision, RunId},
-    intake::{PrivateCall, PrivateDecision, PrivateIntake, RequestKey, SURROUNDINGS},
+    intake::{PrivateCall, PrivateDecision, PrivateIntake, RequestKey},
     port::{Error, RunStore},
     profile::{ProfileCatalog, ResponseMode, Snapshot, TriggerSource, TriggerTarget},
     slack::SlackSource,
@@ -432,22 +432,12 @@ impl Ingress {
         let chain = source
             .as_ref()
             .and_then(|_| chain::pass_chain(&route, &inbound, &envelope, &plan, &scopes));
-        let in_order = matches!(
-            inbound.real,
-            Real::SlackChannel { .. }
-                | Real::SlackChannels { .. }
-                | Real::SlackDm { .. }
-                | Real::TelegramDm { .. }
-                | Real::TelegramGroups { .. }
-        );
         let extras = AcceptExtras {
             source,
             chain,
             knowledge_scope,
-            in_order,
             // Nobody called the bot in a plain thread reply; a trigger decides for itself what to do with one.
             quiet: inbound.event == Event::ThreadReply && chosen.is_none(),
-            covers_earlier: in_order && inbound.body.get(SURROUNDINGS).is_some(),
         };
         self.accept(&route, key, inbound, body_text, plan, scopes, extras)
             .await
