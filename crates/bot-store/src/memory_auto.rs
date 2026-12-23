@@ -293,10 +293,6 @@ impl MemoryStore for Store {
         reply!(self.memory_share(start, id))
     }
 
-    fn search(&self, attempt: Attempt, query: String) -> Reply<'_, Vec<MemoryHit>> {
-        reply!(async move { self.memory_search(&attempt, &query).await })
-    }
-
     fn search_hybrid(&self, attempt: Attempt, query: MemoryQuery) -> Reply<'_, Vec<MemoryHit>> {
         reply!(async move { self.memory_search_hybrid(&attempt, &query).await })
     }

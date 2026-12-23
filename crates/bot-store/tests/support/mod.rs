@@ -541,7 +541,10 @@ pub async fn create(db: &TestDb, run: &RunContext, text: &str) -> MemoryId {
 
 pub async fn texts(db: &TestDb, run: &RunContext, query: &str) -> Vec<String> {
     memories(db)
-        .search(run.attempt.clone(), query.into())
+        .search_hybrid(
+            run.attempt.clone(),
+            bot_core::memory::MemoryQuery::lexical(query),
+        )
         .await
         .unwrap()
         .into_iter()

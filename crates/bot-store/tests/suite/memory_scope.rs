@@ -118,9 +118,13 @@ async fn a_cancel_that_lands_before_the_result_is_confirmed_stops_the_read_and_t
     let id = create(&db, &run, "private note").await;
     let attempt = run.attempt.clone();
     let result = racing_cancel(&db, &run, move |peer| async move {
-        MemoryStore::search(&peer.0, attempt, "note".into())
-            .await
-            .map(|_| ())
+        MemoryStore::search_hybrid(
+            &peer.0,
+            attempt,
+            bot_core::memory::MemoryQuery::lexical("note"),
+        )
+        .await
+        .map(|_| ())
     })
     .await;
     assert!(matches!(result, Err(Error::Stale)));

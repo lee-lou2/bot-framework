@@ -1,4 +1,4 @@
-//! Scoped memory storage (`search`, `preview`) and seed helpers, committing root-run private-recall taints before returning private rows.
+//! Scoped memory reads (listing, `preview`) and seed helpers, committing root-run private-recall taints before returning private rows.
 
 use crate::{
     audit::Entry,
@@ -15,8 +15,6 @@ use sha2::{Digest, Sha256};
 use sqlx::Row;
 
 const MAX_TEXT_BYTES: usize = 8 * 1024;
-const MAX_HITS: i64 = 20;
-const MAX_TERMS: usize = 8;
 
 fn visibility_str(v: Visibility) -> &'static str {
     match v {
@@ -36,31 +34,6 @@ pub(crate) fn visibility_of(s: &str) -> Visibility {
 /// Expands `"main/research/deep"` to `["main", "main/research", "main/research/deep"]`.
 pub(crate) fn lineage(agent: &str) -> Vec<String> {
     AgentId(agent.to_owned()).lineage()
-}
-
-fn terms(query: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for word in query
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-    {
-        let word = word.to_lowercase();
-        if !out.contains(&word) {
-            out.push(word);
-        }
-        if out.len() == MAX_TERMS {
-            break;
-        }
-    }
-    out
-}
-
-fn like_pattern(term: &str) -> String {
-    let escaped = term
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_");
-    format!("%{escaped}%")
 }
 
 pub(crate) fn text_ok(text: &str) -> R<()> {
@@ -137,28 +110,24 @@ pub(crate) async fn flag_private(tx: &mut crate::db::Tx<'_>, at: &Attempt, root:
 }
 
 impl Store {
-    pub(crate) async fn memory_search(&self, at: &Attempt, query: &str) -> R<Vec<MemoryHit>> {
+    /// Lists up to `limit` visible memories, newest first; commits root private taint before returning private ones.
+    pub(crate) async fn memory_recent(&self, at: &Attempt, limit: usize) -> R<Vec<MemoryHit>> {
         let (mut tx, me) = begin_read(self, at).await?;
         let (principal, kind, agent): (String, String, String) =
             (me.get("principal"), me.get("conv_kind"), me.get("agent"));
         let private_ok = matches!(kind.as_str(), "direct" | "cli");
-        let patterns: Vec<String> = terms(query).iter().map(|t| like_pattern(t)).collect();
         let rows = sqlx::query(
-            "select id, visibility, body,
-                    (select count(*) from unnest($5::text[]) p where lower(m.body) like p escape '\\') as score
-             from bot_memories m
+            "select id, visibility, body from bot_memories m
              where m.profile = $1 and m.deleted_ms is null and m.superseded_by is null and m.agent = any($2)
                and (m.visibility = 'profile' or ($4 and m.owner = $3))
-               and (cardinality($5::text[]) = 0 or exists (select 1 from unnest($5::text[]) p where lower(m.body) like p escape '\\'))
-             order by score desc, m.updated_ms desc, m.id
-             limit $6",
+             order by m.updated_ms desc, m.id
+             limit $5",
         )
         .bind(&at.profile.0)
         .bind(lineage(&agent))
         .bind(&principal)
         .bind(private_ok)
-        .bind(&patterns)
-        .bind(MAX_HITS)
+        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
         .fetch_all(&mut *tx)
         .await?;
         let hits: Vec<MemoryHit> = rows
@@ -294,7 +263,7 @@ pub(crate) fn seed_audit(seed: &MemorySeed) -> Entry<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{like_pattern, lineage, terms};
+    use super::lineage;
 
     #[test]
     fn lineage_lists_self_and_ancestors() {
@@ -303,20 +272,5 @@ mod tests {
             lineage("main/research/deep"),
             ["main", "main/research", "main/research/deep"]
         );
-    }
-
-    #[test]
-    fn like_patterns_escape_wildcards() {
-        assert_eq!(like_pattern("a%b_c\\d"), "%a\\%b\\_c\\\\d%");
-    }
-
-    #[test]
-    fn terms_split_words_dedupe_and_cap() {
-        assert_eq!(
-            terms("Today schedule, please! Schedule"),
-            ["today", "schedule", "please"]
-        );
-        assert_eq!(terms("  "), Vec::<String>::new());
-        assert_eq!(terms("A b c d e f g h i j").len(), 8);
     }
 }

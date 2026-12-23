@@ -43,6 +43,7 @@ mod memory;
 mod memory_auto;
 mod memory_ops;
 mod memory_search;
+mod memory_terms;
 mod outbox;
 mod pass;
 mod ports;

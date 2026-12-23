@@ -1,15 +1,18 @@
-//! Hybrid memory search (Unicode trigram/token lexical + IEEE-754 f16 cosine + RRF + recency) and lock-free embedding backfill.
+//! Hybrid memory search (lexical terms + IEEE-754 f16 cosine + RRF + recency) and lock-free embedding backfill.
 use crate::{
     codec::ids_ok,
     db::{R, Store},
     memory::{begin_read, flag_private, lineage, visibility_of},
+    memory_terms::{
+        contains_token, extract_tokens, query_trigrams, token_variants, trigram_word_sim_with,
+    },
 };
 use bot_core::{
     command::MemoryHit,
     id::{Attempt, MemoryId, ProfileId},
     memory::{
-        MAX_EMBEDDING_DIMENSIONS, MAX_MEMORY_QUERY_BYTES, MemoryEmbedding, MemoryKind, MemoryQuery,
-        UnembeddedMemory, dot_f16,
+        MAX_EMBEDDING_DIMENSIONS, MAX_MEMORY_LIST, MAX_MEMORY_QUERY_BYTES, MemoryEmbedding,
+        MemoryKind, MemoryQuery, UnembeddedMemory, dot_f16,
     },
     port::Error,
     state::Visibility,
@@ -19,8 +22,6 @@ use sqlx::Row;
 use std::collections::{HashMap, HashSet};
 
 const MAX_HITS: usize = 20;
-const MAX_CODE_TOKENS: usize = 8;
-const MAX_NORMAL_TOKENS: usize = 20;
 const RRF_K: f64 = 30.0;
 const RECENCY_HALF_DAYS: f64 = 30.0;
 const RECENCY_WEIGHT: f64 = 0.002;
@@ -33,215 +34,6 @@ const CORE_MIN_Z: f32 = 1.8;
 const HYBRID_LEX_COS_FLOOR: f32 = 0.58;
 const CORE_LEX_COS_FLOOR: f32 = 0.54;
 const MIN_Z_SAMPLE: usize = 6;
-
-const KO_PARTICLES: &[&str] = &[
-    "에서는",
-    "으로는",
-    "에게는",
-    "한테서",
-    "에서",
-    "으로",
-    "에게",
-    "한테",
-    "까지",
-    "부터",
-    "이랑",
-    "은",
-    "는",
-    "이",
-    "가",
-    "을",
-    "를",
-    "의",
-    "에",
-    "로",
-    "와",
-    "과",
-    "도",
-    "만",
-];
-
-const STOPWORDS: &[&str] = &[
-    "about", "after", "all", "also", "am", "an", "and", "any", "are", "as", "at", "be", "been",
-    "before", "being", "but", "by", "can", "could", "did", "do", "does", "for", "from", "give",
-    "had", "has", "have", "he", "her", "his", "how", "if", "in", "into", "is", "it", "its", "just",
-    "may", "me", "might", "my", "no", "not", "of", "on", "or", "our", "over", "please", "she",
-    "should", "show", "so", "some", "tell", "that", "the", "their", "them", "these", "they",
-    "this", "those", "to", "us", "very", "was", "we", "were", "what", "when", "where", "which",
-    "who", "why", "will", "with", "would", "yes", "you", "your",
-];
-
-fn is_hangul(c: char) -> bool {
-    ('\u{ac00}'..='\u{d7a3}').contains(&c)
-}
-
-fn is_code_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '/' | '.' | '#')
-}
-
-fn is_stopword(tok: &str) -> bool {
-    STOPWORDS.binary_search(&tok).is_ok()
-}
-
-/// Splits a query into high-specificity identifier/code tokens and content word tokens.
-pub(crate) fn extract_tokens(query: &str) -> (Vec<String>, Vec<String>) {
-    let mut code_ids = Vec::new();
-    let mut raw_normal = Vec::new();
-    let mut chars = query.char_indices().peekable();
-    while let Some(&(start, ch)) = chars.peek() {
-        if is_code_char(ch) {
-            let mut end = start;
-            while let Some(&(idx, c)) = chars.peek() {
-                if !is_code_char(c) {
-                    break;
-                }
-                end = idx + c.len_utf8();
-                chars.next();
-            }
-            let raw = query[start..end].trim_matches('.');
-            if raw.chars().count() < 2 {
-                continue;
-            }
-            let lower = raw.to_ascii_lowercase();
-            let has_punct = raw.bytes().any(|b| matches!(b, b'_' | b'-' | b'/' | b'#'));
-            let has_alnum = raw.bytes().any(|b| b.is_ascii_alphanumeric());
-            let all_digits = raw.bytes().all(|b| b.is_ascii_digit());
-            let mixed_upper_digit = raw.bytes().any(|b| b.is_ascii_uppercase())
-                && raw.bytes().any(|b| b.is_ascii_digit());
-            let is_code = (raw.len() >= 4 && has_punct && has_alnum)
-                || (raw.len() >= 4 && all_digits)
-                || (raw.len() >= 4 && mixed_upper_digit);
-            if is_code {
-                if code_ids.len() < MAX_CODE_TOKENS && !code_ids.contains(&lower) {
-                    code_ids.push(lower);
-                }
-            } else if raw_normal.len() < MAX_NORMAL_TOKENS && !raw_normal.contains(&lower) {
-                raw_normal.push(lower);
-            }
-        } else if ch.is_alphanumeric() {
-            let mut end = start;
-            while let Some(&(idx, c)) = chars.peek() {
-                if !c.is_alphanumeric() || is_code_char(c) {
-                    break;
-                }
-                end = idx + c.len_utf8();
-                chars.next();
-            }
-            let lower = query[start..end].to_lowercase();
-            if lower.chars().count() >= 2
-                && raw_normal.len() < MAX_NORMAL_TOKENS
-                && !raw_normal.contains(&lower)
-            {
-                raw_normal.push(lower);
-            }
-        } else {
-            chars.next();
-        }
-    }
-    let filtered: Vec<String> = raw_normal
-        .iter()
-        .filter(|t| !is_stopword(t))
-        .cloned()
-        .collect();
-    let normal = if filtered.is_empty() && code_ids.is_empty() {
-        raw_normal
-    } else {
-        filtered
-    };
-    (code_ids, normal)
-}
-
-/// Strips one trailing Korean particle from pure-Hangul tokens of 3+ syllables.
-fn token_variants(tok: &str) -> Vec<String> {
-    let mut out = vec![tok.to_owned()];
-    if tok.chars().all(is_hangul) && tok.chars().count() >= 3 {
-        for &suf in KO_PARTICLES {
-            if let Some(stem) = tok.strip_suffix(suf)
-                && stem.chars().count() >= 2
-            {
-                out.push(stem.to_owned());
-                break;
-            }
-        }
-    }
-    out
-}
-
-/// Whole-word match for ASCII tokens (prevents `"in"` matching `"morning"` or `"scheduled"` matching `"schedule"`).
-fn contains_token(body_lower: &str, token: &str) -> bool {
-    if !token.is_ascii() {
-        return body_lower.contains(token);
-    }
-    let bytes = body_lower.as_bytes();
-    let len = token.len();
-    let mut start = 0;
-    while let Some(rel) = body_lower[start..].find(token) {
-        let pos = start + rel;
-        let end = pos + len;
-        let left_ok = pos == 0 || !bytes[pos - 1].is_ascii_alphanumeric();
-        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
-        if left_ok && right_ok {
-            return true;
-        }
-        start = pos + 1;
-    }
-    false
-}
-
-fn push_word_trigrams(word: &str, char_buf: &mut Vec<char>, out: &mut HashSet<[char; 3]>) {
-    char_buf.clear();
-    char_buf.push(' ');
-    char_buf.push(' ');
-    char_buf.extend(word.chars());
-    char_buf.push(' ');
-    for win in char_buf.windows(3) {
-        out.insert([win[0], win[1], win[2]]);
-    }
-}
-
-fn query_trigrams(code_ids: &[String], variant_sets: &[Vec<String>]) -> HashSet<[char; 3]> {
-    let mut out = HashSet::new();
-    let mut char_buf = Vec::new();
-    for code in code_ids {
-        push_word_trigrams(code, &mut char_buf, &mut out);
-    }
-    for vars in variant_sets {
-        if let Some(stem) = vars.last() {
-            push_word_trigrams(stem, &mut char_buf, &mut out);
-        }
-    }
-    out
-}
-
-/// Locale-independent Unicode character-trigram containment similarity in `[0.0, 1.0]`.
-fn trigram_word_sim_with(
-    q_trigrams: &HashSet<[char; 3]>,
-    body_lower: &str,
-    char_buf: &mut Vec<char>,
-    body_trigrams: &mut HashSet<[char; 3]>,
-) -> f32 {
-    if q_trigrams.is_empty() {
-        return 0.0;
-    }
-    body_trigrams.clear();
-    for word in body_lower
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-    {
-        push_word_trigrams(word, char_buf, body_trigrams);
-    }
-    let hits = q_trigrams
-        .iter()
-        .filter(|g| body_trigrams.contains(*g))
-        .count();
-    hits as f32 / q_trigrams.len() as f32
-}
-
-#[cfg(test)]
-fn trigram_word_sim(q_trigrams: &HashSet<[char; 3]>, body_lower: &str) -> f32 {
-    let (mut char_buf, mut body_trigrams) = (Vec::new(), HashSet::new());
-    trigram_word_sim_with(q_trigrams, body_lower, &mut char_buf, &mut body_trigrams)
-}
 
 struct RowData {
     id: String,
@@ -382,13 +174,12 @@ impl Store {
         if query.text.len() > MAX_MEMORY_QUERY_BYTES || query.text.contains('\0') {
             return Err(Error::Invalid.into());
         }
-        let limit = usize::try_from(query.limit.clamp(1, MAX_HITS as u32)).unwrap_or(MAX_HITS);
         let trimmed = query.text.trim();
         if trimmed.is_empty() {
-            let mut hits = self.memory_search(at, "").await?;
-            hits.truncate(limit);
-            return Ok(hits);
+            let limit = (query.limit as usize).clamp(1, MAX_MEMORY_LIST + 1);
+            return self.memory_recent(at, limit).await;
         }
+        let limit = usize::try_from(query.limit.clamp(1, MAX_HITS as u32)).unwrap_or(MAX_HITS);
 
         let (mut tx, me) = begin_read(self, at).await?;
         let (principal, kind, agent): (String, String, String) =
@@ -546,45 +337,5 @@ impl Store {
         .await?;
         tx.commit().await?;
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn extract_tokens_splits_code_identifiers_and_korean_words() {
-        let (codes, words) =
-            extract_tokens("지난주에 발생한 ERR_LEASE_4092 티켓 PAY-8841 포트 55432 해결");
-        assert_eq!(codes, ["err_lease_4092", "pay-8841", "55432"]);
-        assert!(words.contains(&"지난주에".to_owned()));
-        assert!(words.contains(&"티켓".to_owned()));
-        assert_eq!(token_variants("지난주에"), ["지난주에", "지난주"]);
-        assert_eq!(token_variants("클라이밍은"), ["클라이밍은", "클라이밍"]);
-        assert_eq!(token_variants("scheduled"), ["scheduled"]);
-    }
-
-    #[test]
-    fn stopwords_ascii_boundaries_and_unicode_trigrams_behave_cleanly() {
-        assert!(STOPWORDS.windows(2).all(|w| w[0] < w[1]));
-        let (codes, words) =
-            extract_tokens("USER-QUESTION-9034 Tell me today's agenda and coffee plans");
-        assert_eq!(codes, ["user-question-9034"]);
-        assert!(words.contains(&"coffee".to_owned()));
-        assert!(!words.contains(&"tell".to_owned()));
-        assert!(!words.contains(&"and".to_owned()));
-
-        assert!(contains_token("drink coffee only", "coffee"));
-        assert!(!contains_token(
-            "today's schedule has a meeting",
-            "scheduled"
-        ));
-        assert!(!contains_token("morning coffee", "in"));
-        assert!(contains_token("매주 수요일 클라이밍 짐", "클라이밍"));
-
-        let q = query_trigrams(&[], &[vec!["클라이밍".into()]]);
-        assert!(trigram_word_sim(&q, "매주 수요일 클라이밍 짐에 간다") > 0.9);
-        assert_eq!(trigram_word_sim(&q, "오늘 서울 날씨"), 0.0);
     }
 }

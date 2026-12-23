@@ -231,13 +231,19 @@ impl DelegationStore for FakeDelegation {
 #[derive(Default)]
 pub(super) struct FakeMemory {
     pub hits: Mutex<Vec<MemoryHit>>,
+    pub asked: Mutex<Vec<bot_core::memory::MemoryQuery>>,
     pub fail: Mutex<bool>,
     pub auto_saved: Mutex<Vec<bot_core::memory::MemorySave>>,
     pub auto_forgotten: Mutex<Vec<MemoryId>>,
 }
 
 impl MemoryStore for FakeMemory {
-    fn search(&self, _: Attempt, _: String) -> Reply<'_, Vec<MemoryHit>> {
+    fn search_hybrid(
+        &self,
+        _: Attempt,
+        query: bot_core::memory::MemoryQuery,
+    ) -> Reply<'_, Vec<MemoryHit>> {
+        lock(&self.asked).push(query);
         let (hits, fail) = (lock(&self.hits).clone(), *lock(&self.fail));
         Box::pin(async move {
             if fail {

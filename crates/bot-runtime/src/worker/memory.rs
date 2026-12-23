@@ -5,12 +5,15 @@ use crate::context;
 use bot_core::{
     command::MemoryHit,
     id::{Attempt, Revision},
-    memory::{MAX_MEMORY_QUERY_BYTES, MemoryCandidate, MemoryDecision, MemoryQuery, MemorySave},
+    memory::{
+        Embedder, MAX_MEMORY_QUERY_BYTES, MemoryCandidate, MemoryDecision, MemoryQuery, MemorySave,
+    },
     port::Error,
     state::{ConversationKind, RunContext, RunOrigin, Visibility},
 };
 
-/// Strips null bytes and bounds a memory recall query to `MAX_MEMORY_QUERY_BYTES` on a UTF-8 boundary.
+/// Strips null bytes and bounds a memory recall query to `MAX_MEMORY_QUERY_BYTES` on UTF-8 boundaries.
+/// A long message usually ends with what it asks, so both ends survive.
 pub(crate) fn sanitize_query(raw: &str) -> String {
     let cleaned = if raw.contains('\0') {
         std::borrow::Cow::Owned(raw.replace('\0', " "))
@@ -20,62 +23,39 @@ pub(crate) fn sanitize_query(raw: &str) -> String {
     if cleaned.len() <= MAX_MEMORY_QUERY_BYTES {
         return cleaned.into_owned();
     }
-    let mut end = MAX_MEMORY_QUERY_BYTES;
-    while end > 0 && !cleaned.is_char_boundary(end) {
-        end -= 1;
+    let mut head = MAX_MEMORY_QUERY_BYTES / 2 - 1;
+    while !cleaned.is_char_boundary(head) {
+        head -= 1;
     }
-    cleaned[..end].to_owned()
+    let mut tail = cleaned.len() - MAX_MEMORY_QUERY_BYTES / 2;
+    while !cleaned.is_char_boundary(tail) {
+        tail += 1;
+    }
+    format!("{} {}", &cleaned[..head], &cleaned[tail..])
 }
 
 impl Worker {
-    /// Lazily backfills a bounded batch of unembedded rows in one batch request and runs hybrid or lexical recall.
+    /// Ranks memory against the question by words, plus embeddings when configured (lazily backfilling a bounded batch of rows first).
     pub(super) async fn recall_memory(
         &self,
         attempt: &Attempt,
         raw_query: String,
     ) -> Result<Vec<MemoryHit>, Error> {
         let query = sanitize_query(&raw_query);
-        let Some(embedder) = &self.embedder else {
-            return self.deps.memory.search(attempt.clone(), query).await;
-        };
-        if let Ok(pending) = self
-            .deps
-            .memory
-            .unembedded(
-                attempt.profile.clone(),
-                embedder.model().to_owned(),
-                embedder.dimensions(),
-                16,
-            )
-            .await
-            && !pending.is_empty()
-        {
-            let bodies: Vec<&str> = pending.iter().map(|item| item.body.as_str()).collect();
-            match embedder.embed_batch(&attempt.profile, &bodies).await {
-                Ok(embeddings) => {
-                    for (item, maybe) in pending.into_iter().zip(embeddings) {
-                        if let Some(emb) = maybe {
-                            let _ = self
-                                .deps
-                                .memory
-                                .store_embedding(
-                                    attempt.profile.clone(),
-                                    item.id,
-                                    item.body_sha256,
-                                    emb,
-                                )
-                                .await;
-                        }
-                    }
-                }
-                Err(Error::Stale) => return Err(Error::Stale),
-                Err(_) => {}
-            }
+        // A request without words (an image alone) asks for no particular note.
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
         }
-        let embedding = match embedder.embed(&attempt.profile, &query).await {
-            Ok(emb) => emb,
-            Err(Error::Stale) => return Err(Error::Stale),
-            Err(_) => None,
+        let embedding = match &self.embedder {
+            Some(embedder) => {
+                self.backfill_embeddings(attempt, embedder.as_ref()).await?;
+                match embedder.embed(&attempt.profile, &query).await {
+                    Ok(emb) => emb,
+                    Err(Error::Stale) => return Err(Error::Stale),
+                    Err(_) => None,
+                }
+            }
+            None => None,
         };
         self.deps
             .memory
@@ -88,6 +68,51 @@ impl Worker {
                 },
             )
             .await
+    }
+
+    async fn backfill_embeddings(
+        &self,
+        attempt: &Attempt,
+        embedder: &dyn Embedder,
+    ) -> Result<(), Error> {
+        let Ok(pending) = self
+            .deps
+            .memory
+            .unembedded(
+                attempt.profile.clone(),
+                embedder.model().to_owned(),
+                embedder.dimensions(),
+                16,
+            )
+            .await
+        else {
+            return Ok(());
+        };
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let bodies: Vec<&str> = pending.iter().map(|item| item.body.as_str()).collect();
+        match embedder.embed_batch(&attempt.profile, &bodies).await {
+            Ok(embeddings) => {
+                for (item, maybe) in pending.into_iter().zip(embeddings) {
+                    if let Some(emb) = maybe {
+                        let _ = self
+                            .deps
+                            .memory
+                            .store_embedding(
+                                attempt.profile.clone(),
+                                item.id,
+                                item.body_sha256,
+                                emb,
+                            )
+                            .await;
+                    }
+                }
+                Ok(())
+            }
+            Err(Error::Stale) => Err(Error::Stale),
+            Err(_) => Ok(()),
+        }
     }
 
     /// Runs post-turn System One classification strictly after `Flow::Done` so failed, cancelled,

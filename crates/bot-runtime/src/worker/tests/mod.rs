@@ -13,6 +13,7 @@ mod knowledge_and_guard;
 mod lifecycle;
 mod memory_judge;
 mod outcome;
+mod recall;
 mod session;
 mod shutdown;
 mod step_usage;
