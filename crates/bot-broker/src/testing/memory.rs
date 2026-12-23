@@ -123,6 +123,7 @@ impl MemoryStore for MemMemory {
                     id: id.clone(),
                     visibility: e.visibility,
                     text: e.text.clone(),
+                    saved: std::time::UNIX_EPOCH,
                 })
                 .collect();
             hits.sort_by(|a, b| a.id.0.cmp(&b.id.0));

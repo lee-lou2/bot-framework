@@ -3,7 +3,7 @@
 use crate::{
     audit::Entry,
     codec::*,
-    db::{R, Store},
+    db::{R, Store, ms_to_time},
 };
 use bot_core::{
     command::{MemoryHit, MemoryPreview, MemorySeed},
@@ -118,10 +118,10 @@ impl Store {
             (me.get("principal"), me.get("conv_kind"), me.get("agent"));
         let private_ok = matches!(kind.as_str(), "direct" | "cli");
         let rows = sqlx::query(
-            "select id, visibility, body from bot_memories m
+            "select id, visibility, body, created_ms from bot_memories m
              where m.profile = $1 and m.deleted_ms is null and m.superseded_by is null and m.agent = any($2)
                and (m.visibility = 'profile' or ($4 and m.owner = $3))
-             order by m.updated_ms desc, m.id
+             order by m.created_ms desc, m.id
              limit $5",
         )
         .bind(&at.profile.0)
@@ -137,6 +137,7 @@ impl Store {
                 id: MemoryId(r.get("id")),
                 visibility: visibility_of(&r.get::<String, _>("visibility")),
                 text: r.get("body"),
+                saved: ms_to_time(r.get("created_ms")),
             })
             .collect();
         if hits.iter().any(|h| h.visibility == Visibility::Private) {
@@ -156,10 +157,10 @@ impl Store {
             return Ok(Vec::new());
         }
         let rows = sqlx::query(
-            "select id, body from bot_memories m
+            "select id, body, created_ms from bot_memories m
              where m.profile = $1 and m.deleted_ms is null and m.superseded_by is null and m.agent = any($2)
                and m.owner = $3 and m.visibility = 'private' and m.kind = 'core' and octet_length(m.body) <= $4
-             order by m.updated_ms desc, m.id desc
+             order by m.created_ms desc, m.id desc
              limit $5",
         )
         .bind(&at.profile.0)
@@ -179,6 +180,7 @@ impl Store {
                     id: MemoryId(r.get("id")),
                     visibility: Visibility::Private,
                     text,
+                    saved: ms_to_time(r.get("created_ms")),
                 })
             })
             .collect();

@@ -7,6 +7,7 @@ use super::{
 };
 use bot_core::{
     ledger::ApprovalState,
+    port::{Broker, ModelCall},
     schedule::{DELIVER_CALL, UNROUTED_NOTICE, UnsentReason},
     state::{ConversationKind, Risk},
 };
@@ -297,4 +298,31 @@ fn a_recipient_that_leaves_while_the_call_is_being_prepared_is_caught_right_befo
     assert_eq!(w.ledger.approval_state(&nonce), ApprovalState::Superseded);
     assert_eq!(w.replies.notices().len(), 1);
     assert!(w.replies.outbox().is_empty());
+}
+
+#[test]
+fn the_model_is_told_why_a_destination_was_refused() {
+    let w = slack_world();
+    let refusal = |call: &str, args: &str| match block_on(w.broker.call_for_model(w.tool_call(
+        "r1",
+        1,
+        call,
+        "schedule.create",
+        args,
+    ))) {
+        Ok(ModelCall::Refused(reason)) => reason.word(),
+        _ => panic!("expected a refusal"),
+    };
+    let unknown = format!(
+        r##"{{"at":"{AT}","instruction":"report","destination":{{"binding":"slack","conversation":{{"kind":"channel","id":"#random"}}}}}}"##
+    );
+    assert_eq!(refusal("c1", &unknown), "destination_unregistered");
+
+    let mut ctx = run_context("personal", "r1", 1, OWNER, "main", &WITH_SCHEDULE);
+    ctx.conversation.kind = ConversationKind::Cli;
+    w.ledger.add_run(ctx);
+    assert_eq!(
+        refusal("c2", &with_destination("report")),
+        "destination_unsupported"
+    );
 }

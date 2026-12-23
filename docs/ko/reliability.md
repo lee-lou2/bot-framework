@@ -56,7 +56,8 @@ VM CLI 프런트(`claude-cli`, `codex-cli`, `agy-cli`)와 직접 API 워커(`ant
 | 실행 전 판정 | 모델에 표시되는 봉인 단어 |
 |---|---|
 | 없는 도구 / 잘못된 입력 | `unknown_tool` / `invalid` |
-| 권한·스코프 부족, 도구 자격 증명 누락, 허용되지 않은 스케줄 대상 | `denied` |
+| 권한·스코프 부족, 도구 자격 증명 누락 | `denied` |
+| 등록되지 않은 예약 대상 / 이 대화나 호스트에서 쓸 수 없는 대상 | `destination_unregistered` / `destination_unsupported` |
 | 호출 내용 충돌 | `conflict` |
 | VM CLI 호출의 리비전 불일치 | `stale` |
 | 속도 또는 동시성 제한 도달 | `unavailable` |

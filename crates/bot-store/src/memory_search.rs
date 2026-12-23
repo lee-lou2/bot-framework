@@ -1,7 +1,7 @@
 //! Hybrid memory search (lexical terms + IEEE-754 f16 cosine + RRF + recency) and lock-free embedding backfill.
 use crate::{
     codec::ids_ok,
-    db::{R, Store},
+    db::{R, Store, ms_to_time},
     memory::{begin_read, flag_private, lineage, visibility_of},
     memory_terms::{
         contains_token, extract_tokens, query_trigrams, token_variants, trigram_word_sim_with,
@@ -40,6 +40,7 @@ struct RowData {
     visibility: Visibility,
     kind: MemoryKind,
     body: String,
+    created_ms: i64,
     updated_ms: i64,
     wsim: f32,
     cos: Option<f32>,
@@ -161,6 +162,7 @@ fn rank_candidates(
             id: MemoryId(rows[i].id.clone()),
             visibility: rows[i].visibility,
             text: rows[i].body.clone(),
+            saved: ms_to_time(rows[i].created_ms),
         })
         .collect()
 }
@@ -194,7 +196,7 @@ impl Store {
         let q_dim = query.embedding.as_ref().map(|e| e.dim() as i32);
 
         let pg_rows = sqlx::query(
-            "select m.id, m.visibility, m.kind, m.body, m.updated_ms,
+            "select m.id, m.visibility, m.kind, m.body, m.created_ms, m.updated_ms,
                     case when $5::text is not null and m.embedding_model = $5 and m.embedding_dim = $6
                          then m.embedding_f16 else null end as emb
              from bot_memories m
@@ -240,6 +242,7 @@ impl Store {
                 visibility: visibility_of(&row.get::<String, _>("visibility")),
                 kind: MemoryKind::parse(&row.get::<String, _>("kind")).unwrap_or(MemoryKind::Fact),
                 body,
+                created_ms: row.get("created_ms"),
                 updated_ms: row.get("updated_ms"),
                 wsim,
                 cos,

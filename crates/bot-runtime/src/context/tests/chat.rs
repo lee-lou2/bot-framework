@@ -261,6 +261,7 @@ fn the_memory_query_is_the_last_user_turn_and_trusted_memory_stays_in_the_system
         id: MemoryId("m1".into()),
         visibility: Visibility::Private,
         text: "The owner is an early riser".into(),
+        saved: std::time::UNIX_EPOCH,
     }];
     let out = build(&snap, &run, &[], &memory);
     assert!(!out.system.contains("early riser"));

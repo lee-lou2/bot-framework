@@ -65,6 +65,7 @@ fn surrounding_messages_sit_right_before_the_question_as_untrusted_lines() {
         id: MemoryId("m1".into()),
         visibility: Visibility::Profile,
         text: "likes light layouts".into(),
+        saved: std::time::UNIX_EPOCH,
     }];
     let out = build(&snap, &run, &history, &memory);
     let texts: Vec<&str> = out.conversation.iter().map(|m| m.text.as_str()).collect();

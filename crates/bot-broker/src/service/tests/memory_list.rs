@@ -61,3 +61,10 @@ fn a_search_with_a_query_stays_within_its_own_cap() {
     assert_eq!(hits(&wide), 20);
     assert!(wide.get("more").is_none(), "{wide}");
 }
+
+#[test]
+fn listed_notes_say_when_they_were_saved() {
+    let w = world(1);
+    // The double saves at the epoch and the clock stands in 1970: a date of this year.
+    assert_eq!(search(&w, "c1", "{}")["hits"][0]["saved"], "01-01");
+}

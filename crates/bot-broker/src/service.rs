@@ -160,8 +160,8 @@ impl Broker for BrokerService {
                 return Err(error);
             };
             match preflight::confirm(self.parts.ledger.as_ref(), Some(self), call, reason).await {
-                Ok(true) => Ok(ModelCall::Refused(reason)),
-                Ok(false) => Err(error),
+                Ok(Some(reason)) => Ok(ModelCall::Refused(reason)),
+                Ok(None) => Err(error),
                 Err(Error::Stale) => Err(Error::Stale),
                 Err(_) => Err(Error::Unavailable),
             }

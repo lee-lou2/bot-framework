@@ -56,7 +56,8 @@ Both the VM CLI front (`claude-cli`, `codex-cli`, `agy-cli`) and direct API work
 | Pre-execution verdict | Sealed word shown to model |
 |---|---|
 | Missing tool / invalid input | `unknown_tool` / `invalid` |
-| Missing permission or scope, missing tool credential, disallowed schedule destination | `denied` |
+| Missing permission or scope, missing tool credential | `denied` |
+| Schedule destination not registered / not usable from this conversation or host | `destination_unregistered` / `destination_unsupported` |
 | Call content conflict | `conflict` |
 | Revision mismatch on VM CLI call | `stale` |
 | Rate or concurrency limit reached | `unavailable` |

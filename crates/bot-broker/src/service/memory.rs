@@ -6,9 +6,13 @@
 //!   computes embeddings after approval passes so unapproved text is never sent upstream early.
 
 mod args;
+mod similar;
 pub(super) use args::judged;
 
-use self::args::{parse_forget, parse_save, parse_search};
+use self::{
+    args::{parse_forget, parse_save, parse_search},
+    similar::saved_date,
+};
 use super::{
     BrokerService,
     call::{Flow, Note},
@@ -242,6 +246,7 @@ impl BrokerService {
             Ok(mut hits) => {
                 let more = listing && hits.len() > parsed.limit;
                 hits.truncate(parsed.limit);
+                let now = self.parts.clock.now();
                 let items: Vec<Value> = hits
                     .into_iter()
                     .map(|h| {
@@ -251,6 +256,7 @@ impl BrokerService {
                                 Visibility::Private => "private",
                                 Visibility::Profile => "profile",
                             },
+                            "saved": saved_date(h.saved, now, &flow.snapshot.timezone),
                             "text": h.text,
                         })
                     })
@@ -398,6 +404,7 @@ impl BrokerService {
                 flow.attempt.run.0, flow.attempt.generation.0, flow.call.0
             ),
         };
+        let (text, probe) = (parsed.text.clone(), embedding.clone());
         let saved = self
             .parts
             .memory
@@ -411,11 +418,17 @@ impl BrokerService {
                 },
             )
             .await?;
-        let result = JsonPayload(
-            json!({ "id": saved.id.0, "deduplicated": saved.deduplicated }).to_string(),
-        );
+        // Beside the recorded receipt, so a replay stays as it was and the ledger copies no other note.
+        let mut receipt = json!({ "id": saved.id.0, "deduplicated": saved.deduplicated });
+        let zone = &flow.snapshot.timezone;
+        let similar = self
+            .similar_memories(&flow.attempt, &text, probe, &saved.id, zone)
+            .await;
+        if !similar.is_empty() {
+            receipt["similar"] = Value::Array(similar);
+        }
         self.still_current(&flow).await?;
-        Ok(CallResult::Done(result))
+        Ok(CallResult::Done(JsonPayload(receipt.to_string())))
     }
 
     async fn memory_forget_flow(

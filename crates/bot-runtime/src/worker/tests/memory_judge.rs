@@ -84,11 +84,13 @@ async fn auto_captures_dm_saves_with_embedding_and_supersedes_private_candidates
             id: MemoryId("priv-1".into()),
             visibility: Visibility::Private,
             text: "Lives in Gangnam".into(),
+            saved: std::time::UNIX_EPOCH,
         },
         MemoryHit {
             id: MemoryId("shared-1".into()),
             visibility: Visibility::Profile,
             text: "Team deploy window".into(),
+            saved: std::time::UNIX_EPOCH,
         },
     ]);
     let judge = ScriptedJudge::returning(Ok(MemoryDecision::Save {

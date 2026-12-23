@@ -200,6 +200,17 @@ pub(crate) fn local_date(now: SystemTime, zone: &str) -> String {
     local_time(now, zone).format("%Y-%m-%d").to_string()
 }
 
+/// `11-24` for this year, `2025-12-29` otherwise, on the profile's clock.
+fn saved_date(at: SystemTime, now: SystemTime, zone: &str) -> String {
+    let at = local_time(at, zone);
+    let format = if at.year() == local_time(now, zone).year() {
+        "%m-%d"
+    } else {
+        "%Y-%m-%d"
+    };
+    at.format(format).to_string()
+}
+
 fn clock(now: SystemTime, zone: &str) -> String {
     let local = local_time(now, zone);
     let weekday = WEEKDAYS[local.weekday().num_days_from_monday() as usize];
@@ -438,7 +449,8 @@ pub fn assemble_with_knowledge(
     if effective.contains(bot_core::builtin::MEMORY_SAVE_TOOL) {
         sections.push(memory::TOOL_GUIDANCE.to_owned());
     }
-    let preferences = memory::preferences(input.preferences);
+    let saved = |at| saved_date(at, input.now, &snapshot.timezone);
+    let preferences = memory::preferences(input.preferences, &saved);
     if preferences.is_some() {
         sections.push(memory::PREFERENCES_NOTICE.to_owned());
     }
@@ -480,7 +492,7 @@ pub fn assemble_with_knowledge(
     sections.extend(past.notice());
     // Keep recalled memory, chat messages, and tool results out of system instructions; place bodies in untrusted user blocks below.
     let references = [
-        memory::reference(input.memory, input.preferences),
+        memory::reference(input.memory, input.preferences, &saved),
         actions::reference(turns, input.now, &snapshot.timezone),
         surroundings::reference(snapshot, run, turns, input.now),
     ];

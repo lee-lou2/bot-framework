@@ -193,3 +193,32 @@ fn memory_forget_requires_owner_dm_or_cli_and_honors_policy_approval() {
     // Replay succeeds idempotently even though the memory is already removed.
     assert_eq!(done(w.call("c1", "memory.forget", r#"{"id":"m1"}"#)), res);
 }
+
+#[test]
+fn saving_names_similar_private_notes_so_a_stale_one_can_be_replaced() {
+    let (w, embedder) = mem_world();
+    w.memory
+        .add("m-old", OWNER, Visibility::Private, "office floor seven");
+    w.memory.add(
+        "m-team",
+        "local:alice",
+        Visibility::Profile,
+        "office floor seven, shared",
+    );
+    let save = |call: &str, text: &str| -> serde_json::Value {
+        let args = serde_json::json!({ "text": text }).to_string();
+        serde_json::from_str(&done(w.call(call, "memory.save", &args))).unwrap()
+    };
+    let saved = save("c1", "office floor");
+    assert_eq!(
+        saved["similar"],
+        serde_json::json!([{ "id": "m-old", "saved": "01-01", "text": "office floor seven" }]),
+        "not the note just saved, nor anyone's shared one: {saved}"
+    );
+    assert!(save("c2", "a different thing").get("similar").is_none());
+    assert_eq!(
+        embedder.count(),
+        2,
+        "one embedding per save, reused to compare"
+    );
+}

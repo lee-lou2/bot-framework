@@ -257,6 +257,8 @@ pub struct MemoryHit {
     pub id: MemoryId,
     pub visibility: Visibility,
     pub text: String,
+    /// When this text was saved, so a newer note can be told from an older one.
+    pub saved: std::time::SystemTime,
 }
 
 /// Full body shown on approval cards; intentionally omits `Debug` to avoid leaking text in diagnostics.
