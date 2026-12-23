@@ -82,7 +82,7 @@ pub const MEMORY_SAVE: ModelTool = ModelTool {
     class: Risk::Write,
     external: false,
     super_admin: false,
-    description: "Save a concise private memory entry in your own 1:1 DM or CLI conversation. Optionally set kind ('fact' or 'core') and supersedes (existing memory ID replaced by this update). Requires owner approval only when policy.approve includes memory.save.",
+    description: "Save a concise private memory entry in your own 1:1 DM or CLI conversation. Optionally set kind ('fact' or 'core') and supersedes (existing memory ID replaced by this update). A `similar` list in the result shows existing notes like this one with their dates: if one is now wrong, forget it with memory.forget (or pass its ID as supersedes when saving). Requires owner approval only when policy.approve includes memory.save.",
     schema: r#"{"additionalProperties":false,"properties":{"kind":{"enum":["fact","core"],"type":"string"},"supersedes":{"maxLength":128,"minLength":1,"type":"string"},"text":{"maxLength":8192,"minLength":1,"type":"string"}},"required":["text"],"type":"object"}"#,
 };
 pub const MEMORY_SAVE_TOOL: &str = MEMORY_SAVE.id;

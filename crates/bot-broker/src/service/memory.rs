@@ -6,9 +6,13 @@
 //!   computes embeddings after approval passes so unapproved text is never sent upstream early.
 
 mod args;
+mod similar;
 pub(super) use args::judged;
 
-use self::args::{parse_forget, parse_save, parse_search};
+use self::{
+    args::{parse_forget, parse_save, parse_search},
+    similar::saved_date,
+};
 use super::{
     BrokerService,
     call::{Flow, Note},
@@ -30,10 +34,7 @@ use bot_core::{
     scope::authorize,
     state::{Risk, RunContext, Visibility},
 };
-use chrono::{DateTime, Datelike, Utc};
-use chrono_tz::Tz;
 use serde_json::{Value, json};
-use std::time::SystemTime;
 
 pub fn is_builtin(tool: &str) -> bool {
     matches!(
@@ -48,18 +49,6 @@ pub fn mutating_tool(tool: &str) -> Option<Tool> {
         MEMORY_FORGET_TOOL => Some(MEMORY_FORGET.declaration()),
         _ => None,
     }
-}
-
-/// `11-24` for this year, `2025-12-29` otherwise, on the profile's clock.
-fn saved_date(at: SystemTime, now: SystemTime, zone: &str) -> String {
-    let tz: Tz = zone.parse().unwrap_or(chrono_tz::UTC);
-    let [at, now] = [at, now].map(|t| DateTime::<Utc>::from(t).with_timezone(&tz));
-    let format = if at.year() == now.year() {
-        "%m-%d"
-    } else {
-        "%Y-%m-%d"
-    };
-    at.format(format).to_string()
 }
 
 impl BrokerService {
@@ -415,6 +404,7 @@ impl BrokerService {
                 flow.attempt.run.0, flow.attempt.generation.0, flow.call.0
             ),
         };
+        let (text, probe) = (parsed.text.clone(), embedding.clone());
         let saved = self
             .parts
             .memory
@@ -428,11 +418,17 @@ impl BrokerService {
                 },
             )
             .await?;
-        let result = JsonPayload(
-            json!({ "id": saved.id.0, "deduplicated": saved.deduplicated }).to_string(),
-        );
+        // Beside the recorded receipt, so a replay stays as it was and the ledger copies no other note.
+        let mut receipt = json!({ "id": saved.id.0, "deduplicated": saved.deduplicated });
+        let zone = &flow.snapshot.timezone;
+        let similar = self
+            .similar_memories(&flow.attempt, &text, probe, &saved.id, zone)
+            .await;
+        if !similar.is_empty() {
+            receipt["similar"] = Value::Array(similar);
+        }
         self.still_current(&flow).await?;
-        Ok(CallResult::Done(result))
+        Ok(CallResult::Done(JsonPayload(receipt.to_string())))
     }
 
     async fn memory_forget_flow(
