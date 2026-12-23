@@ -79,11 +79,11 @@ async fn a_call_refused_before_it_is_recorded_does_not_spend_an_attempt() {
     );
     assert_eq!(
         rig.query("select body from {s}.bot_steps where key like 'cli-refusal-%'"),
-        "\"denied\""
+        "\"destination_unsupported\""
     );
     assert_eq!(
         tool_result(&rig.upstream, "toolu_a1").as_deref(),
-        Some("denied")
+        Some("destination_unsupported")
     );
     // Exactly two model requests: tool call turn + final turn after seeing the refusal.
     assert_eq!(rig.upstream.requests().len(), 2, "{rows}");
