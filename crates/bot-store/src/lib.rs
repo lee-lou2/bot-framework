@@ -55,6 +55,7 @@ mod schedule;
 mod share;
 mod shutdown;
 mod slack_events;
+mod stop;
 mod threads;
 mod unsent;
 mod user_due;

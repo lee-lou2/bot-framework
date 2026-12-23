@@ -43,6 +43,7 @@ pub(crate) fn dedicated_tool(tool: &str) -> bool {
             | bot_core::builtin::MEMORY_FORGET_TOOL
             | CREATE_TOOL
             | CANCEL_TOOL
+            | bot_core::builtin::STOP_TOOL
             | DELIVER_TOOL
     )
 }

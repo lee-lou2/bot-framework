@@ -88,10 +88,12 @@ async fn builtin_listings_follow_the_agent_ceiling_for_both_dialects() {
         let worker = w.worker(&w.pg.store, models(kind, &api), config());
         assert_eq!(worker.run_once().await, Some(Outcome::Succeeded));
         let wire = &api.seen()[0];
-        assert_eq!(wire.tool_names().len(), 4, "{kind:?}");
+        // The scoped built-ins, plus `request.stop`, which `run` covers.
+        assert_eq!(wire.tool_names().len(), SCOPES.len(), "{kind:?}");
         for tool in &SCOPES[1..] {
             wire.alias(tool);
         }
+        wire.alias("request.stop");
         assert!(
             !wire
                 .tool_names()

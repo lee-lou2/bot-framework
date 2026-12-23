@@ -213,6 +213,10 @@ impl CallLedger for Store {
         reply!(async move { self.call_lookup(&attempt, &call).await })
     }
 
+    fn stop_requests(&self, start: StartCall) -> Reply<'_, ()> {
+        reply!(self.requests_stop(start))
+    }
+
     fn approval_end(&self, attempt: Attempt, call: CallId) -> Reply<'_, Option<ApprovalEnd>> {
         reply!(async move { self.call_approval_end(&attempt, &call).await })
     }

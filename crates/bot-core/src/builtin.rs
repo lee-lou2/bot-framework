@@ -3,6 +3,7 @@ use crate::{
     command::JsonPayload,
     id::{AgentId, Revision},
     profile::{Scopes, Tool},
+    scope::RUN_SCOPE,
     state::Risk,
 };
 use serde_json::{Value, json};
@@ -13,7 +14,7 @@ pub const REVISION: &str = "builtin-1";
 /// Maximum lookahead for one-shot `schedule.create` (5 leap years, 1,830 days).
 pub const MAX_SCHEDULE_AHEAD_MS: i64 = 5 * 366 * 24 * 3600 * 1000;
 
-/// Spec shared between model tool listings and broker declarations; each tool requires a scope matching its ID.
+/// Spec shared between model tool listings and broker declarations.
 pub struct ModelTool {
     pub id: &'static str,
     pub class: Risk,
@@ -26,12 +27,21 @@ pub struct ModelTool {
 }
 
 impl ModelTool {
+    /// The scope a caller needs: the tool's own ID, except stopping one's own requests, which `run` covers.
+    pub fn scope(&self) -> &'static str {
+        if self.id == STOP.id {
+            RUN_SCOPE
+        } else {
+            self.id
+        }
+    }
+
     pub fn declaration(&self) -> Tool {
         Tool {
             server: "builtin".into(),
             revision: Revision(REVISION.into()),
             class: self.class,
-            scopes: Scopes::from([self.id.to_owned()]),
+            scopes: Scopes::from([self.scope().to_owned()]),
             input: JsonPayload(self.schema.into()),
             description: None,
             env: Default::default(),
@@ -117,6 +127,16 @@ pub const CANCEL: ModelTool = ModelTool {
 };
 pub const CANCEL_TOOL: &str = CANCEL.id;
 
+pub const STOP: ModelTool = ModelTool {
+    id: "request.stop",
+    class: Risk::Write,
+    external: false,
+    super_admin: false,
+    description: "Stop the requests this person made earlier in this conversation that have not finished: still running, queued, or waiting for an approval, whose card then stops working. Use it when they say to cancel or not to do something you have not finished. It only stops: it runs and approves nothing, and leaves schedules alone (use schedule.cancel).",
+    schema: r#"{"additionalProperties":false,"properties":{},"type":"object"}"#,
+};
+pub const STOP_TOOL: &str = STOP.id;
+
 pub const SKILL_INSPECT: ModelTool = ModelTool {
     id: "skill.inspect",
     class: Risk::Read,
@@ -195,6 +215,7 @@ const MODEL_TOOLS: &[ModelTool] = &[
     CREATE,
     LIST,
     CANCEL,
+    STOP,
     SKILL_INSPECT,
     SKILL_CREATE,
     SKILL_UPDATE,
@@ -211,7 +232,7 @@ pub fn model_tools_for(
 ) -> impl Iterator<Item = &'static ModelTool> {
     MODEL_TOOLS
         .iter()
-        .filter(move |spec| (!spec.super_admin || is_super_admin) && scopes.contains(spec.id))
+        .filter(move |spec| (!spec.super_admin || is_super_admin) && scopes.contains(spec.scope()))
 }
 
 pub fn manage_tool(id: &str) -> Option<&'static ModelTool> {

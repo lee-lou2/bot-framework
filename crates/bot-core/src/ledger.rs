@@ -1,6 +1,11 @@
 //! Call and private-DM ledger ports where the store commits generation checks, transitions, and audits atomically.
 
-use crate::{command::JsonPayload, id::*, port::Reply, state::*};
+use crate::{
+    command::JsonPayload,
+    id::*,
+    port::{Error, Reply},
+    state::*,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApprovalState {
@@ -119,6 +124,11 @@ pub trait CallLedger: Send + Sync {
     fn context(&self, attempt: Attempt) -> Reply<'_, RunContext>;
     /// Reads an existing call after validating claim, generation, lease, and cancellation; read-only (no creation, consumption, or audit).
     fn lookup(&self, attempt: Attempt, call: CallId) -> Reply<'_, Option<CallRecord>>;
+    /// Cancels the requester's earlier unfinished requests from this conversation, as `RunAdmin::cancel` does, and
+    /// completes `start` with what it stopped.
+    fn stop_requests(&self, _start: StartCall) -> Reply<'_, ()> {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
     /// Why a blocked call's approval ended it; `None` when the approver's answer or the card's lapse did not.
     fn approval_end(&self, _: Attempt, _: CallId) -> Reply<'_, Option<ApprovalEnd>> {
         Box::pin(async { Ok(None) })

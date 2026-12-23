@@ -158,6 +158,8 @@ mod quarantine;
 mod queue;
 #[path = "suite/races.rs"]
 mod races;
+#[path = "suite/request_stop.rs"]
+mod request_stop;
 #[path = "suite/run_origin.rs"]
 mod run_origin;
 #[path = "suite/schedule.rs"]

@@ -1,4 +1,5 @@
-//! Built-in `schedule.create`, `schedule.list`, and `schedule.cancel` broker handlers.
+//! Built-in `schedule.create`, `schedule.list`, and `schedule.cancel` broker handlers, and `request.stop`, which shares
+//! their owner-only flow and commits through the call ledger.
 //!
 //! Only authenticated human principals may manage schedules, and explicit destinations must match
 //! the profile's host route registry and receive owner approval. Mutating calls commit approval
@@ -26,7 +27,9 @@ use bot_core::{
 mod args;
 use args::{Create, Reject, parse_cancel, parse_list, render_list};
 
-pub use bot_core::builtin::{CANCEL_TOOL, CREATE_TOOL, DELIVER_TOOL, LIST_TOOL, REVISION};
+pub use bot_core::builtin::{
+    CANCEL_TOOL, CREATE_TOOL, DELIVER_TOOL, LIST_TOOL, REVISION, STOP_TOOL,
+};
 
 /// Checks whether built-in schedule arguments are deterministically invalid before execution
 /// (including `at` timestamps already in the past, which stay invalid as time advances).
@@ -42,14 +45,17 @@ pub(super) fn judged(
             Err(_) => true,
         },
         CANCEL_TOOL => parse_cancel(args).is_err(),
-        LIST_TOOL => parse_list(args).is_err(),
+        LIST_TOOL | STOP_TOOL => parse_list(args).is_err(),
         _ => false,
     };
     invalid.then_some(bot_core::cli::CliRefusal::Invalid)
 }
 
 pub fn is_builtin(tool: &str) -> bool {
-    matches!(tool, CREATE_TOOL | LIST_TOOL | CANCEL_TOOL | DELIVER_TOOL)
+    matches!(
+        tool,
+        CREATE_TOOL | LIST_TOOL | CANCEL_TOOL | DELIVER_TOOL | STOP_TOOL
+    )
 }
 
 pub fn create_tool() -> Tool {
@@ -78,6 +84,7 @@ pub fn mutating_tool(id: &str) -> Option<Tool> {
     match id {
         CREATE_TOOL => Some(create_tool()),
         CANCEL_TOOL => Some(cancel_tool()),
+        STOP_TOOL => Some(bot_core::builtin::STOP.declaration()),
         _ => None,
     }
 }
@@ -92,12 +99,14 @@ enum Plan {
     Create(Box<Create>),
     Cancel(ScheduleId),
     List,
+    Stop,
 }
 
 enum Work {
     Create(ScheduleSpec),
     Cancel(ScheduleId),
     List,
+    Stop,
 }
 
 impl BrokerService {
@@ -157,7 +166,9 @@ impl BrokerService {
         note: &mut Note,
     ) -> Result<CallResult, Error> {
         match req.tool.0.as_str() {
-            LIST_TOOL | CREATE_TOOL | CANCEL_TOOL => self.schedule_call(req, note).await,
+            LIST_TOOL | CREATE_TOOL | CANCEL_TOOL | STOP_TOOL => {
+                self.schedule_call(req, note).await
+            }
             _ => Err(Error::Missing),
         }
     }
@@ -262,6 +273,7 @@ impl BrokerService {
         let spec = match tool.0.as_str() {
             CREATE_TOOL => create_tool(),
             CANCEL_TOOL => cancel_tool(),
+            STOP_TOOL => bot_core::builtin::STOP.declaration(),
             _ => list_tool(),
         };
         note.risk = Some(spec.class);
@@ -298,6 +310,7 @@ impl BrokerService {
                 Err(reject) => Err(reject),
             },
             CANCEL_TOOL => parse_cancel(&args).map(|(id, sealed)| (Plan::Cancel(id), sealed, spec)),
+            STOP_TOOL => parse_list(&args).map(|sealed| (Plan::Stop, sealed, spec)),
             _ => parse_list(&args).map(|sealed| (Plan::List, sealed, spec)),
         };
         let (plan, sealed, spec) = match parsed {
@@ -324,6 +337,7 @@ impl BrokerService {
             },
             Plan::Cancel(id) => Work::Cancel(id),
             Plan::List => Work::List,
+            Plan::Stop => Work::Stop,
         };
         let record = self
             .parts
@@ -405,6 +419,10 @@ impl BrokerService {
             }
             Work::Cancel(id) => {
                 self.schedules.cancel(start, id).await?;
+                self.recorded_receipt(&flow).await?
+            }
+            Work::Stop => {
+                self.parts.ledger.stop_requests(start).await?;
                 self.recorded_receipt(&flow).await?
             }
             Work::List => {
