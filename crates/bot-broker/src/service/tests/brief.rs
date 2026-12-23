@@ -1,6 +1,7 @@
 //! A brief agent may not reach stored data through a built-in, whatever it was offered; its other tools work.
 
 use super::*;
+use bot_core::port::ModelCall;
 
 const SCOPES: [&str; 9] = [
     "run",
@@ -160,4 +161,23 @@ fn brief_in_either_the_runs_revision_or_the_current_one_is_enough() {
             "{pinned:?} {current:?}"
         );
     }
+}
+
+#[test]
+fn a_refused_brief_agent_is_not_told_whether_a_destination_exists() {
+    let args = r#"{"instruction":"later","at":"2030-01-01T00:00:00Z","destination":{"binding":"team","conversation":{"kind":"channel","id":"C9"}}}"#;
+    let word = |brief: &[&str]| {
+        let w = world(brief);
+        let call = w.tool_call("child", 1, "c1", "schedule.create", args);
+        match block_on(w.broker.call_for_model(call)) {
+            Ok(ModelCall::Refused(reason)) => reason.word(),
+            _ => panic!("expected a refusal"),
+        }
+    };
+    assert_eq!(word(&["main/research"]), "denied");
+    assert_eq!(
+        word(&[]),
+        "destination_unsupported",
+        "an ordinary agent is told why"
+    );
 }

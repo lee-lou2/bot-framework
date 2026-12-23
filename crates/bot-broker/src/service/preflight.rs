@@ -93,7 +93,8 @@ impl Preflight for BrokerService {
         args: JsonPayload,
     ) -> Reply<'_, Option<CliRefusal>> {
         Box::pin(async move {
-            if tool.0 != schedule::CREATE_TOOL {
+            // A brief agent is told nothing about the destinations the host registers.
+            if tool.0 != schedule::CREATE_TOOL || self.brief_run(&attempt).await?.is_some() {
                 return Ok(None);
             }
             self.refused_destination(&attempt, &args).await
