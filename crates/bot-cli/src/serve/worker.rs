@@ -1,7 +1,7 @@
 //! Worker role wiring: active-revision guards, in-process broker, tool sandbox, model runners, and graceful quiesce.
 
-#[cfg(any(test, feature = "testing"))]
 use super::access::AccessCatalog;
+#[cfg(any(test, feature = "testing"))]
 use super::claude::ClaudeParts;
 use super::{
     claude::{self, Claude},
