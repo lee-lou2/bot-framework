@@ -4,7 +4,7 @@ use crate::{
     audit::{self, OwnedEntry},
     codec::*,
     db::{R, Store, Tx},
-    replies,
+    pictures, replies,
 };
 use bot_core::{
     command::{Completion, Finish, RunOutcome},
@@ -207,6 +207,7 @@ pub(crate) async fn end_run_into(
     .execute(&mut **tx)
     .await?;
     crate::approvals::close_for_run(tx, &run.profile, &run.id).await?;
+    crate::pictures::release(tx, run, matches!(end, End::Succeeded(_))).await?;
     // Close open tool holds only; outbox reply delivery holds remain independent.
     sqlx::query(
         "update bot_holds set closed_ms = bot_now_ms()
@@ -347,8 +348,8 @@ impl Store {
             tx.commit().await?;
             return Ok(Completion::Cancelled);
         }
-        let (_, result) = canonical(&done.result)?;
-        let answers = done
+        let (_, mut result) = canonical(&done.result)?;
+        let mut answers = done
             .answers
             .iter()
             .map(replies::answer)
@@ -365,6 +366,28 @@ impl Store {
                 .await?;
         if delivery.is_some_and(|state| state != "dropped") {
             return Err(Error::Conflict.into());
+        }
+        // Suppress replies only for quiet schedules whose final text is `<quiet>` with no attachments.
+        let (quiet, conv_kind): (bool, String) =
+            sqlx::query_as("select quiet, conv_kind from bot_runs where profile = $1 and id = $2")
+                .bind(&run.profile)
+                .bind(&run.id)
+                .fetch_one(&mut *tx)
+                .await?;
+        let quiet = quiet_completion(quiet, &final_text(&result));
+        let silent = quiet && !answers.iter().any(|a| has_attachments(a));
+        // The root's answer takes the tree's pictures with it, unless it has nothing to say.
+        let held = if run.parent.is_none() && !quiet {
+            pictures::of_tree(&mut tx, &run.profile, &run.id).await?
+        } else {
+            Vec::new()
+        };
+        if pictures::pushes(&conv_kind) {
+            pictures::attach(&mut answers, &held)?;
+        } else if !held.is_empty()
+            && let Some(noted) = pictures::noted(&result, held.len())
+        {
+            result = noted;
         }
         let mut audits = Vec::new();
         end_run_into(
@@ -385,15 +408,6 @@ impl Store {
         .bind(outcome.usage.map(|u| i64::try_from(u.completion).unwrap_or(i64::MAX)))
         .execute(&mut *tx)
         .await?;
-        // Suppress replies only for quiet schedules whose final text is `<quiet>` with no attachments.
-        let quiet: bool =
-            sqlx::query_scalar("select quiet from bot_runs where profile = $1 and id = $2")
-                .bind(&run.profile)
-                .bind(&run.id)
-                .fetch_one(&mut *tx)
-                .await?;
-        let has_attachments = answers.iter().any(|a| has_attachments(a));
-        let silent = quiet_completion(quiet, &final_text(&result)) && !has_attachments;
         if run.parent.is_none() && !silent {
             for body in &answers {
                 push_reply_into(&mut tx, &run.profile, &run.id, body, &mut audits).await?;

@@ -175,6 +175,7 @@ impl Store {
     pub(crate) async fn claim_run(&self) -> R<Option<RunContext>> {
         self.expire_approvals().await?;
         self.sweep_private().await?;
+        self.sweep_pictures().await?;
         let (mut skipped_profiles, mut skipped_runs) = (Vec::new(), Vec::new());
         for _ in 0..8 {
             let mut tx = self.begin_authorized().await?;

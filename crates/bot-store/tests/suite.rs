@@ -136,6 +136,8 @@ mod outbox;
 mod pass_chain;
 #[path = "suite/pass_recovery.rs"]
 mod pass_recovery;
+#[path = "suite/pictures.rs"]
+mod pictures;
 #[path = "suite/plan_stability.rs"]
 mod plan_stability;
 #[path = "suite/preapproval.rs"]

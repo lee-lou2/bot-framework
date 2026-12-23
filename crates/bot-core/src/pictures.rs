@@ -1,5 +1,7 @@
 //! Pictures a tool hands to the person: accepted kinds, limits, and the fixed lines that stand in for them in text.
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
 use std::fmt;
 
 /// Largest picture, decoded.
@@ -73,6 +75,15 @@ impl fmt::Debug for Picture {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Picture({:?}, {} bytes)", self.kind, self.data.len())
     }
+}
+
+/// The attachment entry a reply carries for picture `number`; the file name is the host's, never the tool's.
+pub fn attachment(number: usize, picture: &Picture) -> Value {
+    json!({
+        "name": format!("picture-{number}.{}", picture.kind.extension()),
+        "type": picture.kind.mime(),
+        "data": STANDARD.encode(&picture.data),
+    })
 }
 
 /// Where the store put a call's pictures.
@@ -181,6 +192,18 @@ mod tests {
         );
         assert!(answer_note(1).starts_with("[1 picture was made"));
         assert!(answer_note(2).starts_with("[2 pictures were made"));
+    }
+
+    #[test]
+    fn a_reply_attachment_is_named_by_the_host() {
+        let picture = Picture {
+            kind: PictureKind::Jpeg,
+            data: b"\xff\xd8\xff".to_vec(),
+        };
+        assert_eq!(
+            attachment(2, &picture),
+            json!({"name": "picture-2.jpg", "type": "image/jpeg", "data": "/9j/"})
+        );
     }
 
     #[test]
