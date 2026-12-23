@@ -96,7 +96,6 @@ pub struct FinishCall {
     pub outcome: Outcome,
 }
 
-/// Store derives audit actor, target, and verdict from authenticated requests and state transitions.
 /// How an approval that left a call unexecuted ended; every other block has no such reason.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApprovalEnd {
@@ -113,6 +112,7 @@ impl ApprovalEnd {
     }
 }
 
+/// Store derives audit actor, target, and verdict from authenticated requests and state transitions.
 pub trait CallLedger: Send + Sync {
     /// Actor-bound, read-only policy context while parked. Returned attempt has no live claim.
     fn approval_context(&self, nonce: ApprovalId, actor: PrincipalId) -> Reply<'_, RunContext>;
