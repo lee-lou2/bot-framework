@@ -379,10 +379,10 @@ fn no_synthetic_secret_survives_a_full_run_in_stderr_audit_the_store_or_the_coll
             "select count(*) from {s}.bot_audit where action = 'call.blocked' and target = 'agenda.delete' and verdict = 'result_credential'",
         ) == "1"
     });
-    assert_eq!(
-        schema.query("select state || ':' || coalesce(reason, '') from {s}.bot_calls where tool = 'agenda.delete'"),
-        "held:result_credential"
-    );
+    wait_for("the blocked call was not held", || {
+        schema.query("select state || ':' || coalesce(reason, '') from {s}.bot_calls where tool = 'agenda.delete'")
+            == "held:result_credential"
+    });
     let after = bot(
         &envs,
         &["chat", "--attach", "--no-wait", "--request-id", "sweep-del"],
