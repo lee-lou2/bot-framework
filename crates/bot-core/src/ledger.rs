@@ -3,6 +3,7 @@
 use crate::{
     command::JsonPayload,
     id::*,
+    pictures::{Held, Picture},
     port::{Error, Reply},
     state::*,
 };
@@ -167,6 +168,16 @@ pub trait CallLedger: Send + Sync {
     /// Read-only intake-bound evidence for root runs (`None` if absent).
     fn evidence(&self, attempt: Attempt) -> Reply<'_, Option<crate::grant::Evidence>>;
     fn finish(&self, finish: FinishCall) -> Reply<'_, ()>;
+    /// Stores what a finished call hands to the person, before the call is marked done, replacing what an earlier try
+    /// of the same call left. The cap and the numbers count over the root run, and the bytes go when that run ends.
+    fn hold_pictures(
+        &self,
+        _attempt: Attempt,
+        _call: CallId,
+        _pictures: Vec<Picture>,
+    ) -> Reply<'_, Held> {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
     /// Closes a call as `Outcome::Blocked` with its `ApprovalBlock` reason for `ApiRuns::lookup`.
     fn finish_blocked(&self, finish: FinishCall, why: crate::api::ApprovalBlock) -> Reply<'_, ()>;
     /// Records a direct-tool `PASS` (`finish.outcome` must be stripped `Done`), advancing the cursor and auditing atomically before re-queuing.
