@@ -363,6 +363,8 @@ mod tests {
             agents,
             roles: BTreeMap::from([("admin".into(), BTreeSet::from(["run".into()]))]),
             members: BTreeMap::new(),
+            features: Default::default(),
+            levels: Default::default(),
             super_admins: BTreeSet::new(),
             bindings: BTreeMap::new(),
             policy: Policy {

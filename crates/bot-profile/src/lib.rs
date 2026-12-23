@@ -7,6 +7,7 @@ mod approval;
 mod assemble;
 mod build;
 mod convert;
+mod features;
 mod frontmatter;
 mod hash;
 mod hint;

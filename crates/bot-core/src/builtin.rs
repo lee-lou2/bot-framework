@@ -197,6 +197,43 @@ pub const MCP_REMOVE: ModelTool = ModelTool {
 };
 pub const MCP_REMOVE_TOOL: &str = MCP_REMOVE.id;
 
+pub const ACCESS_LIST: ModelTool = ModelTool {
+    id: "access.list",
+    class: Risk::Read,
+    external: false,
+    super_admin: true,
+    description: "Super-admin only, in a DM or the CLI. List the features, everyone with their roles and level per feature, and people who recently tried to reach the bot without access.",
+    schema: r#"{"additionalProperties":false,"properties":{},"type":"object"}"#,
+};
+pub const ACCESS_LIST_TOOL: &str = ACCESS_LIST.id;
+
+pub const ACCESS_GRANT: ModelTool = ModelTool {
+    id: "access.grant",
+    class: Risk::Irreversible,
+    external: false,
+    super_admin: true,
+    description: "Super-admin only. Give a person access: add them or change their role, and set feature levels (read or write). `person` is a principal such as telegram:123 or slack:<workspace>/U…, or a name exactly as stored or listed; an unclear name returns candidates and changes nothing. A new person needs `role` unless only one can be given. The owner approves a card showing the person and every new level before anything changes.",
+    schema: r#"{"additionalProperties":false,"properties":{"features":{"additionalProperties":{"enum":["read","write"],"type":"string"},"type":"object"},"name":{"maxLength":64,"minLength":1,"type":"string"},"person":{"maxLength":128,"minLength":1,"type":"string"},"role":{"maxLength":63,"minLength":1,"type":"string"}},"required":["person"],"type":"object"}"#,
+};
+pub const ACCESS_GRANT_TOOL: &str = ACCESS_GRANT.id;
+
+pub const ACCESS_REVOKE: ModelTool = ModelTool {
+    id: "access.revoke",
+    class: Risk::Write,
+    external: false,
+    super_admin: true,
+    description: "Super-admin only. Take access away at once, without a card: set features to none or read, or leave `features` out to remove an added person (or block one from profile.yaml). It only lowers; use access.grant to raise. `person` is a principal or a name exactly as stored or listed.",
+    schema: r#"{"additionalProperties":false,"properties":{"features":{"additionalProperties":{"enum":["none","read"],"type":"string"},"type":"object"},"person":{"maxLength":128,"minLength":1,"type":"string"}},"required":["person"],"type":"object"}"#,
+};
+pub const ACCESS_REVOKE_TOOL: &str = ACCESS_REVOKE.id;
+
+/// The access tools are host-handled, not part of the live skill and MCP management.
+pub fn access_tool(id: &str) -> Option<&'static ModelTool> {
+    [&ACCESS_LIST, &ACCESS_GRANT, &ACCESS_REVOKE]
+        .into_iter()
+        .find(|spec| spec.id == id)
+}
+
 pub const MATH_EVAL: ModelTool = ModelTool {
     id: "math.eval",
     class: Risk::Read,
@@ -222,6 +259,9 @@ const MODEL_TOOLS: &[ModelTool] = &[
     SKILL_DELETE,
     MCP_ADD,
     MCP_REMOVE,
+    ACCESS_LIST,
+    ACCESS_GRANT,
+    ACCESS_REVOKE,
     MATH_EVAL,
 ];
 
@@ -238,7 +278,7 @@ pub fn model_tools_for(
 pub fn manage_tool(id: &str) -> Option<&'static ModelTool> {
     MODEL_TOOLS
         .iter()
-        .find(|spec| spec.super_admin && spec.id == id)
+        .find(|spec| spec.super_admin && spec.id == id && access_tool(id).is_none())
 }
 
 /// Host-only tool for owner approval of scheduled delivery drafts.

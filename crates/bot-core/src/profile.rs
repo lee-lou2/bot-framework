@@ -1,5 +1,6 @@
 //! Read-only contracts for validated profile snapshots (excludes host credential values).
 use crate::{
+    access::{Feature, Level},
     command::JsonPayload,
     id::*,
     state::{Risk, Visibility},
@@ -22,6 +23,10 @@ pub struct Snapshot {
     pub bindings: BTreeMap<BindingId, Binding>,
     pub roles: BTreeMap<String, Scopes>,
     pub members: BTreeMap<PrincipalId, BTreeSet<String>>,
+    /// Features people can be given one by one; empty when the profile declares none.
+    pub features: BTreeMap<String, Feature>,
+    /// Per-person feature levels laid over the roles; empty unless the access overlay set them.
+    pub levels: BTreeMap<PrincipalId, BTreeMap<String, Level>>,
     /// Principals permitted to use runtime `skill.*`/`mcp.*` tools (must be non-service members).
     pub super_admins: BTreeSet<PrincipalId>,
     pub policy: Policy,

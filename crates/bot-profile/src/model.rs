@@ -262,6 +262,7 @@ pub struct ProfileParts {
     pub roles: BTreeMap<String, BTreeSet<String>>,
     pub members: BTreeMap<PrincipalId, Member>,
     pub super_admins: BTreeSet<PrincipalId>,
+    pub features: BTreeMap<String, bot_core::access::Feature>,
     pub bindings: BTreeMap<BindingId, Binding>,
     pub secrets: BTreeSet<String>,
     pub policy: Policy,

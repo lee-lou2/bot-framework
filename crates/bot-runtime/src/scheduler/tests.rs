@@ -546,6 +546,8 @@ fn the_schedule_set_comes_from_the_snapshots_cron_triggers() {
             PrincipalId("service:morning".into()),
             BTreeSet::from(["reader".to_owned()]),
         )]),
+        features: Default::default(),
+        levels: Default::default(),
         super_admins: BTreeSet::new(),
         policy: Policy {
             scopes: scopes(&["run", "calendar.read", "calendar.delete"]),

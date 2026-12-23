@@ -62,6 +62,8 @@ pub fn profile(id: &str) -> Fixture {
             bindings: BTreeMap::new(),
             roles: BTreeMap::new(),
             members: BTreeMap::new(),
+            features: Default::default(),
+            levels: Default::default(),
             super_admins: BTreeSet::new(),
             policy: Policy {
                 scopes: BTreeSet::new(),

@@ -46,6 +46,8 @@ pub fn to_core(built: Built, revision: Revision, policy_revision: Revision) -> S
             .map(|(id, m)| (id, m.roles))
             .collect(),
         super_admins: parts.super_admins,
+        features: parts.features,
+        levels: Default::default(),
         policy: parts.policy,
         secrets: parts
             .secrets

@@ -110,6 +110,8 @@ fn snapshot() -> Snapshot {
         bindings: BTreeMap::new(),
         roles: BTreeMap::new(),
         members: BTreeMap::new(),
+        features: Default::default(),
+        levels: Default::default(),
         super_admins: BTreeSet::new(),
         policy: Policy {
             scopes: scopes(&["run", "calendar.read", "calendar.delete"]),

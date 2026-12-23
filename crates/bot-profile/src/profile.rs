@@ -1,6 +1,6 @@
 //! Parsing and local validation of `profile.yaml` (cross-file references are checked in `resolve`).
 use crate::{
-    hint,
+    features, hint,
     issue::Issues,
     limits::Limits,
     model::{Binding, Member, ProfileParts, ProfileVersion, entrance},
@@ -78,6 +78,7 @@ pub fn parse(
     let policy = parse_policy(root.get("policy"), &role_scopes);
     let members = parse_members(root.get("members"), &roles, &policy, limits, issues);
     let super_admins = parse_super_admins(root.get("super_admins"), &members, issues);
+    let features = features::parse(root.get("features"), &policy.scopes, issues);
     let bindings = parse_bindings(root.get("bindings"), limits, issues);
     (issues.error_count() == before).then(|| ProfileParts {
         version,
@@ -87,6 +88,7 @@ pub fn parse(
         roles,
         members,
         super_admins,
+        features,
         bindings,
         secrets: strings(root.get("secrets")),
         policy,

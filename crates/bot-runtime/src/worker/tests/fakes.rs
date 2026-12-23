@@ -84,6 +84,8 @@ pub(super) fn snapshot() -> Snapshot {
             PrincipalId("local:owner".into()),
             BTreeSet::from(["owner".to_owned()]),
         )]),
+        features: Default::default(),
+        levels: Default::default(),
         super_admins: BTreeSet::new(),
         policy: Policy {
             scopes: scopes(&["run", "calendar.read", "calendar.delete"]),
