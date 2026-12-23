@@ -172,7 +172,7 @@ After checking current permissions, the broker looks up completed calls via `Cal
 ### Pictures From Tools
 
 - Bytes are stored in `bot_pictures` (migration `0034`) under a lock per run tree, which enforces the per-run cap. A call run again after a crash or a lease takeover replaces its own rows, so nothing is lost or repeated.
-- A root run that ends in any way deletes the tree's pictures in that transaction, a child that ends without success deletes its own, and the claim loop sweeps rows whose root run is over.
+- A root run that ends in any way deletes the tree's pictures in that transaction, a child that ends without success deletes its own and those of the runs it delegated to, and the claim loop sweeps rows whose root run is over.
 - Reply bodies with pictures are ordinary outbox rows: a rate-limited upload is retried without repeating what already arrived, and a failure after part of a reply was delivered holds it.
 - An operator resume of a dead run keeps its recorded results but not its pictures, which went when the run ended.
 

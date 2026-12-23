@@ -69,12 +69,19 @@ pub(crate) async fn count_of_tree(tx: &mut Tx<'_>, profile: &str, root: &str) ->
     Ok(count.max(0) as usize)
 }
 
-/// Drops what an ending run leaves behind: the whole tree's pictures when the root ends, a child's own when it ends
-/// without success.
+/// Drops what an ending run leaves behind: the whole tree's pictures when the root ends, those of a child and of the
+/// runs it delegated to when the child ends without success.
 pub(crate) async fn release(tx: &mut Tx<'_>, run: &RunRow, succeeded: bool) -> R<()> {
     let statement = match (&run.parent, succeeded) {
         (None, _) => "delete from bot_pictures where profile = $1 and root = $2",
-        (Some(_), false) => "delete from bot_pictures where profile = $1 and run = $2",
+        (Some(_), false) => {
+            "with recursive branch as (
+                 select id from bot_runs where profile = $1 and id = $2
+                 union all
+                 select r.id from bot_runs r join branch b on r.parent = b.id where r.profile = $1
+             )
+             delete from bot_pictures p using branch b where p.profile = $1 and p.run = b.id"
+        }
         (Some(_), true) => return Ok(()),
     };
     sqlx::query(statement)

@@ -221,12 +221,16 @@ async fn only_a_started_call_may_hold_and_a_run_holds_eight_at_most() {
 }
 
 async fn delegate_to(db: &TestDb, parent: &Attempt) -> RunContext {
+    delegate_agent(db, parent, "main/research").await
+}
+
+async fn delegate_agent(db: &TestDb, parent: &Attempt, agent: &str) -> RunContext {
     db.store
         .delegate(Delegate {
             checked_revision: bot_core::id::Revision("r1".into()),
             parent: parent.clone(),
             step: "1".into(),
-            child: AgentId("main/research".into()),
+            child: AgentId(agent.into()),
             instruction: "look".into(),
             scopes: scopes(&["run"]),
         })
@@ -281,6 +285,31 @@ async fn a_child_that_fails_takes_only_its_own_pictures() {
     assert_eq!(count(&db).await, 1);
     let parent = runs(&db).claim().await.unwrap().unwrap();
     reply(&db, &parent.attempt, "partial").await;
+    assert_eq!(marks(&sent(&db).await), [1]);
+}
+
+#[tokio::test]
+async fn a_failed_child_takes_the_pictures_of_the_runs_it_delegated_to() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let root = leased_in(&db, "r", channel()).await;
+    hold(&db, &root.attempt, "p1", &[1]).await;
+    settle(&db, &root.attempt, "p1").await;
+    let child = delegate_to(&db, &root.attempt).await;
+    let grandchild = delegate_agent(&db, &child.attempt, "main/research/deep").await;
+    hold(&db, &grandchild.attempt, "g1", &[2]).await;
+    settle(&db, &grandchild.attempt, "g1").await;
+    reply(&db, &grandchild.attempt, "deep").await;
+    assert_eq!(count(&db).await, 2, "a succeeded grandchild's stay");
+    let child = runs(&db).claim().await.unwrap().unwrap();
+    runs(&db)
+        .fail(child.attempt.clone(), Failure::Permanent("model_error"))
+        .await
+        .unwrap();
+    assert_eq!(count(&db).await, 1, "the branch that failed left nothing");
+    let root = runs(&db).claim().await.unwrap().unwrap();
+    reply(&db, &root.attempt, "root").await;
     assert_eq!(marks(&sent(&db).await), [1]);
 }
 
