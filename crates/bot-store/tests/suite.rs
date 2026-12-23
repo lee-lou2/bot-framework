@@ -110,6 +110,8 @@ mod ledger_lookup;
 mod memory;
 #[path = "suite/memory_auto.rs"]
 mod memory_auto;
+#[path = "suite/memory_forget.rs"]
+mod memory_forget;
 #[path = "suite/memory_hybrid.rs"]
 mod memory_hybrid;
 #[path = "suite/memory_preferences.rs"]

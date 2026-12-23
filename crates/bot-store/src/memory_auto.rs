@@ -267,16 +267,7 @@ impl Store {
         {
             return Err(bot_core::port::Error::Denied.into());
         }
-        sqlx::query(
-            "update bot_memories
-             set body = '', embedding_model = null, embedding_dim = null, embedding_f16 = null,
-                 deleted_ms = bot_now_ms(), updated_ms = bot_now_ms()
-             where profile = $1 and id = $2",
-        )
-        .bind(&run.profile)
-        .bind(&id.0)
-        .execute(&mut *tx)
-        .await?;
+        crate::memory_ops::wipe_versions(&mut tx, &run.profile, id, &principal).await?;
         let entry = Entry::new(&principal, "memory.auto_forget", &id.0, "ok");
         audit::append(&mut tx, &run.profile, &entry).await?;
         tx.commit().await?;
