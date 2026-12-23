@@ -190,21 +190,32 @@ fn all_channels_binding_validates_activation_coexistence_and_cross_profile_confl
         } if *events == BTreeSet::from([SlackEvent::Mention])
     ));
 
-    // Explicit `events: [mention]` is allowed; `thread_reply`/`reaction`/`dm` and mixing `channel` are refused.
-    let mention_only = edit(
+    // `mention` and `thread_reply` are allowed; `reaction`/`dm` and mixing `channel` are refused.
+    let with_replies = edit(
         base(),
         "profile.yaml",
         DIRECT,
         &format!(
-            "{DIRECT}\n  - {{id: all-ch, adapter: slack, workspace: home, channels: true, agent: main, events: [mention]}}"
+            "{DIRECT}\n  - {{id: all-ch, adapter: slack, workspace: home, channels: true, agent: main, events: [mention, thread_reply]}}"
         ),
     );
-    assert!(load_with(&mention_only, &allowed).is_ok());
+    let set = load_with(&with_replies, &allowed).unwrap();
+    let snap = set.profile(&ProfileId("personal".into())).unwrap();
+    assert!(matches!(
+        snap.bindings[&BindingId("all-ch".into())].source,
+        Adapter::SlackChannel {
+            channel: None,
+            ref events,
+            ..
+        } if *events == BTreeSet::from([SlackEvent::Mention, SlackEvent::ThreadReply])
+    ));
+    let on_reply = append(
+        with_replies,
+        TRIGGERS,
+        &trigger("{event: thread-reply, binding: all-ch}"),
+    );
+    assert!(load_with(&on_reply, &allowed).is_ok());
     for (case, decl) in [
-        (
-            "thread_reply on channels:true",
-            "{id: all-ch, adapter: slack, workspace: home, channels: true, agent: main, events: [thread_reply]}",
-        ),
         (
             "reaction on channels:true",
             "{id: all-ch, adapter: slack, workspace: home, channels: true, agent: main, events: [reaction]}",
@@ -232,14 +243,17 @@ fn all_channels_binding_validates_activation_coexistence_and_cross_profile_confl
         );
     }
 
-    // `message` trigger is allowed on `channels: true`; `thread-reply` / `reaction` fail with `binding-kind-mismatch`.
+    // `message` trigger is allowed on `channels: true`; `thread-reply` needs its event, and `reaction` never fits.
     let msg_trig = append(
         all_ch.clone(),
         TRIGGERS,
         &trigger("{event: message, binding: all-ch}"),
     );
     assert!(load_with(&msg_trig, &allowed).is_ok());
-    for ev in ["thread-reply", "reaction"] {
+    for (ev, code) in [
+        ("thread-reply", "event-not-enabled"),
+        ("reaction", "binding-kind-mismatch"),
+    ] {
         let f = append(
             all_ch.clone(),
             TRIGGERS,
@@ -252,7 +266,7 @@ fn all_channels_binding_validates_activation_coexistence_and_cross_profile_confl
                 .filter(|i| i.is_error())
                 .map(|i| i.code)
                 .collect::<Vec<_>>(),
-            ["binding-kind-mismatch"],
+            [code],
             "{ev}"
         );
     }

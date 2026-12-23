@@ -308,7 +308,7 @@ fn parse_bindings(
             ("slack", false, true, ..) => Adapter::SlackChannel {
                 workspace: text(obj, "workspace").to_owned(),
                 channel: None,
-                events: default_channel_events(),
+                events: channel_events(obj),
             },
             ("slack", false, false, ..) => Adapter::SlackChannel {
                 workspace: text(obj, "workspace").to_owned(),

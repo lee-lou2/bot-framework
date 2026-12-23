@@ -264,7 +264,8 @@
               "uniqueItems": true,
               "items": {
                 "enum": [
-                  "mention"
+                  "mention",
+                  "thread_reply"
                 ]
               }
             }
