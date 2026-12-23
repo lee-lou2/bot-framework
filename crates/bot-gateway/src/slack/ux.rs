@@ -42,6 +42,8 @@ pub(crate) const LOST_NOTICE: &str =
 
 const POLL_EVERY: Duration = Duration::from_millis(750);
 const WATCH_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// A 1:1 conversation shows its progress as a message, which notifies, so only slow requests get one.
+const PLAIN_AFTER: Duration = Duration::from_secs(20);
 const MAX_SEEN_RUNS: usize = 2048;
 
 pub struct TrackedRun {
@@ -113,6 +115,7 @@ pub struct SlackUx {
     pub(super) admin: Arc<dyn RunAdmin>,
     poll_every: Duration,
     watch_limit: Duration,
+    plain_after: Duration,
     next_seq: AtomicU64,
     // Deduplicates duplicate events for the same run (e.g. app_mention + message.channels).
     seen: Mutex<SeenRuns>,
@@ -128,6 +131,7 @@ impl SlackUx {
             admin,
             poll_every: POLL_EVERY,
             watch_limit: WATCH_LIMIT,
+            plain_after: PLAIN_AFTER,
             next_seq: AtomicU64::new(1),
             seen: Mutex::new(SeenRuns::default()),
             active: Mutex::new(ActiveTable::default()),
@@ -141,6 +145,7 @@ impl SlackUx {
     pub(crate) fn with_watch_timing(mut self, poll_every: Duration, watch_limit: Duration) -> Self {
         self.poll_every = poll_every;
         self.watch_limit = watch_limit;
+        self.plain_after = poll_every;
         self
     }
 
@@ -336,6 +341,8 @@ impl SlackUx {
                 lost = progress.replies == Replies::Lost;
                 break;
             }
+            let shown = shown
+                && (!info.thread_ts.is_empty() || active.started.elapsed() >= self.plain_after);
             self.update_status(active.seq, info, shown.then_some(doing.as_str()))
                 .await;
         }

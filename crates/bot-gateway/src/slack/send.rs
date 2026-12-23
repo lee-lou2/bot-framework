@@ -516,12 +516,12 @@ impl Sender for SlackSender {
                 }
             }
             let thread = item.destination.thread.as_deref();
-            let reply_guard = match (&self.ux, thread) {
-                (Some(ux), Some(thread)) => Some(
-                    ux.begin_reply(channel, thread, &item.key.run, is_final_reply(body))
-                        .await,
-                ),
-                _ => None,
+            let reply_guard = match &self.ux {
+                Some(ux) => {
+                    let (home, last) = (thread.unwrap_or_default(), is_final_reply(body));
+                    Some(ux.begin_reply(channel, home, &item.key.run, last).await)
+                }
+                None => None,
             };
             let delivery = match (effective.attachments.is_empty(), &effective.approval) {
                 (true, _) => self.post(&token, channel, thread, &effective).await,
