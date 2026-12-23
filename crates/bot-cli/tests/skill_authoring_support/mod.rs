@@ -153,23 +153,25 @@ async fn handle_llm(
         messages,
     });
 
-    let mut turn = script
+    let turn = script
         .lock()
         .unwrap()
         .pop_front()
         .unwrap_or_else(|| Turn::Reply("done".into()));
-    if let Turn::Held {
-        arrived,
-        release,
-        then,
-    } = turn
-    {
-        arrived.notify_one();
-        release.notified().await;
-        turn = *then;
-    }
+    let turn = match turn {
+        Turn::Held {
+            arrived,
+            release,
+            then,
+        } => {
+            arrived.notify_one();
+            release.notified().await;
+            *then
+        }
+        other => other,
+    };
     let response = match turn {
-        Turn::Held { .. } => unreachable!("a held turn holds only once"),
+        Turn::Held { .. } => unreachable!("released above"),
         Turn::CallTool { prefix, args } => {
             let alias = tool_names
                 .iter()

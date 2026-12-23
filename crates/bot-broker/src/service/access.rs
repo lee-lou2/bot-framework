@@ -31,7 +31,8 @@ use bot_core::{
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, time::UNIX_EPOCH};
 
-/// Recent knocks the list shows; older ones stay reachable by principal.
+/// The most people and recent knocks one list shows; the rest stay reachable by principal or name.
+const SHOWN_PEOPLE: usize = 100;
 const SHOWN_KNOCKS: usize = 20;
 
 /// Only a person acting in their own message may use these tools: no schedules, wakes, webhooks, or API runs.
@@ -95,8 +96,13 @@ fn listing(book: &Book, now_ms: i64) -> JsonPayload {
             json!({"id": id, "title": f.title, "levels": levels})
         })
         .collect();
-    let everyone: Vec<Value> = people(book)
+    let mut listed = people(book);
+    // People changed or added here matter most when there are too many to show.
+    listed.sort_by_key(|p| p.from == "profile");
+    let hidden = listed.len().saturating_sub(SHOWN_PEOPLE);
+    let everyone: Vec<Value> = listed
         .into_iter()
+        .take(SHOWN_PEOPLE)
         .map(|p| {
             let mut entry = json!({
                 "person": p.principal.0,
@@ -130,6 +136,9 @@ fn listing(book: &Book, now_ms: i64) -> JsonPayload {
         })
         .collect();
     let mut body = json!({"ok": true, "features": features, "people": everyone, "knocks": shown});
+    if hidden > 0 {
+        body["more_people"] = json!(hidden);
+    }
     if knocks.len() > SHOWN_KNOCKS {
         body["more_knocks"] = json!(knocks.len() - SHOWN_KNOCKS);
     }

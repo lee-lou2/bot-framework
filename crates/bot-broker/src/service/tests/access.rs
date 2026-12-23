@@ -544,3 +544,30 @@ fn a_refused_change_cannot_consume_an_approval_opened_for_another() {
     assert!(rig.desk.writes().is_empty());
     assert!(rig.audited("call.deny", "access_changed"));
 }
+
+#[test]
+fn a_long_list_shows_the_changed_people_and_counts_the_rest() {
+    let rig = Rig::new(&[]);
+    rig.desk.set(|rows| {
+        for at in 0..150 {
+            rows.people.insert(
+                who(&format!("telegram:{}", 1000 + at)),
+                bot_core::access::Person {
+                    name: None,
+                    roles: Some(["member".to_owned()].into()),
+                },
+            );
+        }
+    });
+    let listed = done(rig.owner("c1", ACCESS_LIST_TOOL, "{}"));
+    let body: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(body["people"].as_array().unwrap().len(), 100);
+    assert_eq!(body["more_people"], 52, "150 added plus two profile people");
+    assert!(
+        body["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["from"] == "added")
+    );
+}
