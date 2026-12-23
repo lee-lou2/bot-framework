@@ -20,6 +20,12 @@ use tokio::{
 };
 
 pub enum Turn {
+    /// Says it arrived, then answers with `then` once released, so a test can act in the middle of a run.
+    Held {
+        arrived: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+        then: Box<Turn>,
+    },
     /// Invokes the first advertised tool alias starting with `prefix`.
     CallTool {
         prefix: String,
@@ -147,12 +153,23 @@ async fn handle_llm(
         messages,
     });
 
-    let turn = script
+    let mut turn = script
         .lock()
         .unwrap()
         .pop_front()
         .unwrap_or_else(|| Turn::Reply("done".into()));
+    if let Turn::Held {
+        arrived,
+        release,
+        then,
+    } = turn
+    {
+        arrived.notify_one();
+        release.notified().await;
+        turn = *then;
+    }
     let response = match turn {
+        Turn::Held { .. } => unreachable!("a held turn holds only once"),
         Turn::CallTool { prefix, args } => {
             let alias = tool_names
                 .iter()
