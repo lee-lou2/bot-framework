@@ -181,14 +181,17 @@ fn a_request_that_got_no_answer_says_so_and_cut_history_is_admitted() {
         ..replied("")
     };
     let history = [
+        said(None, 4 * MINUTE, "count them all"),
+        ended(Ending::Stopped),
         said(None, 3 * MINUTE, "and this?"),
         ended(Ending::Unanswered),
         said(None, 2 * MINUTE, "delete it"),
         ended(Ending::Pending),
     ];
     let out = build(&snap, &run, &history, &[]);
-    assert!(texts(&out)[1].starts_with("(No answer reached the user"));
-    assert!(texts(&out)[3].starts_with("(No answer yet"));
+    assert!(texts(&out)[1].starts_with("(Stopped on request"));
+    assert!(texts(&out)[3].starts_with("(No answer reached the user"));
+    assert!(texts(&out)[5].starts_with("(No answer yet"));
     assert!(!out.system.contains("Older messages of this conversation"));
 
     let input = |history: &[Turn], history_cut: bool| {

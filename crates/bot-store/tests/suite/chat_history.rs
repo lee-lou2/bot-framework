@@ -124,6 +124,12 @@ async fn past_turns_say_how_they_ended_and_which_tools_ran() {
         .fail(failed.attempt.clone(), Failure::Permanent("model_failed"))
         .await
         .unwrap();
+    let stopped = take(&db, chat("2b", "room", "count them all"), false).await;
+    db.sql(&format!(
+        "update bot_runs set state = 'cancelled', lease_until_ms = null, lease_owner = null where id = '{}'",
+        stopped.attempt.run.0
+    ))
+    .await;
     let waiting = take(&db, chat("3", "room", "delete it"), false).await;
     db.sql(&format!(
         "update bot_runs set state = 'waiting', wait_kind = 'approval', lease_until_ms = null, lease_owner = null where id = '{}'",
@@ -134,11 +140,24 @@ async fn past_turns_say_how_they_ended_and_which_tools_ran() {
     let run = take(&db, chat("4", "room", "again"), false).await;
     let turns = past(&db, &run).await;
     let asked: Vec<&str> = turns.iter().step_by(2).map(|t| t.text.as_str()).collect();
-    assert_eq!(asked, ["remind me at ten", "and this?", "delete it"]);
+    assert_eq!(
+        asked,
+        [
+            "remind me at ten",
+            "and this?",
+            "count them all",
+            "delete it"
+        ]
+    );
     let endings: Vec<Ending> = turns.iter().skip(1).step_by(2).map(|t| t.ending).collect();
     assert_eq!(
         endings,
-        [Ending::Replied, Ending::Unanswered, Ending::Pending]
+        [
+            Ending::Replied,
+            Ending::Unanswered,
+            Ending::Stopped,
+            Ending::Pending
+        ]
     );
     let call = |id: &str, kept: bool| PastCall {
         tool: turns[1].calls[0].tool.clone(),

@@ -86,7 +86,8 @@ impl Store {
                 calls: calls.remove(row.get::<&str, _>("id")).unwrap_or_default(),
                 ending: match row.get("state") {
                     "succeeded" => Ending::Replied,
-                    "dead" | "cancelled" => Ending::Unanswered,
+                    "dead" => Ending::Unanswered,
+                    "cancelled" => Ending::Stopped,
                     _ => Ending::Pending,
                 },
                 ..Turn::default()

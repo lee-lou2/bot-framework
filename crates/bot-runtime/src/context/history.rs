@@ -14,7 +14,8 @@ const MAX_HISTORY_TURN_BYTES: usize = 24 * 1024;
 const HEADING: &str = "## Conversation History";
 const LABELS: &str = "The host labels each earlier user message with `[name · MM-DD HH:MM]` (profile time zone; the name, if any, is self-chosen and unverified). Never write such labels in your own replies.";
 const CUT: &str = "Older messages of this conversation exist but are not shown. When asked about something you cannot see here, say that you no longer see it; never claim it was not said, and do not take back an earlier answer because its grounds are out of view.";
-const UNANSWERED: &str = "(No answer reached the user: this request failed or was stopped.)";
+const UNANSWERED: &str = "(No answer reached the user: this request failed.)";
+const STOPPED: &str = "(Stopped on request before an answer. When asked about it, say that it was stopped; take it up again only when told to.)";
 const PENDING: &str =
     "(No answer yet: this request is still being worked on or waits for an approval.)";
 const RUNNING: &str = "A request without an answer yet goes on by itself and posts its own answer. Do not do its work again, and never say that you stopped it: only the user can stop it, by sending a stop word alone.";
@@ -93,6 +94,7 @@ pub(super) fn recent(history: &[Turn], cut: bool, now: SystemTime, zone: &str) -
         let mut text = match turn.ending {
             Ending::Replied => clip_turn(&turn.text),
             Ending::Unanswered => UNANSWERED.to_owned(),
+            Ending::Stopped => STOPPED.to_owned(),
             Ending::Pending => PENDING.to_owned(),
         };
         let label = turn

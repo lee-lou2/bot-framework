@@ -222,8 +222,10 @@ pub struct Turn {
 pub enum Ending {
     #[default]
     Replied,
-    /// Failed or was stopped, so nobody saw an answer.
+    /// Failed, so nobody saw an answer.
     Unanswered,
+    /// The user or an operator stopped it.
+    Stopped,
     /// Still queued, running, or waiting for an approval; its answer will arrive by itself.
     Pending,
 }
