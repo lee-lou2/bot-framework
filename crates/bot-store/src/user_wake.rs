@@ -1,17 +1,65 @@
-//! User schedule listing and atomic tool-triggered follow-up scheduling (`finish_with_wake`, capped at `MAX_WAKE_DEPTH`).
+//! User schedule listing (with what else is due when) and atomic tool-triggered follow-up scheduling
+//! (`finish_with_wake`, capped at `MAX_WAKE_DEPTH`).
 
 use crate::{
     audit::{self, OwnedEntry},
     calls::{fence, lock_call, lock_root_shared, phase_of},
     codec::*,
-    db::{R, Store, ms_to_time},
+    db::{R, Store, Tx, ms_to_time},
     user_schedule::{
-        New, done_entry, insert, instruction_ok, lock_owner, origin_of, summary_of, timed,
-        within_limit,
+        New, Origin, Timed, done_entry, insert, instruction_ok, lock_owner, origin_of, summary_of,
+        timed, within_limit,
     },
 };
 use bot_core::{command::JsonPayload, id::*, ledger::CallPhase, port::Error, schedule::*};
+use serde_json::{Value, json};
 use sqlx::Row;
+
+/// Up to three of the owner's active schedules due when the new one is, so the model can say so instead of quietly
+/// doubling a reminder. An instruction shows under the list's rule, and only if it brings no new private read.
+pub(crate) async fn same_time(
+    tx: &mut Tx<'_>,
+    profile: &str,
+    origin: &Origin,
+    new: &Timed,
+) -> R<Vec<Value>> {
+    let rows = sqlx::query(
+        "select id, cron, instruction, origin_private_read,
+                ($3 or (origin_binding = $4 and origin_kind = $5 and origin_id = $6
+                        and origin_thread is not distinct from $7)) as shown
+         from bot_user_schedules
+         where profile = $1 and owner = $2 and state = 'active'
+           and (next_ms / 60000 = $8 / 60000 or (cron = $9 and timezone = $10))
+         order by id limit 3",
+    )
+    .bind(profile)
+    .bind(&origin.principal)
+    .bind(matches!(origin.kind.as_str(), "direct" | "cli"))
+    .bind(&origin.binding)
+    .bind(&origin.kind)
+    .bind(&origin.conv_id)
+    .bind(&origin.thread)
+    .bind(new.at_ms)
+    .bind(&new.cron)
+    .bind(&new.timezone)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let mut item = json!({ "id": row.get::<String, _>("id") });
+            if let Some(cron) = row.get::<Option<String>, _>("cron") {
+                item["cron"] = cron.into();
+            }
+            if !row.get::<bool, _>("shown") {
+                item["elsewhere"] = true.into();
+            } else if origin.tainted || !row.get::<bool, _>("origin_private_read") {
+                item["task"] = task_preview(row.get("instruction")).into();
+            }
+            item
+        })
+        .collect())
+}
 
 impl Store {
     pub(crate) async fn schedule_list(
