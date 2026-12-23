@@ -60,7 +60,7 @@ examples/profiles/team/
 | `knowledge/` | Retrieved on demand with citations (up to 8 docs / 32 KiB per request), or compiled declaratively via `knowledge/knowledge.yaml` ([knowledge.md](knowledge.md)); agent `knowledge/` is visible to that agent and its descendants. |
 | `skills/<name>/SKILL.md` | Procedural instructions; profile `skills/` is shared by all agents, agent `skills/` by that agent and descendants. |
 | `skills/<name>/tools.yaml` | Tool declarations: `server` alias, `id`, risk `class` (`read`/`write`/`irreversible`), `scopes`, `input`, `env`, `secrets`, `egress`. |
-| `agents/*/AGENT.md` | Role prompt with optional YAML front matter (`description`, `builtin`, `model`, `tool_exposure`). |
+| `agents/*/AGENT.md` | Role prompt with optional YAML front matter (`description`, `builtin`, `model`, `tool_exposure`, `context`). |
 | `agents/*/env.yaml` | Non-secret key/value map; keys reach a tool only when listed in that tool's `env`. |
 | `agents/*/triggers.yaml` | Static cron, event, or HTTP triggers (this template defines a weekday 09:00 standup summary). |
 | `agents/*/memory/*.md` | One-time bootstrap memory seeds; requires member `owner`, `visibility` defaults to `private`. |
