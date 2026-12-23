@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{approver::approver_for, classify::classify, resolve::Resolved};
 use bot_core::{
+    cli::CliRefusal,
     command::{CallResult, JsonPayload, ToolCall},
     id::*,
     ledger::{CallPhase, Outcome, StartCall},
@@ -38,7 +39,7 @@ pub(super) fn judged(
     args: &JsonPayload,
     default_timezone: &str,
     now: std::time::SystemTime,
-) -> Option<bot_core::cli::CliRefusal> {
+) -> Option<CliRefusal> {
     let invalid = match tool {
         CREATE_TOOL => match Create::parse(args, default_timezone) {
             Ok(create) => create.spec(now).is_err(),
@@ -48,7 +49,7 @@ pub(super) fn judged(
         LIST_TOOL | STOP_TOOL => parse_list(args).is_err(),
         _ => false,
     };
-    invalid.then_some(bot_core::cli::CliRefusal::Invalid)
+    invalid.then_some(CliRefusal::Invalid)
 }
 
 pub fn is_builtin(tool: &str) -> bool {
@@ -213,6 +214,46 @@ impl BrokerService {
         }
     }
 
+    /// Why an explicit destination of a `schedule.create` by someone who may schedule cannot be used.
+    pub(super) async fn refused_destination(
+        &self,
+        attempt: &Attempt,
+        args: &JsonPayload,
+    ) -> Result<Option<CliRefusal>, Error> {
+        let Ok(gate) = self.gatekeep(attempt, &create_tool()).await? else {
+            return Ok(None);
+        };
+        let Ok(create) = Create::parse(args, &gate.pinned.timezone) else {
+            return Ok(None);
+        };
+        let Some(requested) = create.requested() else {
+            return Ok(None);
+        };
+        let checked = self.canonical_destination(&attempt.profile, &gate.ctx, requested);
+        Ok(checked?.err())
+    }
+
+    /// The registry's form of `requested`, or the refusal that stops it.
+    fn canonical_destination(
+        &self,
+        profile: &ProfileId,
+        ctx: &RunContext,
+        requested: &DeliveryTarget,
+    ) -> Result<Result<DeliveryTarget, CliRefusal>, Error> {
+        if !matches!(
+            ctx.conversation.kind,
+            ConversationKind::Direct | ConversationKind::Channel
+        ) {
+            return Ok(Err(CliRefusal::DestinationUnsupported));
+        }
+        match self.route(profile, requested) {
+            Ok(target) => Ok(Ok(target)),
+            Err(Error::Missing) => Ok(Err(CliRefusal::DestinationUnsupported)),
+            Err(Error::Denied) => Ok(Err(CliRefusal::DestinationUnregistered)),
+            Err(error) => Err(error),
+        }
+    }
+
     async fn resolve_destination(
         &self,
         attempt: &Attempt,
@@ -223,23 +264,10 @@ impl BrokerService {
         let Some(requested) = requested else {
             return Ok(None);
         };
-        if !matches!(
-            ctx.conversation.kind,
-            ConversationKind::Direct | ConversationKind::Channel
-        ) {
-            return self
-                .refuse_schedule(attempt, ctx, tool, "destination_unsupported")
-                .await
-                .map(|_| None);
-        }
-        match self.route(&attempt.profile, requested) {
-            Ok(target) => Ok(Some(target)),
-            Err(Error::Missing) => self
-                .refuse_schedule(attempt, ctx, tool, "destination_unsupported")
-                .await
-                .map(|_| None),
-            Err(Error::Denied) => self
-                .refuse_schedule(attempt, ctx, tool, "destination_unregistered")
+        match self.canonical_destination(&attempt.profile, ctx, requested) {
+            Ok(Ok(target)) => Ok(Some(target)),
+            Ok(Err(refusal)) => self
+                .refuse_schedule(attempt, ctx, tool, refusal.word())
                 .await
                 .map(|_| None),
             Err(Error::Invalid) => {
