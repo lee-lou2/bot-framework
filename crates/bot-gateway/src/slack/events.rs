@@ -51,7 +51,8 @@ pub(super) struct SlackAdmission {
     /// Payload fields besides the text and what surrounds it.
     pub body: Value,
     pub event: Event,
-    pub track_ux: bool,
+    /// By a mention or in a 1:1 chat.
+    pub called: bool,
 }
 
 pub(super) struct ChannelMsg {
@@ -202,9 +203,10 @@ impl SlackGateway {
             .ingress
             .admit_sourced(routes, inbound, Some(source))
             .await;
-        if msg.track_ux
-            && let (Some(ux), Admission::Accepted { run, .. }) = (&self.ux, &admission)
-        {
+        if let (Some(ux), Admission::Accepted { run, .. }) = (&self.ux, &admission) {
+            // An unmentioned reply that took over a request which called the bot is answered as openly as that one.
+            let follow_ups = self.ingress.follow_ups();
+            let called = msg.called || follow_ups.is_some_and(|follow_ups| follow_ups.called(run));
             ux.track(
                 TrackedRun {
                     profile: install.profile.clone(),
@@ -217,6 +219,7 @@ impl SlackGateway {
                     principal: msg.principal,
                     run: run.clone(),
                     catch_all,
+                    silent: !called,
                 },
                 stop.clone(),
             );
@@ -405,7 +408,7 @@ impl SlackGateway {
                 event_id: msg.event_id,
                 body,
                 event,
-                track_ux: is_mention,
+                called: is_mention,
             },
             stop,
         )

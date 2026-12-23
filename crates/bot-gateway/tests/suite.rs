@@ -25,6 +25,8 @@ mod delivery_retry;
 mod delivery_route;
 #[path = "suite/delivery_slack.rs"]
 mod delivery_slack;
+#[path = "suite/follow_up.rs"]
+mod follow_up;
 #[path = "suite/http.rs"]
 mod http;
 #[path = "suite/http_active.rs"]

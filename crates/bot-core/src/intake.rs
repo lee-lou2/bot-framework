@@ -50,6 +50,8 @@ pub struct RunProgress {
     pub active_agent: Option<String>,
     pub active_tool: Option<String>,
     pub waiting_approval: bool,
+    /// A tool that changes something was started.
+    pub acted: bool,
     pub replies: Replies,
 }
 

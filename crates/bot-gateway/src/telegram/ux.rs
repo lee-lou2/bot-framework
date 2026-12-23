@@ -3,6 +3,7 @@
 //! All feedback calls are strictly best-effort and never block intake or reply delivery.
 use super::{api::Raw, creds::Credentials, send::Target};
 use crate::{
+    bounded::Bounded,
     slack::ux::LOST_NOTICE,
     stop::{NOT_YOURS, can_stop},
 };
@@ -15,7 +16,7 @@ use bot_core::{
 };
 use serde_json::json;
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -81,27 +82,6 @@ pub(crate) enum StopWord {
     Retry,
 }
 
-#[derive(Default)]
-struct SeenRuns {
-    set: HashSet<RunId>,
-    order: VecDeque<RunId>,
-}
-
-impl SeenRuns {
-    fn claim(&mut self, run: RunId) -> bool {
-        if !self.set.insert(run.clone()) {
-            return false;
-        }
-        self.order.push_back(run);
-        while self.order.len() > MAX_TRACKED {
-            if let Some(old) = self.order.pop_front() {
-                self.set.remove(&old);
-            }
-        }
-        true
-    }
-}
-
 /// Bounded in-memory map from accepted `RunId` to triggering Telegram `message_id` for group `reply_parameters`.
 #[derive(Default)]
 pub(crate) struct ReplyTargets {
@@ -158,7 +138,7 @@ pub(crate) struct TelegramUx {
     poll_every: Duration,
     typing_every: Duration,
     watch_limit: Duration,
-    seen: Mutex<SeenRuns>,
+    seen: Mutex<Bounded<RunId>>,
     /// Requests not known to have finished, oldest first, so a stop word can reach them.
     open: Mutex<VecDeque<TrackedRun>>,
 }
@@ -176,7 +156,7 @@ impl TelegramUx {
             poll_every: POLL_EVERY,
             typing_every: TYPING_EVERY,
             watch_limit: WATCH_LIMIT,
-            seen: Mutex::new(SeenRuns::default()),
+            seen: Mutex::new(Bounded::new(MAX_TRACKED)),
             open: Mutex::default(),
         }
     }
@@ -199,7 +179,7 @@ impl TelegramUx {
     pub(crate) fn track(self: &Arc<Self>, info: TrackedRun, stop: CancellationToken) -> bool {
         {
             let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-            if !seen.claim(info.run.clone()) {
+            if !seen.insert(info.run.clone()) {
                 return false;
             }
         }
@@ -421,7 +401,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reply_targets_and_seen_runs_stay_bounded() {
+    fn reply_targets_stay_bounded() {
         let targets = ReplyTargets::new();
         targets.record(RunId("r1".into()), 10);
         assert_eq!(targets.get(&RunId("r1".into())), Some(10));
@@ -430,9 +410,5 @@ mod tests {
         }
         assert_eq!(targets.get(&RunId("r1".into())), None);
         assert_eq!(targets.get(&RunId("fill-0".into())), Some(1));
-
-        let mut seen = SeenRuns::default();
-        assert!(seen.claim(RunId("a".into())));
-        assert!(!seen.claim(RunId("a".into())));
     }
 }

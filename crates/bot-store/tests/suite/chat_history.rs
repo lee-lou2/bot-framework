@@ -80,10 +80,9 @@ async fn a_quiet_answer_posts_nothing_and_leaves_no_turn_behind() {
     let run = take(&db, chat("1", "room", "lunch?"), true).await;
     assert!(run.intake.quiet);
     let next = take(&db, chat("2", "room", "and the refund?"), true).await;
-    assert!(
-        past(&db, &next).await.is_empty(),
-        "nobody asked anything yet"
-    );
+    let open = past(&db, &next).await;
+    assert_eq!(open[0].text, "lunch?");
+    assert_eq!(open[1].ending, Ending::Pending, "it may be work");
     finish(&db, &run, " <quiet>\n").await;
     assert!(past(&db, &next).await.is_empty());
     finish(&db, &next, "Seven days.").await;
@@ -96,6 +95,46 @@ async fn a_quiet_answer_posts_nothing_and_leaves_no_turn_behind() {
     let turns = past(&db, &last).await;
     assert_eq!(turns[0].text, "and the refund?");
     assert_eq!(turns.len(), 4);
+}
+
+#[tokio::test]
+async fn a_request_its_follow_up_took_over_is_not_told_twice() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    db.publish().await;
+    let cancel = async |run: &RunContext| {
+        db.sql(&format!(
+            "update bot_runs set state = 'cancelled', lease_until_ms = null, lease_owner = null where id = '{}'",
+            run.attempt.run.0
+        ))
+        .await;
+    };
+    let asked = async |run: &RunContext| -> Vec<String> {
+        let turns = past(&db, run).await;
+        turns.into_iter().step_by(2).map(|turn| turn.text).collect()
+    };
+    let half = take(&db, chat("1", "room", "how much is plan"), false).await;
+    cancel(&half).await;
+    let whole = take(&db, chat("2", "room", "how much is plan\nB, not A"), false).await;
+    assert!(asked(&whole).await.is_empty());
+    finish(&db, &whole, "Twenty.").await;
+
+    // Stopped by the user, or already at work: the bot has to know about those.
+    let stopped = take(&db, chat("3", "room", "count them"), false).await;
+    cancel(&stopped).await;
+    let acting = take(&db, chat("4", "room", "book it"), false).await;
+    begin_call(&db, &acting.attempt, "c1").await;
+    calls(&db)
+        .start(start_call(&acting.attempt, "c1", None))
+        .await
+        .unwrap();
+    cancel(&acting).await;
+    let last = take(&db, chat("5", "room", "book it\nfor two"), false).await;
+    assert_eq!(
+        asked(&last).await,
+        ["how much is plan\nB, not A", "count them", "book it"]
+    );
 }
 
 #[tokio::test]

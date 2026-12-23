@@ -26,12 +26,13 @@ impl Store {
         let root: String = me.get("root");
         let kind: String = me.get("conv_kind");
         // Delegated children inherit the root run's agent and trigger for history scoping.
-        let origin =
-            sqlx::query("select agent, trigger from bot_runs where profile = $1 and id = $2")
-                .bind(&at.profile.0)
-                .bind(&root)
-                .fetch_one(&mut *tx)
-                .await?;
+        let origin = sqlx::query(
+            "select agent, trigger, principal, input from bot_runs where profile = $1 and id = $2",
+        )
+        .bind(&at.profile.0)
+        .bind(&root)
+        .fetch_one(&mut *tx)
+        .await?;
         // Isolate HTTP turns by principal and scheduled turns by `(root_agent, trigger, principal)`.
         let rows = sqlx::query(
             "select u.id, u.principal, u.input, u.result, u.created_ms, u.run_origin, u.reply_transport, u.state, u.quiet,
@@ -39,8 +40,7 @@ impl Store {
              from bot_runs u
              where u.profile = $1 and u.binding = $2 and u.conv_kind = $3 and u.conv_id = $4
                and u.thread is not distinct from $5 and u.parent is null and not u.private
-               and (u.state = 'succeeded'
-                    or ($3 in ('direct', 'channel', 'cli') and not u.quiet))
+               and (u.state = 'succeeded' or $3 in ('direct', 'channel', 'cli'))
                and u.target->>'kind' = 'agent' and u.id <> $6 and u.id <> $12 and u.created_ms <= $7
                and ($3 <> 'http' or u.principal = $8)
                and ($3 <> 'scheduled' or (u.agent = $9 and u.trigger is not distinct from $10 and u.principal = $8))
@@ -68,12 +68,26 @@ impl Store {
         let mut calls = calls_behind(&mut tx, &at.profile.0, &ids).await?;
         tx.commit().await?;
         let mut turns = Vec::new();
-        for row in rows.into_iter().rev() {
+        let rows: Vec<_> = rows.into_iter().rev().collect();
+        for (n, row) in rows.iter().enumerate() {
             let input: &str = row.get("input");
             let result: Option<&str> = row.get("result");
             let text = result.map(text_of).unwrap_or_default();
             // The bot stayed out of it; nobody saw a turn here.
             if quiet_completion(row.get("quiet"), &text) {
+                continue;
+            }
+            // A follow-up took this request over and repeats it.
+            let next = rows.get(n + 1).unwrap_or(&origin);
+            let next = (
+                next.get::<&str, _>("principal"),
+                next.get::<&str, _>("input"),
+            );
+            if row.get::<&str, _>("state") == "cancelled"
+                && next.0 == row.get::<&str, _>("principal")
+                && text_of(next.1).starts_with(&format!("{}\n", text_of(input)))
+                && !calls.contains_key(row.get::<&str, _>("id"))
+            {
                 continue;
             }
             turns.push(Turn {

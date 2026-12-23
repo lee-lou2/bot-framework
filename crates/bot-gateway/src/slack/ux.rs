@@ -11,6 +11,7 @@ pub use cards::{STOP_CONFIRM, STOP_CONTINUE};
 pub use stop::StopMention;
 
 use super::creds::Credentials;
+use crate::{bounded::Bounded, ingress::FollowUps};
 use bot_core::{
     id::{PrincipalId, ProfileId, RunId},
     intake::Replies,
@@ -20,7 +21,7 @@ use bot_core::{
 use cards::{STOP_ACK, STOP_FINISHED, describe_progress, stop_card_blocks};
 use serde_json::json;
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -58,6 +59,8 @@ pub struct TrackedRun {
     pub principal: PrincipalId,
     pub run: RunId,
     pub catch_all: bool,
+    /// Nobody called the bot, so nothing shows that it is reading along; a stop word still reaches the run.
+    pub silent: bool,
 }
 
 pub(super) struct RunUxState {
@@ -78,27 +81,6 @@ pub(super) struct ActiveRun {
 }
 
 #[derive(Default)]
-struct SeenRuns {
-    set: HashSet<RunId>,
-    order: VecDeque<RunId>,
-}
-
-impl SeenRuns {
-    fn claim(&mut self, run: RunId) -> bool {
-        if !self.set.insert(run.clone()) {
-            return false;
-        }
-        self.order.push_back(run);
-        while self.order.len() > MAX_SEEN_RUNS {
-            if let Some(old) = self.order.pop_front() {
-                self.set.remove(&old);
-            }
-        }
-        true
-    }
-}
-
-#[derive(Default)]
 struct ActiveTable {
     // Keyed by RunId so overlapping runs in the same thread do not overwrite each other.
     by_run: HashMap<RunId, Arc<ActiveRun>>,
@@ -113,12 +95,13 @@ pub struct SlackUx {
     pub(super) creds: Arc<Credentials>,
     runs: Arc<dyn RunStore>,
     pub(super) admin: Arc<dyn RunAdmin>,
+    follow_ups: Option<Arc<FollowUps>>,
     poll_every: Duration,
     watch_limit: Duration,
     plain_after: Duration,
     next_seq: AtomicU64,
     // Deduplicates duplicate events for the same run (e.g. app_mention + message.channels).
-    seen: Mutex<SeenRuns>,
+    seen: Mutex<Bounded<RunId>>,
     active: Mutex<ActiveTable>,
     streams: Mutex<HashMap<ThreadKey, StreamSlot>>,
 }
@@ -129,14 +112,21 @@ impl SlackUx {
             creds,
             runs,
             admin,
+            follow_ups: None,
             poll_every: POLL_EVERY,
             watch_limit: WATCH_LIMIT,
             plain_after: PLAIN_AFTER,
             next_seq: AtomicU64::new(1),
-            seen: Mutex::new(SeenRuns::default()),
+            seen: Mutex::new(Bounded::new(MAX_SEEN_RUNS)),
             active: Mutex::new(ActiveTable::default()),
             streams: Mutex::new(HashMap::new()),
         }
+    }
+
+    #[must_use]
+    pub(super) fn with_follow_ups(mut self, follow_ups: Option<Arc<FollowUps>>) -> Self {
+        self.follow_ups = follow_ups;
+        self
     }
 
     /// Test-only: overrides the progress poll interval and watch deadline.
@@ -243,7 +233,7 @@ impl SlackUx {
     pub fn track(self: &Arc<Self>, info: TrackedRun, stop: CancellationToken) -> bool {
         {
             let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-            if !seen.claim(info.run.clone()) {
+            if !seen.insert(info.run.clone()) {
                 return false;
             }
         }
@@ -289,19 +279,21 @@ impl SlackUx {
             self.retire_run(&info.channel, &info.thread_ts, &info.run, false)
                 .await;
             // Too late for progress feedback, but a run that died this fast has told the user nothing yet.
-            if progress.state == RunState::Dead {
+            if progress.state == RunState::Dead && !info.silent {
                 self.send_failure_notice(info).await;
             }
             return;
         }
-        self.react(
-            &info.profile,
-            &info.workspace,
-            &info.channel,
-            &info.msg_ts,
-            EYES,
-        )
-        .await;
+        if !info.silent {
+            self.react(
+                &info.profile,
+                &info.workspace,
+                &info.channel,
+                &info.msg_ts,
+                EYES,
+            )
+            .await;
+        }
 
         let mut final_state: Option<RunState> = None;
         let mut lost = false;
@@ -342,6 +334,7 @@ impl SlackUx {
                 break;
             }
             let shown = shown
+                && !info.silent
                 && (!info.thread_ts.is_empty() || active.started.elapsed() >= self.plain_after);
             self.update_status(active.seq, info, shown.then_some(doing.as_str()))
                 .await;
@@ -358,6 +351,7 @@ impl SlackUx {
         .await;
 
         match final_state {
+            Some(RunState::Succeeded | RunState::Dead) if info.silent => {}
             Some(RunState::Succeeded) => {
                 self.settle_stop_notice(&active, STOP_FINISHED).await;
                 self.finish_reaction(
@@ -372,6 +366,21 @@ impl SlackUx {
                     self.post_notice(info, self.creds.host().copy.say(LOST_NOTICE))
                         .await;
                 }
+            }
+            Some(RunState::Cancelled)
+                if self
+                    .follow_ups
+                    .as_ref()
+                    .is_some_and(|follow_ups| follow_ups.took(&info.run)) =>
+            {
+                self.unreact(
+                    &info.profile,
+                    &info.workspace,
+                    &info.channel,
+                    &info.msg_ts,
+                    EYES,
+                )
+                .await;
             }
             Some(RunState::Cancelled) => {
                 self.settle_stop_notice(&active, STOP_ACK).await;
@@ -446,23 +455,5 @@ impl SlackUx {
         if posted.is_none() {
             tracing::warn!(profile = %info.profile.0, run = %info.run.0, "failed to deliver Slack notice");
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn seen_runs_deduplicates_duplicate_events_and_bounds_size() {
-        let mut seen = SeenRuns::default();
-        assert!(seen.claim(RunId("r1".into())));
-        assert!(!seen.claim(RunId("r1".into())));
-        assert!(seen.claim(RunId("r2".into())));
-        for i in 0..MAX_SEEN_RUNS {
-            assert!(seen.claim(RunId(format!("fill-{i}"))));
-        }
-        assert!(seen.set.len() <= MAX_SEEN_RUNS);
-        assert!(seen.claim(RunId("r1".into())));
     }
 }

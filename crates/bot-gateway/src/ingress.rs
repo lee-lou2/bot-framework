@@ -14,14 +14,13 @@ use crate::{
 use bot_core::{
     command::{Accept, AcceptExtras, Envelope, HttpRoute, JsonPayload, Target},
     id::{PrincipalId, ProfileId, RequestId, Revision, RunId},
-    intake::{PrivateCall, PrivateDecision, PrivateIntake, RequestKey},
-    port::{Error, RunStore},
+    intake::{PrivateDecision, PrivateIntake, RequestKey},
+    port::{Error, RunAdmin, RunStore},
     profile::{ProfileCatalog, ResponseMode, Snapshot, TriggerSource, TriggerTarget},
     slack::SlackSource,
     trace::{NoopTracer, Tracer, now_nano},
 };
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     sync::{Arc, Mutex},
@@ -77,6 +76,7 @@ pub struct Ingress {
     routes: Mutex<Cached>,
     tracer: Arc<dyn Tracer>,
     active: Option<Arc<dyn ActiveCheck>>,
+    follow_ups: Option<Arc<FollowUps>>,
 }
 
 #[derive(Default)]
@@ -118,7 +118,18 @@ impl Ingress {
             routes: Mutex::new(Cached::default()),
             tracer: Arc::new(NoopTracer),
             active: None,
+            follow_ups: None,
         }
+    }
+
+    /// Lets a chat message take over its sender's previous request while nothing came of that one.
+    pub fn with_follow_ups(mut self, admin: Arc<dyn RunAdmin>) -> Self {
+        self.follow_ups = Some(Arc::new(FollowUps::new(self.store.clone(), admin)));
+        self
+    }
+
+    pub(crate) fn follow_ups(&self) -> Option<&Arc<FollowUps>> {
+        self.follow_ups.as_ref()
     }
 
     pub fn with_active(mut self, active: Arc<dyn ActiveCheck>) -> Self {
@@ -307,7 +318,7 @@ impl Ingress {
     async fn admit_inner(
         &self,
         routes: &Routes,
-        inbound: Inbound,
+        mut inbound: Inbound,
         seen: &mut Seen,
         source: Option<SlackSource>,
         knowledge_scope: Option<String>,
@@ -321,7 +332,7 @@ impl Ingress {
         }
         let snapshot = route.snapshot;
         let profile = &snapshot.id;
-        let body_text = inbound.body.to_string();
+        let mut body_text = inbound.body.to_string();
         if body_text.len() > self.limits.body_bytes
             || inbound.attachments.len() > self.limits.attachments
         {
@@ -350,6 +361,12 @@ impl Ingress {
                 seen.route = Some((method.clone(), path.clone()));
             }
         }
+        let follow_ups = self.follow_ups.as_ref().filter(|_| chosen.is_none());
+        if let Some(follow_ups) = follow_ups {
+            follow_ups.join(profile, &mut inbound, &self.limits).await;
+            body_text = inbound.body.to_string();
+        }
+        let note = follow_ups.and_then(|_| FollowUps::note(profile, &inbound));
         let mut key = RequestKey {
             profile: profile.clone(),
             binding: route.binding_id.clone(),
@@ -439,8 +456,15 @@ impl Ingress {
             // Nobody called the bot in a plain thread reply; a trigger decides for itself what to do with one.
             quiet: inbound.event == Event::ThreadReply && chosen.is_none(),
         };
-        self.accept(&route, key, inbound, body_text, plan, scopes, extras)
-            .await
+        let admission = self
+            .accept(&route, key, inbound, body_text, plan, scopes, extras)
+            .await;
+        if let (Some(follow_ups), Some(note), Admission::Accepted { run, .. }) =
+            (follow_ups, note, &admission)
+        {
+            follow_ups.remember(note, run.clone());
+        }
+        admission
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -491,36 +515,6 @@ impl Ingress {
             Err(error) => Admission::Rejected(rejection_of(error)),
         }
     }
-
-    async fn private(
-        &self,
-        route: &Route<'_>,
-        bound: &BoundTrigger,
-        key: RequestKey,
-        inbound: &Inbound,
-        envelope: &Value,
-        source: Option<&SlackSource>,
-    ) -> Result<PrivateDecision, Rejection> {
-        let TriggerTarget::Tool { tool, .. } = &bound.trigger.target else {
-            return Err(Rejection::Invalid);
-        };
-        let Some(args) = trigger::tool_args(&bound.trigger, envelope) else {
-            return Err(Rejection::Invalid);
-        };
-        let source_id = source.map(|s| (s.event_key(), &s.event_id));
-        let bytes = serde_json::to_vec(&(envelope, source_id)).map_err(|_| Rejection::Invalid)?;
-        let call = PrivateCall {
-            key,
-            revision: route.snapshot.revision.clone(),
-            conversation: inbound.conversation.clone(),
-            agent: bound.agent.clone(),
-            trigger: bound.trigger.id.clone(),
-            tool: tool.clone(),
-            args: JsonPayload(args),
-            envelope_sha256: Sha256::digest(bytes).into(),
-        };
-        self.private.receive(call).await.map_err(private_rejection)
-    }
 }
 
 fn has_inline_images(body: &Value) -> bool {
@@ -566,19 +560,6 @@ fn approver_of(principal: &PrincipalId) -> Option<PrincipalId> {
     principal.is_human().then(|| principal.clone())
 }
 
-/// Only permanent private-intake failures settle; all others remain unacknowledged because payloads are not stored.
-fn private_rejection(error: Error) -> Rejection {
-    match error {
-        Error::Invalid => Rejection::Invalid,
-        Error::Denied => Rejection::Forbidden,
-        Error::Conflict
-        | Error::Stale
-        | Error::Missing
-        | Error::Unavailable
-        | Error::RateLimited => Rejection::Unavailable,
-    }
-}
-
 fn rejection_of(error: Error) -> Rejection {
     match error {
         Error::Invalid => Rejection::Invalid,
@@ -592,7 +573,10 @@ fn rejection_of(error: Error) -> Rejection {
 
 mod api;
 mod chain;
+mod follow_up;
+mod private;
 pub use api::{ApiInbound, ApiRelease, ApiVerdict, CHAT_PATH};
+pub(crate) use follow_up::FollowUps;
 
 #[cfg(test)]
 mod tests;

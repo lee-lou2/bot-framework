@@ -99,10 +99,15 @@ impl SlackGateway {
         self
     }
 
+    fn new_ux(&self, runs: Arc<dyn RunStore>, admin: Arc<dyn RunAdmin>) -> ux::SlackUx {
+        ux::SlackUx::new(self.creds.clone(), runs, admin)
+            .with_follow_ups(self.ingress.follow_ups().cloned())
+    }
+
     /// Attaches Slack progress indicators (👀/✅, stream status cards) and thread stop controls (button / "stop").
     #[must_use]
     pub fn with_ux(mut self, runs: Arc<dyn RunStore>, admin: Arc<dyn RunAdmin>) -> Self {
-        self.ux = Some(Arc::new(ux::SlackUx::new(self.creds.clone(), runs, admin)));
+        self.ux = Some(Arc::new(self.new_ux(runs, admin)));
         self
     }
 
@@ -116,7 +121,7 @@ impl SlackGateway {
         watch_limit: Duration,
     ) -> Self {
         self.ux = Some(Arc::new(
-            ux::SlackUx::new(self.creds.clone(), runs, admin)
+            self.new_ux(runs, admin)
                 .with_watch_timing(poll_every, watch_limit),
         ));
         self

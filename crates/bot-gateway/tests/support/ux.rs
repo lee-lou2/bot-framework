@@ -68,9 +68,16 @@ impl UxStore {
                 active_agent: active_agent.map(str::to_owned),
                 active_tool: active_tool.map(str::to_owned),
                 waiting_approval: false,
+                acted: false,
                 replies: Replies::Settled,
             },
         );
+    }
+
+    pub fn set_acted(&self, run: &RunId) {
+        if let Some(entry) = self.progress.lock().unwrap().get_mut(run) {
+            entry.acted = true;
+        }
     }
 
     pub fn set_replies(&self, run: &RunId, replies: Replies) {
@@ -218,6 +225,22 @@ pub async fn ux_rig(
     active: Option<Arc<dyn ActiveCheck>>,
     timing: Option<(Duration, Duration)>,
 ) -> UxRig {
+    rig_of(profiles, active, timing, MemoryThreads::new(), false).await
+}
+
+/// A fast-polling rig in which follow-ups take over the request before them.
+pub async fn joining_rig(profile: Fixture, threads: Arc<MemoryThreads>) -> UxRig {
+    let timing = (Duration::from_millis(20), Duration::from_secs(30));
+    rig_of(vec![profile], None, Some(timing), threads, true).await
+}
+
+async fn rig_of(
+    profiles: Vec<Fixture>,
+    active: Option<Arc<dyn ActiveCheck>>,
+    timing: Option<(Duration, Duration)>,
+    threads: Arc<MemoryThreads>,
+    joining: bool,
+) -> UxRig {
     let slack = FakeSlack::start().await;
     let store = UxStore::new();
     let admin = FakeAdmin::new();
@@ -231,6 +254,9 @@ pub async fn ux_rig(
     if let Some(active) = active {
         ingress = ingress.with_active(active);
     }
+    if joining {
+        ingress = ingress.with_follow_ups(admin.clone());
+    }
     let ingress = Arc::new(ingress);
     let base = SlackGateway::new(
         ingress,
@@ -239,7 +265,7 @@ pub async fn ux_rig(
         default_secrets(),
         SlackApi::new(Some(&slack.base)),
     )
-    .with_threads(MemoryThreads::new());
+    .with_threads(threads);
     let gateway = match timing {
         Some((poll, limit)) => base.with_ux_timing(store.clone(), admin.clone(), poll, limit),
         None => base.with_ux(store.clone(), admin.clone()),

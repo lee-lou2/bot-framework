@@ -161,7 +161,8 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
             private,
         )
         .with_tracer(deps.tracer.clone())
-        .with_active(deps.active.clone()),
+        .with_active(deps.active.clone())
+        .with_follow_ups(deps.store.clone() as Arc<dyn RunAdmin>),
     );
     let routes = ingress.routes().map_err(|e| e.to_string())?;
     let (mut cli, mut http, mut slack, mut telegram) = (false, false, false, false);

@@ -367,6 +367,14 @@ impl Store {
                 }
             }
         }
+        let acted: bool = sqlx::query_scalar(
+            "select exists (select 1 from bot_calls c join bot_runs r on r.profile = c.profile and r.id = c.run
+             where c.profile = $1 and r.root = $2 and c.state <> 'open' and c.risk is distinct from 'read')",
+        )
+        .bind(&profile.0)
+        .bind(&run.0)
+        .fetch_one(&mut *tx)
+        .await?;
         let mut replies = Replies::Settled;
         if terminal {
             let outbox = sqlx::query(
@@ -391,6 +399,7 @@ impl Store {
             active_agent,
             active_tool,
             waiting_approval,
+            acted,
             replies,
         }))
     }

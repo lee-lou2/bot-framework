@@ -201,7 +201,7 @@ impl SlackGateway {
                 event_id: message.event_id,
                 body: json!({}),
                 event: Event::Message,
-                track_ux: true,
+                called: true,
             },
             stop,
         )

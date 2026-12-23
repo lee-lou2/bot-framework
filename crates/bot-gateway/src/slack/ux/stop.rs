@@ -334,7 +334,7 @@ impl SlackUx {
             .await;
     }
 
-    async fn unreact(
+    pub(super) async fn unreact(
         &self,
         profile: &ProfileId,
         workspace: &str,

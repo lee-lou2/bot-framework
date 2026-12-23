@@ -416,7 +416,10 @@ async fn private_pass_uses_distinct_request_id_for_normal_dm() {
 struct AlwaysPass(Mutex<Vec<(String, [u8; 32])>>);
 
 impl PrivateIntake for AlwaysPass {
-    fn receive(&self, call: PrivateCall) -> bot_core::port::Reply<'_, PrivateDecision> {
+    fn receive(
+        &self,
+        call: bot_core::intake::PrivateCall,
+    ) -> bot_core::port::Reply<'_, PrivateDecision> {
         assert_eq!(call.args.0, "{}");
         self.0
             .lock()
