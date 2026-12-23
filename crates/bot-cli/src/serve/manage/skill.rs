@@ -1,6 +1,7 @@
 //! Live `skill.create`, `skill.update`, and `skill.delete` handlers with immediate activation.
 use super::{
     LiveManager,
+    mcp::last_feature,
     yaml_edit::{
         DiskTxn, agent_of_skill_path, profile_prune, render_skill_md, render_yaml, skill_rel_dir,
     },
@@ -145,7 +146,9 @@ fn clean_profile_scopes_after_delete(
         .map_err(|_| reject("io_error", "failed to read profile.yaml"))?;
     let mut doc = bot_profile::parse_yaml("profile.yaml", &text, &Limits::default())
         .map_err(|e| reject("invalid_profile", e.to_string()))?;
-    profile_prune(&mut doc, &drop_scopes, &BTreeSet::new());
+    if !profile_prune(&mut doc, &drop_scopes, &BTreeSet::new()) {
+        return Err(last_feature());
+    }
     let rendered = render_yaml(&doc);
     txn.write_file(&profile_yaml_path, rendered.as_bytes())
         .map_err(|m| reject("io_error", m))

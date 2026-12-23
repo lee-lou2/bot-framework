@@ -1,7 +1,7 @@
 //! Live `mcp.remove` handler pruning MCP servers, tool bindings, unused scopes, and optional secrets.
 use super::{
     LiveManager,
-    mcp::reject,
+    mcp::{last_feature, reject},
     yaml_edit::{DiskTxn, agent_of_skill_path, host_remove_server, profile_prune, render_yaml},
 };
 use bot_core::{
@@ -172,7 +172,9 @@ impl LiveManager {
             let mut profile_doc =
                 bot_profile::parse_yaml("profile.yaml", &text, &Limits::default())
                     .map_err(|e| reject("invalid_profile", e.to_string()))?;
-            profile_prune(&mut profile_doc, &drop_scopes, &drop_secrets);
+            if !profile_prune(&mut profile_doc, &drop_scopes, &drop_secrets) {
+                return Err(last_feature());
+            }
             txn.write_file(&profile_yaml_path, render_yaml(&profile_doc).as_bytes())
                 .map_err(|m| reject("io_error", m))?;
         }

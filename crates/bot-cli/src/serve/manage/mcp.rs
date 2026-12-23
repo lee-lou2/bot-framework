@@ -40,6 +40,14 @@ pub(super) fn reject(code: &'static str, message: impl Into<String>) -> ManageEr
     }
 }
 
+/// Removing this would empty `features`, which turns database access off; that is an edit for the owner of the files.
+pub(super) fn last_feature() -> ManageError {
+    reject(
+        "last_feature",
+        "this would leave no feature in profile.yaml and turn database access off; edit `features` there first",
+    )
+}
+
 pub(super) fn sanitize_tool_id(raw: &str, used: &mut BTreeSet<String>) -> String {
     let mut base = String::new();
     let mut prev_dash = false;

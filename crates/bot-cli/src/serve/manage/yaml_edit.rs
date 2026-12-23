@@ -430,15 +430,35 @@ pub(super) fn profile_add_scopes_and_secrets(
     Ok(())
 }
 
+/// Drops scopes and secrets; `false` when that would leave no feature, which would turn database access off.
 pub(super) fn profile_prune(
     doc: &mut Value,
     drop_scopes: &BTreeSet<String>,
     drop_secrets: &BTreeSet<String>,
-) {
+) -> bool {
     let Some(obj) = doc.as_object_mut() else {
-        return;
+        return true;
     };
     if !drop_scopes.is_empty() {
+        if let Some(features) = obj.get_mut("features").and_then(Value::as_object_mut)
+            && !features.is_empty()
+        {
+            for entry in features.values_mut().filter_map(Value::as_object_mut) {
+                for level in ["read", "write"] {
+                    if let Some(list) = entry.get_mut(level).and_then(Value::as_array_mut) {
+                        remove_strings(list, drop_scopes);
+                    }
+                }
+            }
+            features.retain(|_, entry| {
+                ["read", "write"]
+                    .iter()
+                    .any(|level| entry[*level].as_array().is_some_and(|l| !l.is_empty()))
+            });
+            if features.is_empty() {
+                return false;
+            }
+        }
         if let Some(roles) = obj.get_mut("roles").and_then(Value::as_object_mut) {
             for list in roles.values_mut().filter_map(Value::as_array_mut) {
                 remove_strings(list, drop_scopes);
@@ -463,6 +483,7 @@ pub(super) fn profile_prune(
     {
         remove_strings(list, drop_secrets);
     }
+    true
 }
 
 pub(super) fn host_add_server(
