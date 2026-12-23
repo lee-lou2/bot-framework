@@ -13,14 +13,14 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Most candidates listed when a name does not point at one person.
 const MAX_CANDIDATES: usize = 20;
 
-const CARD_PERSON: &str = "Person";
-const CARD_NAME: &str = "Name";
-const CARD_NAME_NOTE: &str = "Name note";
-const CARD_CHANGE: &str = "Change";
-const CARD_ROLE: &str = "Role";
-const CARD_ACCESS: &str = "Access: ";
+pub const CARD_PERSON: &str = "Person";
+pub const CARD_NAME: &str = "Name";
+pub const CARD_NAME_NOTE: &str = "Name note";
+pub const CARD_CHANGE: &str = "Change";
+pub const CARD_ROLE: &str = "Role";
+pub const CARD_ACCESS: &str = "Access: ";
 /// Features whose standing changes without being asked for: a role does it, or rows left from before.
-const CARD_ALSO: &str = "Also: ";
+pub const CARD_ALSO: &str = "Also: ";
 const UNVERIFIED: &str = "chosen by them, not verified";
 
 /// What someone asks for, as the tools and the command line take it.
