@@ -61,12 +61,16 @@ pub struct ScheduleSpec {
     pub destination: Option<DeliveryTarget>,
 }
 
-/// Intentionally omits instruction text, destination, and origin conversation details.
+/// Intentionally omits destinations and originating conversations; `task` is the instruction only where the caller may
+/// see it (their DM or CLI, or the conversation that made the schedule).
 #[derive(Clone, Debug)]
 pub struct ScheduleSummary {
     pub id: ScheduleId,
     pub timing: Timing,
     pub quiet: bool,
+    /// When it next runs.
+    pub next: Option<SystemTime>,
+    pub task: Option<String>,
 }
 
 /// Includes the prior cursor and due timestamp so competing schedulers converge on the same occurrence.

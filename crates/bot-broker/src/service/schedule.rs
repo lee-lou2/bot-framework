@@ -413,7 +413,9 @@ impl BrokerService {
                     .schedules
                     .list(flow.attempt.clone(), flow.snapshot.revision.clone())
                     .await
-                    .and_then(|list| render_list(&list).ok_or(Error::Unavailable));
+                    .and_then(|list| {
+                        render_list(&list, &flow.snapshot.timezone).ok_or(Error::Unavailable)
+                    });
                 match listed {
                     Ok(payload) => {
                         self.finish(&flow, Outcome::Done(payload.clone())).await?;

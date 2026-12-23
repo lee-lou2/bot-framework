@@ -21,6 +21,8 @@ use bot_core::{
     },
     state::{Conversation, ConversationKind},
 };
+use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
 use serde_json::{Map, Value};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -201,14 +203,39 @@ pub(super) fn parse_list(args: &JsonPayload) -> Result<Sealed, Reject> {
     }
 }
 
-/// Renders `{"schedules":[...]}` omitting instructions, destinations, and originating conversations.
-pub(super) fn render_list(list: &[ScheduleSummary]) -> Option<JsonPayload> {
+/// Characters of an instruction a list shows.
+const TASK_PREVIEW: usize = 120;
+
+fn preview(task: &str) -> String {
+    match task.char_indices().nth(TASK_PREVIEW) {
+        Some((end, _)) => format!("{}…", &task[..end]),
+        None => task.to_owned(),
+    }
+}
+
+/// `2030-01-05(Sat) 09:30 (Asia/Seoul)`: the next run on the profile's clock.
+fn local(at: SystemTime, zone: &str) -> String {
+    let tz: Tz = zone.parse().unwrap_or(chrono_tz::UTC);
+    let at = DateTime::<Utc>::from(at).with_timezone(&tz);
+    format!("{} ({})", at.format("%Y-%m-%d(%a) %H:%M"), tz.name())
+}
+
+/// Renders `{"schedules":[...]}` without destinations or originating conversations; an instruction appears only where
+/// the store let the caller see it, and `elsewhere` stands for it otherwise.
+pub(super) fn render_list(list: &[ScheduleSummary], zone: &str) -> Option<JsonPayload> {
     let items: Vec<Value> = list
         .iter()
         .map(|item| {
             let mut entry = Map::new();
             entry.insert("id".into(), item.id.0.clone().into());
             entry.insert("quiet".into(), item.quiet.into());
+            if let Some(next) = item.next {
+                entry.insert("next".into(), local(next, zone).into());
+            }
+            match &item.task {
+                Some(task) => entry.insert("task".into(), preview(task).into()),
+                None => entry.insert("elsewhere".into(), true.into()),
+            };
             match &item.timing {
                 Timing::At(at) => {
                     entry.insert("at".into(), format_utc(*at).into());

@@ -102,7 +102,7 @@ pub const LIST: ModelTool = ModelTool {
     class: Risk::Read,
     external: false,
     super_admin: false,
-    description: "List your active schedules with each schedule's ID, timing, and quiet setting.",
+    description: "List your active schedules: each one's ID, timing, next run on the profile clock, quiet setting, and the start of its instruction. The instruction is left out (`elsewhere`) unless you are in a DM, the CLI, or the conversation that created it.",
     schema: r#"{"additionalProperties":false,"properties":{},"type":"object"}"#,
 };
 pub const LIST_TOOL: &str = LIST.id;

@@ -486,7 +486,7 @@ async fn a_schedule_created_through_the_relay_goes_through_the_broker() {
     let list = r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"schedule_list","arguments":{},"_meta":{"claudecode/toolUseId":"toolu_sc2"}}}"#;
     let reply = rpc(&r, list).await;
     assert!(
-        reply.body.contains("sched-001") && !reply.body.contains("check the mail"),
+        reply.body.contains("sched-001") && reply.body.contains("check the mail"),
         "{}",
         reply.body
     );

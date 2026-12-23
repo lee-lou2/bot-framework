@@ -4,7 +4,7 @@ use crate::{
     audit::{self, OwnedEntry},
     calls::{fence, lock_call, lock_root_shared, phase_of},
     codec::*,
-    db::{R, Store},
+    db::{R, Store, ms_to_time},
     user_schedule::{
         New, done_entry, insert, instruction_ok, lock_owner, origin_of, summary_of, timed,
         within_limit,
@@ -29,17 +29,43 @@ impl Store {
         if active.as_deref() != Some(checked.0.as_str()) {
             return Err(Error::Stale.into());
         }
+        // Instructions may name private things, so only the owner's DM or CLI and the creating conversation see them.
         let rows = sqlx::query(
-            "select id, at_ms, cron, timezone, quiet from bot_user_schedules
+            "select id, at_ms, cron, timezone, quiet, next_ms, instruction, origin_private_read,
+                    ($4 or (origin_binding = $5 and origin_kind = $6 and origin_id = $7
+                            and origin_thread is not distinct from $8)) as shown
+             from bot_user_schedules
              where profile = $1 and owner = $2 and state = 'active' order by id limit $3",
         )
         .bind(&at.profile.0)
         .bind(me.get::<String, _>("principal"))
         .bind(MAX_ACTIVE_PER_OWNER as i64)
+        .bind(matches!(me.get::<&str, _>("conv_kind"), "direct" | "cli"))
+        .bind(me.get::<String, _>("binding"))
+        .bind(me.get::<String, _>("conv_kind"))
+        .bind(me.get::<String, _>("conv_id"))
+        .bind(me.get::<Option<String>, _>("thread"))
         .fetch_all(&mut *tx)
         .await?;
-        tx.rollback().await?;
-        rows.iter().map(summary_of).collect()
+        let mut private = false;
+        let list = rows
+            .iter()
+            .map(|row| {
+                let mut item = summary_of(row)?;
+                item.next = row.get::<Option<i64>, _>("next_ms").map(ms_to_time);
+                if row.get("shown") {
+                    private |= row.get::<bool, _>("origin_private_read");
+                    item.task = Some(row.get("instruction"));
+                }
+                Ok(item)
+            })
+            .collect::<R<Vec<_>>>()?;
+        // An instruction written after a private read carries that into this run.
+        if private {
+            crate::memory::flag_private(&mut tx, at, &me.get::<String, _>("root")).await?;
+        }
+        tx.commit().await?;
+        Ok(list)
     }
 
     pub(crate) async fn schedule_wake(

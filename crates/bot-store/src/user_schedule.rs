@@ -370,6 +370,8 @@ pub(crate) fn summary_of(row: &PgRow) -> R<ScheduleSummary> {
         id: ScheduleId(row.get("id")),
         timing,
         quiet: row.get("quiet"),
+        next: None,
+        task: None,
     })
 }
 
