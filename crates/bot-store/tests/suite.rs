@@ -4,6 +4,8 @@ mod support;
 
 #[path = "suite/accept.rs"]
 mod accept;
+#[path = "suite/access.rs"]
+mod access;
 #[path = "suite/activation_fence.rs"]
 mod activation_fence;
 #[path = "suite/active.rs"]

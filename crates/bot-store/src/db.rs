@@ -224,6 +224,7 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "knowledge scope",
         include_str!("../migrations/0032_knowledge_scope.sql"),
     ),
+    (33, "access", include_str!("../migrations/0033_access.sql")),
 ];
 
 fn migrator() -> Migrator {

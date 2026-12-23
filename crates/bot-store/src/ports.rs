@@ -6,6 +6,7 @@ use crate::{
     db::{Fail, Store},
 };
 use bot_core::{
+    access::{AccessStore, Change, Knock, Rows},
     admin::{
         AdminAct, AdminRead, ApprovalQuery, ApprovalView, AuditCheck, AuditQuery, HoldDecision,
         HoldRef, HoldVerdict, HoldView, Listing, ProfileStatus, RunCommand, RunCommandOutcome,
@@ -491,5 +492,35 @@ impl UserSchedules for Store {
 
     fn advance(&self, command: AdvanceSchedule) -> Reply<'_, Option<RunId>> {
         reply!(self.schedule_advance(command))
+    }
+}
+
+impl AccessStore for Store {
+    fn access_versions(&self) -> Reply<'_, BTreeMap<ProfileId, u64>> {
+        reply!(self.access_version_map())
+    }
+
+    fn access_rows<'a>(&'a self, profile: &'a ProfileId) -> Reply<'a, Rows> {
+        reply!(self.access_rows_of(profile))
+    }
+
+    fn change_access(&self, change: Change) -> Reply<'_, ()> {
+        reply!(async move { self.access_change(&change).await })
+    }
+
+    fn record_knock(
+        &self,
+        profile: ProfileId,
+        principal: PrincipalId,
+        name: Option<String>,
+    ) -> Reply<'_, ()> {
+        reply!(async move {
+            self.knock_record(&profile, &principal, name.as_deref())
+                .await
+        })
+    }
+
+    fn recent_knocks<'a>(&'a self, profile: &'a ProfileId) -> Reply<'a, Vec<Knock>> {
+        reply!(self.knocks_of(profile))
     }
 }
