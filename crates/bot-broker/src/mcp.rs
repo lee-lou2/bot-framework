@@ -94,6 +94,9 @@ impl Session {
         let line = match read_line(&mut self.read, MAX_FRAME).await {
             Ok(Some(line)) => line,
             Ok(None) => return Err(McpError::Closed),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                return Err(McpError::Protocol);
+            }
             Err(_) => return Err(McpError::Io),
         };
         let text = std::str::from_utf8(&line).map_err(|_| McpError::Protocol)?;

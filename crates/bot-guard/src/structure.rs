@@ -20,7 +20,7 @@ fn code_re() -> &'static Regex {
 
 fn md_link_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\[([^\]]+)\]\((https?://[^)\s]+)\)").expect("md link regex"))
+    RE.get_or_init(|| Regex::new(r"(?i)\[([^\]]+)\]\((https?://[^)\s]+)\)").expect("md link regex"))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

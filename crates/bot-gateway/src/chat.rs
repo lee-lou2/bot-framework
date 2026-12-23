@@ -6,6 +6,17 @@ pub(crate) const MAX_MESSAGE_CHARS: usize = 1_000;
 /// Total JSON size of the surroundings in one request; the newest messages win.
 pub(crate) const MAX_SURROUNDINGS_BYTES: usize = 32 * 1024;
 const MAX_FILE_NAME_CHARS: usize = 120;
+/// Stands in for the text of a bare mention, which still asks the bot to react.
+pub(crate) const NO_TEXT: &str = "[Called you without writing anything]";
+
+/// Tells the model how many images of a request it does not get to see.
+pub(crate) fn hidden_images(count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "[{count} of these images could not be shown to you; do not answer as if you had seen them]"
+        )
+    })
+}
 
 /// Flattens untrusted text to one control-free line of at most `max_chars` characters.
 pub(crate) fn one_line(raw: &str, max_chars: usize) -> String {

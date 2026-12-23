@@ -166,7 +166,7 @@ async fn garbage_and_oversized_frames_are_protocol_errors_not_crashes() {
     let (mut s, _) = connect(server);
     s.initialize(SHORT).await.unwrap();
     let id = s.send_call("t", "{}", "{}").await.unwrap();
-    assert_eq!(s.await_result(id, SHORT).await, Err(McpError::Io));
+    assert_eq!(s.await_result(id, SHORT).await, Err(McpError::Protocol));
 }
 
 #[test]

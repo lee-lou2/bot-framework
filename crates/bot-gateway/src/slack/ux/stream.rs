@@ -1,6 +1,7 @@
 //! Per-thread Slack progress stream ownership, sequential handoff across overlapping runs, and clean closure.
 //!
-//! At most one stream card is open per `(channel, thread_ts)`. The owning run keeps the stream until it finishes
+//! At most one stream card is open per `(channel, thread_ts)`. Slack streams only into threads, so a 1:1 conversation
+//! outside a thread shows a plain message instead, deleted before the answer the same way. The owning run keeps the stream until it finishes
 //! or posts a reply, while other concurrent runs record their latest status in arrival order and take over once
 //! the owner retires. Lock order: `ThreadStream` slot mutex → `SlackUx::active` leaf mutex.
 use super::{SlackUx, TrackedRun};
@@ -20,6 +21,8 @@ use std::{
 
 struct OpenStream {
     run: RunId,
+    /// An ordinary message instead of a stream.
+    plain: bool,
     ts: String,
     title: String,
     profile: ProfileId,
@@ -113,6 +116,10 @@ fn log_passive_failure(method: &str, raw: &Raw) {
     }
 }
 
+fn plain_status(title: &str) -> String {
+    format!("⏳ {title}")
+}
+
 fn task_chunk(title: &str, status: &str) -> serde_json::Value {
     json!({
         "type": "task_update",
@@ -124,11 +131,7 @@ fn task_chunk(title: &str, status: &str) -> serde_json::Value {
 
 impl SlackUx {
     /// Records `info.run`'s latest progress status and updates the thread's single stream if this run owns it.
-    /// Slack streams only into threads, so a 1:1 conversation outside a thread keeps just its reactions.
     pub(super) async fn update_status(&self, seq: u64, info: &TrackedRun, status: Option<&str>) {
-        if info.thread_ts.is_empty() {
-            return;
-        }
         let status = status.filter(|s| !s.is_empty()).map(str::to_owned);
         let slot = self.stream_slot(&info.channel, &info.thread_ts);
         let mut guard = slot.lock().await;
@@ -279,14 +282,17 @@ impl SlackUx {
                         return;
                     }
                     let ts = open.ts.clone();
-                    let body = json!({
-                        "channel": channel,
-                        "ts": ts,
-                        "chunks": [task_chunk(&title, "in_progress")]
-                    });
+                    let mut body = json!({"channel": channel, "ts": ts});
+                    let method = if thread_ts.is_empty() {
+                        body["text"] = json!(plain_status(&title));
+                        "chat.update"
+                    } else {
+                        body["chunks"] = json!([task_chunk(&title, "in_progress")]);
+                        "chat.appendStream"
+                    };
                     let raw = self
                         .creds
-                        .call_passive("chat.appendStream", &token, Body::Json(&body))
+                        .call_passive(method, &token, Body::Json(&body))
                         .await;
                     match raw {
                         Raw::Ok(_) => {
@@ -295,7 +301,7 @@ impl SlackUx {
                             }
                         }
                         Raw::Error(_) => {
-                            log_passive_failure("chat.appendStream", &raw);
+                            log_passive_failure(method, &raw);
                             guard.open = None;
                             let del = json!({"channel": channel, "ts": ts});
                             let del_raw = self
@@ -304,9 +310,7 @@ impl SlackUx {
                                 .await;
                             log_passive_failure("chat.delete", &del_raw);
                         }
-                        _ => {
-                            log_passive_failure("chat.appendStream", &raw);
-                        }
+                        _ => log_passive_failure(method, &raw),
                     }
                     return;
                 }
@@ -352,26 +356,31 @@ impl SlackUx {
         if catch_all && !check_channel_passive(&self.creds, &token, channel, &team_id).await {
             return;
         }
-        let mut body = json!({
-            "channel": channel,
-            "thread_ts": thread_ts,
-            "chunks": [task_chunk(&title, "in_progress")]
-        });
-        if !team_id.is_empty() {
-            body["recipient_team_id"] = json!(team_id);
-        }
-        if !user_id.is_empty() {
-            body["recipient_user_id"] = json!(user_id);
-        }
+        let mut body = json!({"channel": channel});
+        let method = if thread_ts.is_empty() {
+            body["text"] = json!(plain_status(&title));
+            "chat.postMessage"
+        } else {
+            body["thread_ts"] = json!(thread_ts);
+            body["chunks"] = json!([task_chunk(&title, "in_progress")]);
+            if !team_id.is_empty() {
+                body["recipient_team_id"] = json!(team_id);
+            }
+            if !user_id.is_empty() {
+                body["recipient_user_id"] = json!(user_id);
+            }
+            "chat.startStream"
+        };
         let raw = self
             .creds
-            .call_passive("chat.startStream", &token, Body::Json(&body))
+            .call_passive(method, &token, Body::Json(&body))
             .await;
         match raw {
             Raw::Ok(val) => {
                 if let Some(ts) = val["ts"].as_str() {
                     guard.open = Some(OpenStream {
                         run,
+                        plain: thread_ts.is_empty(),
                         ts: ts.to_owned(),
                         title,
                         profile,
@@ -381,7 +390,7 @@ impl SlackUx {
                     });
                 }
             }
-            _ => log_passive_failure("chat.startStream", &raw),
+            _ => log_passive_failure(method, &raw),
         }
     }
 
@@ -394,20 +403,22 @@ impl SlackUx {
         let Some(token) = self.creds.bot_token(&open.profile, &open.workspace).await else {
             return;
         };
-        // Mark the task complete using chunks mode so Slack does not flash an error icon or reject with streaming_mode_mismatch.
-        let mut stop_body = json!({
-            "channel": channel,
-            "ts": open.ts,
-            "chunks": [task_chunk(&open.title, "complete")]
-        });
-        if keep_processing {
-            stop_body["session_status"] = json!("processing");
+        if !open.plain {
+            // Mark the task complete using chunks mode so Slack does not flash an error icon or reject with streaming_mode_mismatch.
+            let mut stop_body = json!({
+                "channel": channel,
+                "ts": open.ts,
+                "chunks": [task_chunk(&open.title, "complete")]
+            });
+            if keep_processing {
+                stop_body["session_status"] = json!("processing");
+            }
+            let stop_raw = self
+                .creds
+                .call_passive("chat.stopStream", &token, Body::Json(&stop_body))
+                .await;
+            log_passive_failure("chat.stopStream", &stop_raw);
         }
-        let stop_raw = self
-            .creds
-            .call_passive("chat.stopStream", &token, Body::Json(&stop_body))
-            .await;
-        log_passive_failure("chat.stopStream", &stop_raw);
         let del_body = json!({"channel": channel, "ts": open.ts});
         let del_raw = self
             .creds

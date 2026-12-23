@@ -1,7 +1,7 @@
 //! Slack thread stop handling (agent stop button, stop mentions, confirmation cards) and reaction/message helpers.
 use super::{
     ActiveRun, EYES, RunUxState, SlackUx,
-    cards::{STOP_ACK, STOP_GONE, STOP_RESUMED, can_stop, stop_card_blocks},
+    cards::{STOP_ACK, STOP_GONE, STOP_RESUMED, stop_card_blocks},
 };
 use crate::{
     identity,
@@ -11,6 +11,7 @@ use crate::{
         frame::Button,
         socket::Installation,
     },
+    stop::{NOT_YOURS, can_stop},
 };
 use bot_core::{
     id::{PrincipalId, ProfileId},
@@ -90,6 +91,7 @@ impl SlackUx {
             active.started.elapsed().as_secs(),
             false,
             Some(&active.info.run.0),
+            &self.creds.host().copy,
         );
         match self
             .post_blocks(
@@ -302,10 +304,8 @@ impl SlackUx {
         else {
             return;
         };
-        let text = format!(
-            "Only the original requester (<@{}>) or an admin can stop this task.",
-            active.info.user
-        );
+        let copy = &self.creds.host().copy;
+        let text = copy.say(NOT_YOURS);
         let mut body = json!({"channel": active.info.channel, "user": user, "text": text});
         if !active.info.thread_ts.is_empty() {
             body["thread_ts"] = json!(active.info.thread_ts);
@@ -410,6 +410,7 @@ impl SlackUx {
         let Some(token) = self.creds.bot_token(profile, workspace).await else {
             return;
         };
+        let text = self.creds.host().copy.say(text);
         let body = json!({"channel": channel, "ts": ts, "text": text, "blocks": []});
         let _ = self
             .creds

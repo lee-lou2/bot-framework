@@ -7,12 +7,13 @@ mod cards;
 mod stop;
 mod stream;
 
-pub use cards::{STOP_CONFIRM, STOP_CONTINUE, is_stop_phrase};
+pub use cards::{STOP_CONFIRM, STOP_CONTINUE};
 pub use stop::StopMention;
 
 use super::creds::Credentials;
 use bot_core::{
     id::{PrincipalId, ProfileId, RunId},
+    intake::Replies,
     port::{RunAdmin, RunStore},
     state::RunState,
 };
@@ -35,9 +36,14 @@ const FAIL: &str = "x";
 
 /// Default copy when a run dies; `slack.workspaces.<alias>.failure_notice` replaces it.
 const FAILURE_NOTICE: &str = "Sorry, I couldn't finish that request. Please try again.";
+/// A reply that was refused, or that may not have arrived.
+pub(crate) const LOST_NOTICE: &str =
+    "My answer may not have been posted. Please ask again if you can't see it.";
 
 const POLL_EVERY: Duration = Duration::from_millis(750);
 const WATCH_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// A 1:1 conversation shows its progress as a message, which notifies, so only slow requests get one.
+const PLAIN_AFTER: Duration = Duration::from_secs(20);
 const MAX_SEEN_RUNS: usize = 2048;
 
 pub struct TrackedRun {
@@ -109,6 +115,7 @@ pub struct SlackUx {
     pub(super) admin: Arc<dyn RunAdmin>,
     poll_every: Duration,
     watch_limit: Duration,
+    plain_after: Duration,
     next_seq: AtomicU64,
     // Deduplicates duplicate events for the same run (e.g. app_mention + message.channels).
     seen: Mutex<SeenRuns>,
@@ -124,6 +131,7 @@ impl SlackUx {
             admin,
             poll_every: POLL_EVERY,
             watch_limit: WATCH_LIMIT,
+            plain_after: PLAIN_AFTER,
             next_seq: AtomicU64::new(1),
             seen: Mutex::new(SeenRuns::default()),
             active: Mutex::new(ActiveTable::default()),
@@ -137,6 +145,7 @@ impl SlackUx {
     pub(crate) fn with_watch_timing(mut self, poll_every: Duration, watch_limit: Duration) -> Self {
         self.poll_every = poll_every;
         self.watch_limit = watch_limit;
+        self.plain_after = poll_every;
         self
     }
 
@@ -245,7 +254,7 @@ impl SlackUx {
             started: Instant::now(),
             st: Mutex::new(RunUxState {
                 step: 0,
-                doing: "Waiting in queue".into(),
+                doing: self.creds.host().copy.say("Waiting in queue").to_owned(),
                 stop_asked: false,
                 stop_in_flight: false,
                 stop_confirmed: false,
@@ -274,10 +283,7 @@ impl SlackUx {
             .runs
             .progress(info.profile.clone(), info.run.clone())
             .await
-            && matches!(
-                progress.state,
-                RunState::Succeeded | RunState::Dead | RunState::Cancelled
-            )
+            && progress.is_over()
         {
             self.remove_active(info);
             self.retire_run(&info.channel, &info.thread_ts, &info.run, false)
@@ -298,6 +304,7 @@ impl SlackUx {
         .await;
 
         let mut final_state: Option<RunState> = None;
+        let mut lost = false;
         let deadline = tokio::time::Instant::now() + self.watch_limit;
         let mut first = true;
         while tokio::time::Instant::now() < deadline {
@@ -322,20 +329,21 @@ impl SlackUx {
                 continue;
             };
             let elapsed_s = active.started.elapsed().as_secs();
-            let (step, card_text, doing) = describe_progress(&progress, elapsed_s);
+            let copy = &self.creds.host().copy;
+            let (step, shown, doing) = describe_progress(&progress, elapsed_s, copy);
             {
                 let mut st = active.st.lock().unwrap_or_else(|e| e.into_inner());
                 st.step = step;
-                st.doing = doing;
+                st.doing.clone_from(&doing);
             }
-            if matches!(
-                progress.state,
-                RunState::Succeeded | RunState::Dead | RunState::Cancelled
-            ) {
+            if progress.is_over() {
                 final_state = Some(progress.state);
+                lost = progress.replies == Replies::Lost;
                 break;
             }
-            self.update_status(active.seq, info, card_text.as_deref())
+            let shown = shown
+                && (!info.thread_ts.is_empty() || active.started.elapsed() >= self.plain_after);
+            self.update_status(active.seq, info, shown.then_some(doing.as_str()))
                 .await;
         }
 
@@ -357,9 +365,13 @@ impl SlackUx {
                     &info.workspace,
                     &info.channel,
                     &info.msg_ts,
-                    DONE,
+                    if lost { FAIL } else { DONE },
                 )
                 .await;
+                if lost {
+                    self.post_notice(info, self.creds.host().copy.say(LOST_NOTICE))
+                        .await;
+                }
             }
             Some(RunState::Cancelled) => {
                 self.settle_stop_notice(&active, STOP_ACK).await;
@@ -373,7 +385,8 @@ impl SlackUx {
                         )
                     })
                 };
-                let (blocks, fallback) = stop_card_blocks(step, &doing, elapsed_s, true, None);
+                let (blocks, fallback) =
+                    stop_card_blocks(step, &doing, elapsed_s, true, None, &self.creds.host().copy);
                 self.post_blocks(
                     &info.profile,
                     &info.workspace,
@@ -415,6 +428,10 @@ impl SlackUx {
         let text = workspace
             .and_then(|ws| ws.failure_notice.as_deref())
             .unwrap_or(FAILURE_NOTICE);
+        self.post_notice(info, text).await;
+    }
+
+    async fn post_notice(&self, info: &TrackedRun, text: &str) {
         let blocks = vec![json!({"type": "markdown", "text": text})];
         let posted = self
             .post_blocks(
@@ -427,7 +444,7 @@ impl SlackUx {
             )
             .await;
         if posted.is_none() {
-            tracing::warn!(profile = %info.profile.0, run = %info.run.0, "failed to deliver Slack failure notice");
+            tracing::warn!(profile = %info.profile.0, run = %info.run.0, "failed to deliver Slack notice");
         }
     }
 }

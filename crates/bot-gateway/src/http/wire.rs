@@ -57,13 +57,6 @@ pub(super) fn is_json(headers: &HeaderMap) -> bool {
         .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
 }
 
-pub(super) fn terminal(state: RunState) -> bool {
-    matches!(
-        state,
-        RunState::Succeeded | RunState::Dead | RunState::Cancelled
-    )
-}
-
 pub(super) fn state_name(state: RunState) -> &'static str {
     match state {
         RunState::Waiting => "waiting",

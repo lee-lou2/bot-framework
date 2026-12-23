@@ -110,6 +110,7 @@ fn loop_limits_stretch_idle_and_total_for_long_declared_tools_and_clamp_to_max()
     let generous = Limits {
         idle: Duration::from_secs(1000),
         total: Duration::from_secs(2000),
+        ..Default::default()
     };
     assert_eq!(
         loop_limits(generous, &snapshot_with_timeout(Some(360)), &agent),

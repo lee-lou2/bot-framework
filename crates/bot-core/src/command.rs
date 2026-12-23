@@ -65,12 +65,8 @@ pub struct AcceptExtras {
     pub chain: Option<crate::pass::PassChain>,
     /// Host-authenticated per-request knowledge scope (never populated from request bodies or models).
     pub knowledge_scope: Option<String>,
-    /// Requests of one chat conversation run one at a time, so each sees the reply before it.
-    pub in_order: bool,
     /// Nobody called the bot in this message, so a `<quiet>` answer posts nothing.
     pub quiet: bool,
-    /// The payload carries the messages before it, so `quiet` requests still queued in this conversation are dropped.
-    pub covers_earlier: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -228,7 +224,7 @@ pub enum Ending {
     Replied,
     /// Failed or was stopped, so nobody saw an answer.
     Unanswered,
-    /// Still waiting for an approval or a delegated agent.
+    /// Still queued, running, or waiting for an approval; its answer will arrive by itself.
     Pending,
 }
 

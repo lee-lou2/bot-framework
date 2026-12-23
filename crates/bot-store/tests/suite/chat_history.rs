@@ -1,0 +1,153 @@
+//! Chat conversations: requests in progress, failed ones, `quiet` ones nobody answered, and the tools behind past replies.
+
+use crate::support::*;
+use bot_core::{
+    command::*,
+    intake::PushTransportId,
+    state::{ConversationKind, RunContext},
+};
+
+fn chat(request: &str, room: &str, text: &str) -> Accept {
+    let mut a = accept_as(
+        "personal",
+        request,
+        "telegram:42",
+        ConversationKind::Direct,
+        room,
+        text,
+    );
+    a.reply_transport = Some(PushTransportId::TELEGRAM);
+    a
+}
+
+async fn take(db: &TestDb, a: Accept, quiet: bool) -> RunContext {
+    let extras = AcceptExtras {
+        quiet,
+        ..AcceptExtras::default()
+    };
+    let run = runs(db).accept_with(a, extras).await.unwrap();
+    let claimed = runs(db).claim().await.unwrap().unwrap();
+    assert_eq!(claimed.attempt.run, run);
+    claimed
+}
+
+async fn finish(db: &TestDb, run: &RunContext, text: &str) {
+    runs(db)
+        .finish_with(run.attempt.clone(), done(text), RunOutcome::default())
+        .await
+        .unwrap();
+}
+
+async fn past(db: &TestDb, run: &RunContext) -> Vec<Turn> {
+    runs(db).history(run.attempt.clone(), 9).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_quick_follow_up_sees_the_request_that_is_still_running() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    db.publish().await;
+    let first = take(&db, chat("1", "room", "refund rules?"), false).await;
+    let second = take(&db, chat("2", "room", "for plan B"), false).await;
+    let turns = past(&db, &second).await;
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0].text, "refund rules?");
+    assert_eq!(
+        (turns[1].ending, turns[1].text.as_str()),
+        (Ending::Pending, "")
+    );
+    let other = take(&db, chat("3", "other", "hello"), false).await;
+    assert!(past(&db, &other).await.is_empty(), "rooms stay apart");
+    assert!(
+        past(&db, &first).await.is_empty(),
+        "a later message is not the past"
+    );
+    finish(&db, &first, "Seven days.").await;
+    let turns = past(&db, &second).await;
+    assert_eq!(
+        (turns[1].ending, turns[1].text.as_str()),
+        (Ending::Replied, "Seven days.")
+    );
+}
+
+#[tokio::test]
+async fn a_quiet_answer_posts_nothing_and_leaves_no_turn_behind() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    db.publish().await;
+    let run = take(&db, chat("1", "room", "lunch?"), true).await;
+    assert!(run.intake.quiet);
+    let next = take(&db, chat("2", "room", "and the refund?"), true).await;
+    assert!(
+        past(&db, &next).await.is_empty(),
+        "nobody asked anything yet"
+    );
+    finish(&db, &run, " <quiet>\n").await;
+    assert!(past(&db, &next).await.is_empty());
+    finish(&db, &next, "Seven days.").await;
+    let called = take(&db, chat("3", "room", "thanks"), false).await;
+    assert!(!called.intake.quiet);
+    finish(&db, &called, "<quiet>").await;
+    let posted = db.scalar::<i64>("select count(*) from bot_outbox").await;
+    assert_eq!(posted, 2, "a called request always answers");
+    let last = take(&db, chat("4", "room", "next"), false).await;
+    let turns = past(&db, &last).await;
+    assert_eq!(turns[0].text, "and the refund?");
+    assert_eq!(turns.len(), 4);
+}
+
+#[tokio::test]
+async fn past_turns_say_how_they_ended_and_which_tools_ran() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    db.publish().await;
+    let run = take(&db, chat("1", "room", "remind me at ten"), false).await;
+    for (id, risk) in [("c1", "read"), ("c2", "write")] {
+        begin_call(&db, &run.attempt, id).await;
+        calls(&db)
+            .start(start_call(&run.attempt, id, None))
+            .await
+            .unwrap();
+        db.sql(&format!(
+            "update bot_calls set risk = '{risk}', state = 'done', result = '{{\"id\":\"{id}\"}}' where call = '{id}'"
+        ))
+        .await;
+    }
+    begin_call(&db, &run.attempt, "c3").await;
+    finish(&db, &run, "Done.").await;
+
+    let failed = take(&db, chat("2", "room", "and this?"), false).await;
+    runs(&db)
+        .fail(failed.attempt.clone(), Failure::Permanent("model_failed"))
+        .await
+        .unwrap();
+    let waiting = take(&db, chat("3", "room", "delete it"), false).await;
+    db.sql(&format!(
+        "update bot_runs set state = 'waiting', wait_kind = 'approval', lease_until_ms = null, lease_owner = null where id = '{}'",
+        waiting.attempt.run.0
+    ))
+    .await;
+
+    let run = take(&db, chat("4", "room", "again"), false).await;
+    let turns = past(&db, &run).await;
+    let asked: Vec<&str> = turns.iter().step_by(2).map(|t| t.text.as_str()).collect();
+    assert_eq!(asked, ["remind me at ten", "and this?", "delete it"]);
+    let endings: Vec<Ending> = turns.iter().skip(1).step_by(2).map(|t| t.ending).collect();
+    assert_eq!(
+        endings,
+        [Ending::Replied, Ending::Unanswered, Ending::Pending]
+    );
+    let call = |id: &str, kept: bool| PastCall {
+        tool: turns[1].calls[0].tool.clone(),
+        outcome: PastOutcome::Done,
+        receipt: kept.then(|| format!(r#"{{"id":"{id}"}}"#)),
+    };
+    assert_eq!(
+        turns[1].calls,
+        [call("c1", false), call("c2", true)],
+        "reads keep only their name, and a call that never started is not listed"
+    );
+}

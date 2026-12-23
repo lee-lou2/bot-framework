@@ -11,7 +11,7 @@ pub use gemini::valid_model_segment as valid_gemini_model;
 use super::{names::NameTable, runner::ApiSettings, transport::Header};
 use crate::model::{
     BLOCKED, CallEnd, ModelError, ModelRequest, ModelStep, Role, ToolSpec, Usage, approval_text,
-    prompt::clip,
+    prompt::shown,
 };
 use bot_core::command::{JsonPayload, TokenUsage};
 use serde_json::{Map, Value, json};
@@ -241,14 +241,15 @@ pub(crate) fn conversation(request: &ModelRequest) -> Vec<Turn> {
     turns
 }
 
-pub(crate) fn result_text(end: &CallEnd) -> (String, bool) {
+/// A finished call as the model reads it, and whether it failed.
+pub(crate) fn result_text(end: &CallEnd, max_chars: usize) -> (String, bool) {
     match end {
         CallEnd::Done(result) => {
             let is_error = serde_json::from_str::<Value>(&result.0)
                 .ok()
                 .and_then(|v| v.get("isError").and_then(Value::as_bool))
                 .unwrap_or(false);
-            (clip(&result.0), is_error)
+            (shown(&result.0, max_chars), is_error)
         }
         CallEnd::Failed(code) if bot_core::cli::CliRefusal::from_word(code).is_some() => {
             (code.clone(), true)

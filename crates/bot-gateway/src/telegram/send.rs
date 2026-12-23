@@ -3,14 +3,15 @@ use super::{
     api::{MediaFile, MediaOptions, Raw},
     creds::{BotCheck, Credentials},
     render::{
-        MAX_CAPTION_UTF16, MAX_UTF16_UNITS, card_fits, card_keyboard, card_text, plain_text,
-        split_plain, utf16_len,
+        MAX_CAPTION_UTF16, MAX_UTF16_UNITS, card_fits, card_keyboard, plain_text, split_plain,
+        utf16_len,
     },
     ux::ReplyTargets,
 };
 use crate::{
+    card::view,
     delivery::{Delivery, Sender},
-    reply::{Attachment, Card, ReplyBody},
+    reply::{Attachment, Card, ReplyBody, TOO_LONG_NOTICE},
 };
 use bot_core::{
     id::ProfileId,
@@ -87,11 +88,11 @@ impl TelegramSender {
     }
 
     fn notice(&self) -> String {
-        match &self.creds.host().admin_url {
-            Some(url) => format!(
-                "Approval required. Content is too long to display here — review and approve in the admin UI: {url}"
-            ),
-            None => "Approval required. Content is too long to display here — review and approve in the admin UI.".to_owned(),
+        let host = self.creds.host();
+        let text = host.copy.say(TOO_LONG_NOTICE);
+        match &host.admin_url {
+            Some(url) => format!("{text} {url}"),
+            None => text.to_owned(),
         }
     }
 
@@ -120,8 +121,10 @@ impl TelegramSender {
         let Some(card) = &body.approval else {
             return Delivery::Rejected;
         };
-        let (text, markup) = if card_fits(card) {
-            let mut text = card_text(card);
+        let copy = &self.creds.host().copy;
+        let shown = view(card, copy);
+        let (text, markup) = if card_fits(&shown, &card.nonce) {
+            let mut text = shown.text();
             if let Some(prefix) = &body.text {
                 let prefix = plain_text(prefix);
                 let combined = format!("{prefix}\n\n{text}");
@@ -129,7 +132,7 @@ impl TelegramSender {
                     text = combined;
                 }
             }
-            (text, card_keyboard(card))
+            (text, card_keyboard(&card.nonce, copy))
         } else {
             (self.notice(), None)
         };
@@ -169,8 +172,10 @@ impl TelegramSender {
             }
             BotCheck::WrongBot => return CardPost::Unavailable,
         };
-        let (text, markup) = if card_fits(card) {
-            (card_text(card), card_keyboard(card))
+        let copy = &self.creds.host().copy;
+        let shown = view(card, copy);
+        let (text, markup) = if card_fits(&shown, &card.nonce) {
+            (shown.text(), card_keyboard(&card.nonce, copy))
         } else {
             (self.notice(), None)
         };
@@ -429,6 +434,8 @@ impl Sender for TelegramSender {
                     retry_after: None,
                 };
             };
+            let copy = &self.creds.host().copy;
+            let body = &*body.reworded(|text| copy.say(text));
             match (body.attachments.is_empty(), &body.approval) {
                 (true, Some(_)) => self.post_approval(&token, chat_id, body).await,
                 (true, None) => match body.text.as_deref() {

@@ -484,6 +484,7 @@ pub async fn host_tuned(
         limits: bot_runtime::model::Limits {
             total: Duration::from_secs(120),
             idle: Duration::from_secs(60),
+            ..Default::default()
         },
         ..WorkerConfig::default()
     };

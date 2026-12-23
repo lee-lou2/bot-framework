@@ -19,10 +19,13 @@ const RETRY: Duration = Duration::from_secs(5 * 60);
 /// People looked up for one request; the rest keep their IDs.
 const MAX_LOOKUPS: usize = 20;
 
-/// `(workspace, user or channel ID)` → name, or `None` when Slack would not tell.
+/// Workspace alias and the ID of a person or channel.
+type Key = (String, String);
+
+/// Names by ID, or `None` when Slack would not tell, with the time they were read.
 #[derive(Default)]
 pub(super) struct People {
-    seen: Mutex<HashMap<(String, String), (Option<String>, Instant)>>,
+    seen: Mutex<HashMap<Key, (Option<String>, Instant)>>,
 }
 
 impl People {

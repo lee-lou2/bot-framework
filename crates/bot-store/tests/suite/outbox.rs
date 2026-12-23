@@ -359,3 +359,35 @@ async fn publishing_a_new_active_revision_invalidates_a_checked_begin() {
     ));
     ob(&db).begin(key, rev("r2")).await.unwrap();
 }
+
+#[tokio::test]
+async fn progress_tells_whether_the_replies_arrived() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let run = two_replies(&db).await;
+    let replies = async || {
+        let progress = runs(&db).progress(ProfileId("personal".into()), run.clone());
+        let progress = progress.await.unwrap().unwrap();
+        (progress.replies, progress.is_over())
+    };
+    assert_eq!(replies().await, (Replies::Sending, false));
+    for (seq, outcome, expected) in [
+        (
+            0,
+            DeliveryOutcome::Confirmed {
+                receipt: "1".into(),
+            },
+            (Replies::Sending, false),
+        ),
+        (1, DeliveryOutcome::Held, (Replies::Lost, true)),
+    ] {
+        let next = ob(&db).claim(&SLACK, 10).await.unwrap().remove(0);
+        assert_eq!(next.key.seq, seq);
+        ob(&db).begin(next.key.clone(), rev("r1")).await.unwrap();
+        ob(&db).settle(next.key, outcome).await.unwrap();
+        assert_eq!(replies().await, expected);
+    }
+    db.sql("update bot_outbox set state = 'confirmed'").await;
+    assert_eq!(replies().await, (Replies::Settled, true));
+}

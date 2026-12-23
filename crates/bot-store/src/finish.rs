@@ -80,7 +80,7 @@ pub(crate) async fn parent_of(tx: &mut Tx<'_>, at: &Attempt) -> R<Option<String>
     Ok(row.and_then(|r| r.get::<Option<String>, _>("parent")))
 }
 
-pub(crate) fn run_row(row: &sqlx::postgres::PgRow) -> RunRow {
+fn run_row(row: &sqlx::postgres::PgRow) -> RunRow {
     RunRow {
         profile: row.get("profile"),
         id: row.get("id"),

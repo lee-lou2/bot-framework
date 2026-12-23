@@ -298,6 +298,7 @@ async fn a_cancel_signal_cuts_the_request_and_the_total_limit_ends_a_slow_upstre
         let limits = Limits {
             total: Duration::from_millis(300),
             idle: Duration::from_secs(5),
+            ..Default::default()
         };
         let started = std::time::Instant::now();
         let result = step(

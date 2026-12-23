@@ -13,6 +13,10 @@ use crate::{
 };
 use std::time::Duration;
 
+/// Card size limits, enforced alike by the broker that writes a card, the store, and the gateways.
+pub const MAX_LINES: usize = 60;
+pub const MAX_LINE_BYTES: usize = 500;
+
 pub const LABEL_TITLE: &str = "Title";
 pub const LABEL_TOOL: &str = "Tool";
 pub const LABEL_RISK: &str = "Risk";

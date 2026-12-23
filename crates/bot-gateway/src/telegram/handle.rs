@@ -1,4 +1,4 @@
-//! Telegram update dispatch: private DM and group mention/reply intake, optional group context, and DM approval callbacks.
+//! Telegram update dispatch and DM approval callbacks.
 //!
 //! Never falls back across profiles: updates whose bot or route does not match this installation are ignored.
 use super::{
@@ -6,29 +6,14 @@ use super::{
     api::Raw,
     cards::is_the_card,
     creds::BotCheck,
-    group_context::{Heard, unix_now},
-    parse::{
-        extract_attachments, forum_topic_id, mentions_bot, negative_i64, positive_u64,
-        replies_to_bot, reply_context_prefix, reply_to_message_id, sender_name, strip_bot_mention,
-    },
+    parse::positive_u64,
     render::{parse_callback, resolved_card_text, status_line},
-    ux::TrackedRun,
 };
-use crate::{
-    chat::{MAX_MESSAGE_CHARS, one_line},
-    entrance::Real,
-    identity,
-    inbound::{Event, Inbound, valid_request_id},
-    ingress::Admission,
-    observe,
-    reply::parse_card,
-};
+use crate::{card::view, entrance::Real, identity, observe, reply::parse_card};
 use bot_core::{
-    id::{ApprovalId, ProfileId, RequestId},
-    intake::SURROUNDINGS,
+    id::{ApprovalId, ProfileId},
     ledger::ApprovalState,
     port::Error,
-    state::{Conversation, ConversationKind},
     trace::now_nano,
 };
 use serde_json::{Value, json};
@@ -36,8 +21,6 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 const RETRY_NOTICE: &str = "Could not process right now — please try clicking again shortly.";
-/// JSON overhead of adding `"surroundings":[…]` to a request body.
-const CONTEXT_KEY_BYTES: usize = 32;
 
 impl TelegramGateway {
     /// Processes one Telegram Update object and returns whether it is settled (safe to advance `offset`).
@@ -54,205 +37,6 @@ impl TelegramGateway {
             return self.on_message(install, message, stop).await;
         }
         true
-    }
-
-    async fn on_message(
-        &self,
-        install: &Installation,
-        message: &Value,
-        stop: &CancellationToken,
-    ) -> bool {
-        let Some(chat) = message.get("chat") else {
-            return true;
-        };
-        let Some(chat_type) = chat["type"].as_str() else {
-            return true;
-        };
-        let is_group = match chat_type {
-            "private" => false,
-            "group" | "supergroup" => true,
-            _ => return true,
-        };
-        let Some(from) = message.get("from") else {
-            return true;
-        };
-        if from["is_bot"].as_bool() == Some(true) {
-            return true;
-        }
-        let (Some(user_id), Some(message_id)) = (
-            positive_u64(&from["id"]),
-            positive_u64(&message["message_id"]),
-        ) else {
-            return true;
-        };
-        let chat_id: i64 = if is_group {
-            let Some(id) = negative_i64(&chat["id"]) else {
-                return true;
-            };
-            id
-        } else {
-            let Some(id) = positive_u64(&chat["id"]).filter(|id| *id == user_id) else {
-                return true;
-            };
-            let Ok(signed) = i64::try_from(id) else {
-                return true;
-            };
-            signed
-        };
-
-        let (raw_text, entities) = if let Some(text) = message["text"].as_str() {
-            (Some(text), message.get("entities"))
-        } else if let Some(caption) = message["caption"].as_str() {
-            (Some(caption), message.get("caption_entities"))
-        } else {
-            (None, None)
-        };
-
-        let mentioned = raw_text.is_some_and(|text| {
-            install
-                .username
-                .as_deref()
-                .is_some_and(|username| mentions_bot(text, entities, username))
-        });
-        let called = !is_group || mentioned || replies_to_bot(message, install.bot_id);
-        let context_limit = self
-            .ingress
-            .host()
-            .telegram
-            .bots
-            .get(&install.alias)
-            .filter(|_| is_group)
-            .map_or(0, |bot| bot.group_context);
-        if !called && context_limit == 0 {
-            return true;
-        }
-
-        let real = if is_group {
-            Real::TelegramGroups {
-                bot_id: install.bot_id,
-            }
-        } else {
-            Real::TelegramDm {
-                bot_id: install.bot_id,
-            }
-        };
-        let Ok(routes) = self.ingress.routes() else {
-            return !called;
-        };
-        match routes.find(&real) {
-            Some(route) if route.snapshot.id == install.profile => {}
-            _ => return true,
-        }
-        let Some(principal) = identity::telegram(user_id) else {
-            return true;
-        };
-
-        let attachments =
-            extract_attachments(message, &install.alias, self.ingress.limits().attachments);
-        let name = sender_name(from);
-        let thread_id = is_group.then(|| forum_topic_id(message)).flatten();
-        let room = (install.bot_id, chat_id, thread_id);
-        let said = raw_text.or(attachments.summary.as_deref());
-        if context_limit > 0
-            && let Some(said) = said.filter(|said| !said.trim().is_empty())
-        {
-            self.group_context.hear(
-                room,
-                context_limit,
-                Heard {
-                    message_id,
-                    name: name.clone().unwrap_or_else(|| principal.0.clone()),
-                    at: message["date"].as_u64().unwrap_or_else(unix_now),
-                    text: one_line(said, MAX_MESSAGE_CHARS),
-                },
-            );
-        }
-        if !called {
-            return true;
-        }
-        let cleaned_text = raw_text.map(|t| {
-            if is_group {
-                install
-                    .username
-                    .as_deref()
-                    .map_or_else(|| t.trim().to_owned(), |u| strip_bot_mention(t, u))
-            } else {
-                t.trim().to_owned()
-            }
-        });
-        let base_text = match cleaned_text.filter(|t| !t.is_empty()) {
-            Some(text) => text,
-            None => match attachments.summary {
-                Some(summary) => summary,
-                None => return true,
-            },
-        };
-        let text = match reply_context_prefix(message, install.bot_id) {
-            Some(prefix) => format!("{prefix}\n{base_text}"),
-            None => base_text,
-        };
-
-        let request = format!("tg.{chat_id}.{message_id}");
-        if !valid_request_id(&request) {
-            return true;
-        }
-        let mut body = json!({
-            "text": text,
-            "message_id": message_id.to_string(),
-        });
-        if let Some(reply_id) = reply_to_message_id(message) {
-            body["reply_to_message_id"] = json!(reply_id.to_string());
-        }
-        if let Some(name) = name {
-            body["sender_name"] = json!(name);
-        }
-        if context_limit > 0 {
-            // Surroundings are optional: they must never push the call itself over the intake body limit.
-            let used = body.to_string().len() + CONTEXT_KEY_BYTES;
-            let spare = self.ingress.limits().body_bytes.saturating_sub(used);
-            let around = self.group_context.around(room, message_id, spare);
-            if !around.is_empty() {
-                body[SURROUNDINGS] = json!(around);
-            }
-        }
-        let inbound = Inbound {
-            real,
-            principal,
-            request: RequestId(request),
-            conversation: Conversation {
-                kind: if is_group {
-                    ConversationKind::Channel
-                } else {
-                    ConversationKind::Direct
-                },
-                id: format!("{}/{chat_id}", install.bot_id),
-                thread: thread_id.map(|id| id.to_string()),
-            },
-            attachments: attachments.refs,
-            body,
-            event: Event::Message,
-        };
-        let admission = self.ingress.admit_with(&routes, inbound).await;
-        if let Admission::Accepted { run, .. } = &admission {
-            if is_group {
-                self.reply_targets.record(run.clone(), message_id);
-            }
-            if let Some(ux) = &self.ux {
-                ux.track(
-                    TrackedRun {
-                        profile: install.profile.clone(),
-                        alias: install.alias.clone(),
-                        chat_id,
-                        message_id,
-                        thread_id,
-                        room: is_group.then_some(room),
-                        run: run.clone(),
-                    },
-                    stop.clone(),
-                );
-            }
-        }
-        admission.settled()
     }
 
     async fn on_callback(&self, install: &Installation, callback: &Value) -> bool {
@@ -509,7 +293,8 @@ impl TelegramGateway {
         let Ok(stored) = self.ledger.approval(ApprovalId(nonce.to_owned())).await else {
             return;
         };
-        let Some(status) = status_line(stored.state) else {
+        let copy = &self.ingress.host().copy;
+        let Some(status) = status_line(stored.state).map(|status| copy.say(status)) else {
             return;
         };
         let BotCheck::Verified(token, _) = self.creds.check_bot(profile, alias).await else {
@@ -518,7 +303,10 @@ impl TelegramGateway {
         let text = serde_json::from_str::<Value>(&stored.card.0)
             .ok()
             .and_then(|v| parse_card(&v).ok())
-            .map_or_else(|| status.to_owned(), |c| resolved_card_text(&c, status));
+            .map_or_else(
+                || status.to_owned(),
+                |card| resolved_card_text(&view(&card, copy), status),
+            );
         let body = json!({
             "chat_id": chat_id,
             "message_id": message_id,
@@ -557,7 +345,7 @@ impl TelegramGateway {
         };
         let mut body = json!({"callback_query_id": callback_id});
         if let Some(text) = text {
-            body["text"] = json!(text);
+            body["text"] = json!(self.ingress.host().copy.say(text));
         }
         let _ = self
             .creds

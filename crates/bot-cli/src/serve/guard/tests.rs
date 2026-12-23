@@ -33,6 +33,7 @@ impl RunStore for Spy {
             active_agent: None,
             active_tool: Some("agenda.list".into()),
             waiting_approval: false,
+            replies: Default::default(),
         }))))
     }
     fn claim(&self) -> Reply<'_, Option<RunContext>> {

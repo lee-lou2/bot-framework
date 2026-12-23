@@ -199,7 +199,7 @@ pub(super) fn build(settings: &ApiSettings, request: &ModelRequest) -> Result<Bu
                 "name": name,
                 "arguments": args_object(&call.args).to_string(),
             }));
-            let (text, _) = result_text(&call.end);
+            let (text, _) = result_text(&call.end, request.limits.tool_result_chars);
             outputs.push(json!({
                 "type": "function_call_output",
                 "call_id": id,

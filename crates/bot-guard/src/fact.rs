@@ -530,12 +530,13 @@ fn compact_phrase(s: &str) -> String {
 
 fn extract_urls_into(text: &str, out: &mut BTreeSet<String>) {
     static URL_RE: OnceLock<Regex> = OnceLock::new();
-    let re =
-        URL_RE.get_or_init(|| Regex::new(r#"https?://[^\s<>'"()\[\]\\]+"#).expect("url regex"));
+    let re = URL_RE.get_or_init(|| {
+        Regex::new(r#"(?i)(?:https?://|\bwww\.)[^\s<>'"()\[\]\\]+"#).expect("url regex")
+    });
     for m in re.find_iter(text) {
         let trimmed = m
             .as_str()
             .trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
-        out.insert(trimmed.to_owned());
+        out.insert(crate::link::canonical(trimmed));
     }
 }

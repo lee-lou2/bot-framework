@@ -149,7 +149,7 @@ fn tool_results_and_user_words_stay_out_of_the_system_message() {
     assert_eq!(messages[2]["content"], Value::Null);
     assert_eq!(
         messages[3]["content"],
-        wire::result_text(&CallEnd::Denied).0
+        wire::result_text(&CallEnd::Denied, 100).0
     );
     assert_eq!(messages[4]["content"], "unavailable");
 }

@@ -205,13 +205,6 @@ fn state_name(state: RunState) -> &'static str {
     }
 }
 
-fn terminal(state: RunState) -> bool {
-    matches!(
-        state,
-        RunState::Succeeded | RunState::Dead | RunState::Cancelled
-    )
-}
-
 impl CliGateway {
     pub fn new(ingress: Arc<Ingress>, store: Arc<dyn RunStore>) -> Self {
         Self {
@@ -418,7 +411,7 @@ impl CliGateway {
             }
             match read {
                 Ok(Some(RequestState { state, result, .. })) => {
-                    if terminal(state) {
+                    if state.is_final() {
                         let value = json!({"v": VERSION, "type": "result", "state": state_name(state),
                             "result": result.and_then(|r| serde_json::from_str::<Value>(&r.0).ok())});
                         emit(out, value).await;

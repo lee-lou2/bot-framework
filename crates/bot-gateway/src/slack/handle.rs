@@ -10,14 +10,16 @@ use super::{
     events::SlackAdmission,
     frame::{Button, Frame, Message, StopRequested},
     socket::Installation,
-    ux::{STOP_CONFIRM, STOP_CONTINUE, StopMention, is_stop_phrase},
+    ux::{STOP_CONFIRM, STOP_CONTINUE, StopMention},
 };
 use crate::{
+    card::view,
     entrance::Real,
     identity,
     inbound::{Event, valid_request_id},
     observe,
     reply::parse_card,
+    stop::is_stop_phrase,
 };
 use bot_core::{
     id::ApprovalId, ledger::ApprovalState, port::Error, slack::SourceKind, state::ConversationKind,
@@ -167,7 +169,7 @@ impl SlackGateway {
         }
         let text = strip_mention(&message.text, &install.bot_user);
         let home = message.thread_ts.as_deref().unwrap_or_default();
-        if is_stop_phrase(&text, &self.ingress.host().slack.stop_words) {
+        if is_stop_phrase(&text, &self.ingress.host().stop_words) {
             match self
                 .try_stop_mention(install, &routes, &message.channel, home, &message.user)
                 .await
@@ -408,7 +410,8 @@ impl SlackGateway {
         let Ok(stored) = self.ledger.approval(ApprovalId(nonce.to_owned())).await else {
             return;
         };
-        let Some(status) = status_line(stored.state) else {
+        let copy = &self.ingress.host().copy;
+        let Some(status) = status_line(stored.state).map(|status| copy.say(status)) else {
             return;
         };
         if button.message_ts.is_empty() {
@@ -429,7 +432,7 @@ impl SlackGateway {
             .ok()
             .and_then(|value| parse_card(&value).ok());
         let blocks = match card {
-            Some(card) => resolved_blocks(&card, source_mrkdwn.as_deref(), status),
+            Some(card) => resolved_blocks(&view(&card, copy), source_mrkdwn.as_deref(), status),
             None => vec![
                 json!({"type": "context", "elements": [{"type": "plain_text", "text": status}]}),
             ],
@@ -448,6 +451,7 @@ impl SlackGateway {
         let Some(token) = self.creds.bot_token(&install.profile, &install.alias).await else {
             return;
         };
+        let text = self.ingress.host().copy.say(text);
         let mut body = json!({"channel": button.channel, "user": button.user, "text": text});
         if let Some(thread_ts) = &button.thread_ts {
             body["thread_ts"] = json!(thread_ts);

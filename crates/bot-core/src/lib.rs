@@ -9,7 +9,7 @@
 //! | Adapter contracts | `slack`, `cards` (owner-DM approval cards), `api` (OpenAI-compatible ingress), `cli` (VM model CLI invocation, not CLI ingress) |
 //! | Bit-exact algorithms | `cron`, `canon` (RFC 8785), `json` (strict parser), `math` (scaled-decimal arithmetic), `scope`, `random`, `redact` |
 //!
-//! `tool_env` is private; `forbidden_env_name` is re-exported from `profile`.
+//! `tool_env` is private; its functions are re-exported from `profile`.
 //! See `docs/glossary.md` for overloaded terms (e.g., `port::Reply<'a, T>` is an async return alias, not a chat reply).
 pub mod active;
 pub mod admin;

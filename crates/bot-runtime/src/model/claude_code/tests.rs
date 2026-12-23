@@ -253,6 +253,7 @@ fn request(
         limits: Limits {
             total: Duration::from_secs(5),
             idle: Duration::from_secs(2),
+            ..Default::default()
         },
         cancel,
         builtin: BTreeSet::new(),

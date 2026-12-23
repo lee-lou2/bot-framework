@@ -293,7 +293,7 @@ impl McpRunner {
             Err(McpError::Timeout) => Ran::Unknown("timeout"),
             Err(McpError::Closed) => Ran::Unknown("closed"),
             Err(McpError::Io) => Ran::Unknown("io"),
-            Err(_) => Ran::Unknown("protocol"),
+            Err(_) => Ran::Unknown(UNREADABLE),
         })
     }
 }

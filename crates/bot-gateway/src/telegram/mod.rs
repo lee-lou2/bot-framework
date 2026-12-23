@@ -8,6 +8,7 @@ pub mod cards;
 pub mod creds;
 mod group_context;
 mod handle;
+mod message;
 mod parse;
 pub mod render;
 pub mod send;
@@ -18,11 +19,12 @@ use api::{Raw, TelegramApi};
 use bot_core::{
     id::ProfileId,
     ledger::CallLedger,
-    port::{Broker, RunStore, SecretStore},
+    port::{Broker, RunAdmin, RunStore, SecretStore},
     profile::Adapter,
 };
 use creds::{BotCheck, Credentials};
 use group_context::GroupContext;
+use parse::{ends_in_album, join_albums};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -36,6 +38,8 @@ use ux::{ReplyTargets, TelegramUx};
 
 const POLL_TIMEOUT_SECS: u64 = 30;
 const ERROR_BACKOFF: Duration = Duration::from_secs(2);
+/// Parts of an album arrive within a moment of each other.
+const ALBUM_WAIT: Duration = Duration::from_millis(700);
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct TelegramError(pub String);
@@ -90,13 +94,14 @@ impl TelegramGateway {
         }
     }
 
-    fn new_ux(&self, runs: Arc<dyn RunStore>) -> TelegramUx {
-        TelegramUx::new(self.creds.clone(), runs, self.group_context.clone())
+    fn new_ux(&self, runs: Arc<dyn RunStore>, admin: Arc<dyn RunAdmin>) -> TelegramUx {
+        TelegramUx::new(self.creds.clone(), runs, admin)
     }
 
+    /// Enables progress feedback and stop words.
     #[must_use]
-    pub fn with_runs(mut self, runs: Arc<dyn RunStore>) -> Self {
-        self.ux = Some(Arc::new(self.new_ux(runs)));
+    pub fn with_ux(mut self, runs: Arc<dyn RunStore>, admin: Arc<dyn RunAdmin>) -> Self {
+        self.ux = Some(Arc::new(self.new_ux(runs, admin)));
         self
     }
 
@@ -105,11 +110,12 @@ impl TelegramGateway {
     pub fn with_ux_timing(
         mut self,
         runs: Arc<dyn RunStore>,
+        admin: Arc<dyn RunAdmin>,
         poll_every: Duration,
         typing_every: Duration,
         watch_limit: Duration,
     ) -> Self {
-        self.ux = Some(Arc::new(self.new_ux(runs).with_timing(
+        self.ux = Some(Arc::new(self.new_ux(runs, admin).with_timing(
             poll_every,
             typing_every,
             watch_limit,
@@ -276,8 +282,18 @@ impl TelegramGateway {
             raw = self.creds.api().get_updates(&token, *offset, self.poll_timeout_secs) => raw,
         };
         match raw {
-            Raw::Ok(Value::Array(updates)) => {
-                for update in updates {
+            Raw::Ok(Value::Array(mut updates)) => {
+                if ends_in_album(&updates) {
+                    tokio::time::sleep(ALBUM_WAIT).await;
+                    // Nothing is confirmed yet, so this returns the same updates and whatever arrived since.
+                    let again = self.creds.api().get_updates(&token, *offset, 0).await;
+                    if let Raw::Ok(Value::Array(all)) = again
+                        && all.len() >= updates.len()
+                    {
+                        updates = all;
+                    }
+                }
+                for update in join_albums(updates) {
                     let Some(update_id) = update["update_id"].as_i64() else {
                         continue;
                     };

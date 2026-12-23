@@ -227,7 +227,10 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
                 deps.secrets.clone(),
                 TelegramApi::new(telegram_base),
             )
-            .with_runs(deps.store.clone() as Arc<dyn RunStore>),
+            .with_ux(
+                deps.store.clone() as Arc<dyn RunStore>,
+                deps.store.clone() as Arc<dyn RunAdmin>,
+            ),
         );
         gateway.plan().await.map_err(|e| e.to_string())?;
         Some(gateway)

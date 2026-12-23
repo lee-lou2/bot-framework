@@ -493,7 +493,7 @@ fn a_destination_that_cannot_be_determined_sends_nothing() {
 #[test]
 fn a_card_too_large_to_show_in_full_is_refused_for_good() {
     let w = World::new();
-    let huge = format!("bob|{}", "★".repeat(4000));
+    let huge = format!("bob|{}", "★".repeat(6000));
     assert!(matches!(
         w.call("c1", "mail.send", &huge),
         Err(Error::Denied)

@@ -7,7 +7,9 @@ use super::{
     socket::Installation,
     text::{self, Names},
 };
-use crate::chat::{MAX_MESSAGE_CHARS, MAX_SURROUNDINGS_BYTES, Shown, newest_within};
+use crate::chat::{
+    MAX_MESSAGE_CHARS, MAX_SURROUNDINGS_BYTES, NO_TEXT, Shown, hidden_images, newest_within,
+};
 use bot_core::media::ImagePart;
 use serde_json::{Value, json};
 use std::{collections::HashMap, time::Duration};
@@ -19,7 +21,6 @@ const BUDGET: Duration = Duration::from_millis(2_400);
 const FOR_IMAGES: Duration = Duration::from_millis(1_200);
 /// Keys, IDs, and names of the request body besides text, surroundings, and images.
 const BODY_OVERHEAD: usize = 1_024;
-const NO_TEXT: &str = "[Called you without writing anything]";
 const PAGE: &str = "200";
 /// `conversations.replies` pages read to reach the end of a long thread.
 const MAX_PAGES: usize = 5;
@@ -383,11 +384,7 @@ fn describe(
     let hidden = pictures
         .filter(|file| !images.shown.contains_key(&file.id))
         .count();
-    if hidden > 0 {
-        parts.push(format!(
-            "[{hidden} of these images could not be shown to you; do not answer as if you had seen them]"
-        ));
-    }
+    parts.extend(hidden_images(hidden));
     parts.retain(|part| !part.is_empty());
     if parts.is_empty() {
         parts.push(NO_TEXT.to_owned());

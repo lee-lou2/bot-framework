@@ -538,8 +538,8 @@ fn only_a_quiet_run_is_told_that_it_may_stay_silent() {
     run.intake.quiet = true;
     let reply = section(&run);
     assert!(
-        reply.contains("- addressed_to_you: no; people may be talking to each other.")
-            && reply.contains("reply with exactly <quiet> and nothing is posted\n"),
+        reply.contains("- addressed_to_you: no, nobody called you in this message.")
+            && reply.contains("and anything doubtful get <quiet>\n"),
         "{reply}"
     );
     run.origin = RunOrigin::Schedule;

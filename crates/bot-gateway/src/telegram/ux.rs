@@ -1,16 +1,16 @@
-//! Telegram progress feedback (eyes reaction, typing heartbeat, failure notice) and bounded reply-target tracking.
+//! Telegram progress feedback (eyes reaction, typing heartbeat, failure notice), stop words, and bounded reply-target tracking.
 //!
 //! All feedback calls are strictly best-effort and never block intake or reply delivery.
-use super::{
-    api::Raw,
-    creds::Credentials,
-    group_context::{GroupContext, Room},
-    send::Target,
+use super::{api::Raw, creds::Credentials, send::Target};
+use crate::{
+    slack::ux::LOST_NOTICE,
+    stop::{NOT_YOURS, can_stop},
 };
 use bot_core::{
-    id::{ProfileId, RunId},
-    intake::RunProgress,
-    port::RunStore,
+    id::{PrincipalId, ProfileId, RunId},
+    intake::{Replies, RunProgress},
+    port::{Error, RunAdmin, RunStore},
+    profile::Snapshot,
     state::RunState,
 };
 use serde_json::json;
@@ -27,6 +27,8 @@ pub(crate) const DONE: &str = "👍";
 
 /// Default copy when a run dies; `telegram.bots.<alias>.failure_notice` replaces it.
 const FAILURE_NOTICE: &str = "Sorry, I couldn't finish that request. Please try again.";
+const STOPPED: &str = "🛑 Stopped. Anything already done stays done.";
+const TOO_LATE: &str = "This task has already finished or the prompt has expired.";
 const NOTICE_ATTEMPTS: usize = 3;
 const NOTICE_RETRY: Duration = Duration::from_millis(250);
 const MAX_NOTICE_WAIT: Duration = Duration::from_secs(60);
@@ -36,15 +38,47 @@ const TYPING_EVERY: Duration = Duration::from_secs(4);
 const WATCH_LIMIT: Duration = Duration::from_secs(30 * 60);
 const MAX_TRACKED: usize = 2048;
 
-pub(crate) struct TrackedRun {
+/// Where a message was written and by whom.
+#[derive(Clone)]
+pub(crate) struct Origin {
     pub profile: ProfileId,
     pub alias: String,
     pub chat_id: i64,
     pub message_id: u64,
     pub thread_id: Option<u64>,
-    /// Set for group messages, whose surrounding context ends once this run succeeds.
-    pub room: Option<Room>,
+    pub principal: PrincipalId,
+}
+
+impl Origin {
+    fn same_room(&self, other: &Self) -> bool {
+        (&self.profile, &self.alias, self.chat_id, self.thread_id)
+            == (&other.profile, &other.alias, other.chat_id, other.thread_id)
+    }
+
+    /// The same conversation; in groups, as an answer to the message itself.
+    fn target(&self) -> Target {
+        Target {
+            chat_id: self.chat_id,
+            thread_id: self.thread_id,
+            reply_to_message_id: (self.chat_id < 0).then_some(self.message_id),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct TrackedRun {
+    pub origin: Origin,
     pub run: RunId,
+}
+
+/// What a stop word did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum StopWord {
+    /// Nothing is running here, so the message is an ordinary request.
+    Pass,
+    Handled,
+    /// The store did not answer; the same update must be read again.
+    Retry,
 }
 
 #[derive(Default)]
@@ -120,27 +154,30 @@ fn shows_typing(progress: &RunProgress) -> bool {
 pub(crate) struct TelegramUx {
     creds: Arc<Credentials>,
     runs: Arc<dyn RunStore>,
-    group_context: Arc<GroupContext>,
+    admin: Arc<dyn RunAdmin>,
     poll_every: Duration,
     typing_every: Duration,
     watch_limit: Duration,
     seen: Mutex<SeenRuns>,
+    /// Requests not known to have finished, oldest first, so a stop word can reach them.
+    open: Mutex<VecDeque<TrackedRun>>,
 }
 
 impl TelegramUx {
     pub(crate) fn new(
         creds: Arc<Credentials>,
         runs: Arc<dyn RunStore>,
-        group_context: Arc<GroupContext>,
+        admin: Arc<dyn RunAdmin>,
     ) -> Self {
         Self {
             creds,
             runs,
-            group_context,
+            admin,
             poll_every: POLL_EVERY,
             typing_every: TYPING_EVERY,
             watch_limit: WATCH_LIMIT,
             seen: Mutex::new(SeenRuns::default()),
+            open: Mutex::default(),
         }
     }
 
@@ -166,6 +203,12 @@ impl TelegramUx {
                 return false;
             }
         }
+        {
+            let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+            open.push_back(info.clone());
+            let excess = open.len().saturating_sub(MAX_TRACKED);
+            open.drain(..excess);
+        }
         let ux = self.clone();
         tokio::spawn(async move {
             ux.watch_run(info, stop).await;
@@ -173,29 +216,103 @@ impl TelegramUx {
         true
     }
 
-    async fn watch_run(self: Arc<Self>, info: TrackedRun, stop: CancellationToken) {
-        if let Ok(Some(progress)) = self
-            .runs
-            .progress(info.profile.clone(), info.run.clone())
-            .await
-            && matches!(
-                progress.state,
-                RunState::Succeeded | RunState::Dead | RunState::Cancelled
-            )
+    fn forget(&self, run: &RunId) {
+        let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        open.retain(|tracked| tracked.run != *run);
+    }
+
+    /// Cancels the unfinished requests of this room that the caller made, or for an admin without any, everybody's.
+    pub(crate) async fn stop_room(&self, call: &Origin, snapshot: &Snapshot) -> StopWord {
+        let tracked: Vec<TrackedRun> = {
+            let open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+            let here = open.iter().filter(|run| run.origin.same_room(call));
+            here.cloned().collect()
+        };
+        let mut running = Vec::new();
+        for run in tracked {
+            match self.state(&run).await {
+                Ok(Some(state)) if !state.is_final() => running.push(run),
+                Err(Error::Unavailable) => return StopWord::Retry,
+                Ok(_) | Err(_) => {}
+            }
+        }
+        if running.is_empty() {
+            return StopWord::Pass;
+        }
+        if running
+            .iter()
+            .any(|run| run.origin.principal == call.principal)
         {
+            running.retain(|run| run.origin.principal == call.principal);
+        }
+        running.retain(|run| can_stop(Some(snapshot), &call.principal, &run.origin.principal));
+        let mut notice = if running.is_empty() {
+            NOT_YOURS
+        } else {
+            TOO_LATE
+        };
+        for run in &running {
+            let cancel = self.admin.cancel(
+                run.origin.profile.clone(),
+                run.run.clone(),
+                call.principal.clone(),
+                "telegram_user_stop".into(),
+            );
+            match cancel.await {
+                Ok(()) => {}
+                Err(Error::Unavailable) => return StopWord::Retry,
+                Err(error) => {
+                    tracing::warn!(?error, run = %run.run.0, "failed to cancel Telegram run");
+                    continue;
+                }
+            }
+            // It may have finished in the moment before the cancellation.
+            if !matches!(
+                self.state(run).await,
+                Ok(Some(RunState::Succeeded | RunState::Dead))
+            ) {
+                notice = STOPPED;
+            }
+        }
+        self.say(call, self.creds.host().copy.say(notice)).await;
+        StopWord::Handled
+    }
+
+    async fn progress(&self, run: &TrackedRun) -> Result<Option<RunProgress>, Error> {
+        let profile = run.origin.profile.clone();
+        self.runs.progress(profile, run.run.clone()).await
+    }
+
+    async fn state(&self, run: &TrackedRun) -> Result<Option<RunState>, Error> {
+        Ok(self.progress(run).await?.map(|progress| progress.state))
+    }
+
+    /// Posts one line next to `origin`; best-effort.
+    async fn say(&self, origin: &Origin, text: &str) {
+        if let Some(token) = self.creds.bot_token(&origin.profile, &origin.alias).await {
+            let body = origin.target().text_body(text, true);
+            let _ = self.creds.call_json("sendMessage", &token, &body).await;
+        }
+    }
+
+    async fn watch_run(self: Arc<Self>, info: TrackedRun, stop: CancellationToken) {
+        let first = self.progress(&info).await;
+        if let Ok(Some(progress)) = first
+            && progress.is_over()
+        {
+            self.forget(&info.run);
             // Too late for progress feedback, but a run that died this fast has told the user nothing yet.
-            match progress.state {
-                RunState::Dead => self.send_failure_notice(&info, &stop).await,
-                RunState::Succeeded => self.close_context(&info),
-                _ => {}
+            if progress.state == RunState::Dead {
+                self.send_failure_notice(&info, &stop).await;
             }
             return;
         }
-        self.set_reaction(&info, Some(EYES)).await;
+        self.set_reaction(&info.origin, Some(EYES)).await;
 
         let deadline = tokio::time::Instant::now() + self.watch_limit;
         let mut last_typing: Option<Instant> = None;
         let mut final_state: Option<RunState> = None;
+        let mut lost = false;
         let mut first = true;
 
         while tokio::time::Instant::now() < deadline {
@@ -214,59 +331,51 @@ impl TelegramUx {
             let progress = tokio::select! {
                 _ = stop.cancelled() => break,
                 _ = tokio::time::sleep_until(deadline) => break,
-                res = self.runs.progress(info.profile.clone(), info.run.clone()) => res,
+                res = self.progress(&info) => res,
             };
             let Ok(Some(progress)) = progress else {
                 continue;
             };
-            if matches!(
-                progress.state,
-                RunState::Succeeded | RunState::Dead | RunState::Cancelled
-            ) {
+            if progress.is_over() {
                 final_state = Some(progress.state);
+                lost = progress.replies == Replies::Lost;
+                self.forget(&info.run);
                 break;
             }
             if shows_typing(&progress)
                 && last_typing.is_none_or(|t| t.elapsed() >= self.typing_every)
             {
-                self.send_typing(&info).await;
+                self.send_typing(&info.origin).await;
                 last_typing = Some(Instant::now());
             }
         }
 
         match final_state {
-            Some(RunState::Succeeded) => {
-                self.close_context(&info);
-                self.set_reaction(&info, Some(DONE)).await;
+            Some(RunState::Succeeded) if lost => {
+                self.set_reaction(&info.origin, None).await;
+                self.say(&info.origin, self.creds.host().copy.say(LOST_NOTICE))
+                    .await;
             }
+            Some(RunState::Succeeded) => self.set_reaction(&info.origin, Some(DONE)).await,
             Some(RunState::Dead) => {
-                self.set_reaction(&info, None).await;
+                self.set_reaction(&info.origin, None).await;
                 self.send_failure_notice(&info, &stop).await;
             }
-            Some(RunState::Cancelled) => self.set_reaction(&info, None).await,
+            Some(RunState::Cancelled) => self.set_reaction(&info.origin, None).await,
             None | Some(_) => {}
-        }
-    }
-
-    /// Only an answered call ends its context; after a failure the next call still needs it.
-    fn close_context(&self, info: &TrackedRun) {
-        if let Some(room) = info.room {
-            self.group_context.answered(room, info.message_id);
         }
     }
 
     /// Tells the requester that their run died, retrying only refusals Telegram confirms were not delivered.
     async fn send_failure_notice(&self, info: &TrackedRun, stop: &CancellationToken) {
-        let bot = self.creds.host().telegram.bots.get(&info.alias);
+        let origin = &info.origin;
+        let bot = self.creds.host().telegram.bots.get(&origin.alias);
         let text = bot.and_then(|bot| bot.failure_notice.as_deref());
-        let body = Target {
-            chat_id: info.chat_id,
-            thread_id: info.thread_id,
-            reply_to_message_id: (info.chat_id < 0).then_some(info.message_id),
-        }
-        .text_body(text.unwrap_or(FAILURE_NOTICE), true);
+        let body = origin
+            .target()
+            .text_body(text.unwrap_or(FAILURE_NOTICE), true);
         for _ in 0..NOTICE_ATTEMPTS {
-            let raw = match self.creds.bot_token(&info.profile, &info.alias).await {
+            let raw = match self.creds.bot_token(&origin.profile, &origin.alias).await {
                 Some(token) => self.creds.call_json("sendMessage", &token, &body).await,
                 None => Raw::BeforeWrite,
             };
@@ -281,10 +390,10 @@ impl TelegramUx {
                 _ = tokio::time::sleep(pause) => {}
             }
         }
-        tracing::warn!(profile = %info.profile.0, run = %info.run.0, "failed to deliver Telegram failure notice");
+        tracing::warn!(profile = %origin.profile.0, run = %info.run.0, "failed to deliver Telegram failure notice");
     }
 
-    async fn set_reaction(&self, info: &TrackedRun, emoji: Option<&str>) {
+    async fn set_reaction(&self, info: &Origin, emoji: Option<&str>) {
         let Some(token) = self.creds.bot_token(&info.profile, &info.alias).await else {
             return;
         };
@@ -295,7 +404,7 @@ impl TelegramUx {
             .await;
     }
 
-    async fn send_typing(&self, info: &TrackedRun) {
+    async fn send_typing(&self, info: &Origin) {
         let Some(token) = self.creds.bot_token(&info.profile, &info.alias).await else {
             return;
         };
