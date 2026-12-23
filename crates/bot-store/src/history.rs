@@ -34,8 +34,10 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         // Isolate HTTP turns by principal and scheduled turns by `(root_agent, trigger, principal)`.
+        // A run told to stop never answers, though its worker may still be on the way out.
         let rows = sqlx::query(
-            "select u.id, u.principal, u.input, u.result, u.created_ms, u.run_origin, u.reply_transport, u.state, u.quiet,
+            "select u.id, u.principal, u.input, u.result, u.created_ms, u.run_origin, u.reply_transport, u.quiet,
+                    case when u.cancel_requested and u.state not in ('succeeded', 'dead') then 'cancelled' else u.state end as state,
                     exists (select 1 from bot_runs t where t.profile = u.profile and t.id = u.root and t.private_memory_read) as tainted
              from bot_runs u
              where u.profile = $1 and u.binding = $2 and u.conv_kind = $3 and u.conv_id = $4

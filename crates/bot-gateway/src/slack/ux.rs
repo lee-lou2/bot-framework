@@ -335,6 +335,7 @@ impl SlackUx {
             }
             let shown = shown
                 && !info.silent
+                && !self.taken_over(&info.run)
                 && (!info.thread_ts.is_empty() || active.started.elapsed() >= self.plain_after);
             self.update_status(active.seq, info, shown.then_some(doing.as_str()))
                 .await;
@@ -367,12 +368,7 @@ impl SlackUx {
                         .await;
                 }
             }
-            Some(RunState::Cancelled)
-                if self
-                    .follow_ups
-                    .as_ref()
-                    .is_some_and(|follow_ups| follow_ups.took(&info.run)) =>
-            {
+            Some(RunState::Cancelled) if self.taken_over(&info.run) => {
                 self.unreact(
                     &info.profile,
                     &info.workspace,
@@ -429,6 +425,12 @@ impl SlackUx {
             // Watch deadline or graceful shutdown: run may still be active, so do not react with :x:.
             None | Some(_) => {}
         }
+    }
+
+    /// A follow-up answers for this run, so nothing more shows for it.
+    fn taken_over(&self, run: &RunId) -> bool {
+        let follow_ups = self.follow_ups.as_ref();
+        follow_ups.is_some_and(|follow_ups| follow_ups.took(run))
     }
 
     /// Tells the requester that their run died, where they asked.

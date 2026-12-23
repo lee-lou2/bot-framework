@@ -115,8 +115,15 @@ async fn a_request_its_follow_up_took_over_is_not_told_twice() {
         turns.into_iter().step_by(2).map(|turn| turn.text).collect()
     };
     let half = take(&db, chat("1", "room", "how much is plan"), false).await;
-    cancel(&half).await;
+    // Its worker hears of the stop only at the next beat.
+    db.sql(&format!(
+        "update bot_runs set cancel_requested = true where id = '{}'",
+        half.attempt.run.0
+    ))
+    .await;
     let whole = take(&db, chat("2", "room", "how much is plan\nB, not A"), false).await;
+    assert!(asked(&whole).await.is_empty());
+    cancel(&half).await;
     assert!(asked(&whole).await.is_empty());
     finish(&db, &whole, "Twenty.").await;
 
