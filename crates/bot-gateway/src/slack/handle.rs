@@ -10,7 +10,7 @@ use super::{
     events::SlackAdmission,
     frame::{Button, Frame, Message, StopRequested},
     socket::Installation,
-    ux::{STOP_CONFIRM, STOP_CONTINUE, StopMention, is_stop_phrase},
+    ux::{STOP_CONFIRM, STOP_CONTINUE, StopMention},
 };
 use crate::{
     card::view,
@@ -19,6 +19,7 @@ use crate::{
     inbound::{Event, valid_request_id},
     observe,
     reply::parse_card,
+    stop::is_stop_phrase,
 };
 use bot_core::{
     id::ApprovalId, ledger::ApprovalState, port::Error, slack::SourceKind, state::ConversationKind,
@@ -168,7 +169,7 @@ impl SlackGateway {
         }
         let text = strip_mention(&message.text, &install.bot_user);
         let home = message.thread_ts.as_deref().unwrap_or_default();
-        if is_stop_phrase(&text, &self.ingress.host().slack.stop_words) {
+        if is_stop_phrase(&text, &self.ingress.host().stop_words) {
             match self
                 .try_stop_mention(install, &routes, &message.channel, home, &message.user)
                 .await

@@ -6,7 +6,7 @@ use super::{
         Upload, forum_topic_id, mentions_bot, negative_i64, positive_u64, replies_to_bot,
         reply_context_prefix, reply_to_message_id, sender_name, strip_bot_mention, uploads,
     },
-    ux::TrackedRun,
+    ux::{Origin, StopWord, TrackedRun},
 };
 use crate::{
     chat::{MAX_MESSAGE_CHARS, NO_TEXT, Shown, hidden_images, one_line},
@@ -15,6 +15,7 @@ use crate::{
     image::checked,
     inbound::{Event, Inbound, valid_request_id},
     ingress::Admission,
+    stop::is_stop_phrase,
 };
 use bot_core::{
     id::RequestId,
@@ -160,16 +161,14 @@ impl TelegramGateway {
         let Ok(routes) = self.ingress.routes() else {
             return !called;
         };
-        let is_member = match routes.find(&real) {
-            Some(route) if route.snapshot.id == install.profile => {
-                let members = &route.snapshot.members;
-                identity::telegram(user_id).is_some_and(|who| members.contains_key(&who))
-            }
+        let snapshot = match routes.find(&real) {
+            Some(route) if route.snapshot.id == install.profile => route.snapshot.clone(),
             _ => return true,
         };
         let Some(principal) = identity::telegram(user_id) else {
             return true;
         };
+        let is_member = snapshot.members.contains_key(&principal);
 
         let files = uploads(message);
         let alias = install.alias.as_str();
@@ -210,6 +209,30 @@ impl TelegramGateway {
         }
         if own_text.is_none() && files.is_empty() && !mentioned {
             return true;
+        }
+        let origin = Origin {
+            profile: install.profile.clone(),
+            alias: install.alias.clone(),
+            chat_id,
+            message_id,
+            thread_id,
+            principal: principal.clone(),
+        };
+        if let Some(ux) = &self.ux
+            && is_member
+            && files.is_empty()
+            && own_text
+                .as_deref()
+                .is_some_and(|text| is_stop_phrase(text, &self.ingress.host().stop_words))
+        {
+            if self.ingress.verify_active().await.is_err() {
+                return false;
+            }
+            match ux.stop_room(&origin, &snapshot).await {
+                StopWord::Pass => {}
+                StopWord::Handled => return true,
+                StopWord::Retry => return false,
+            }
         }
         let request = format!("tg.{chat_id}.{message_id}");
         if !valid_request_id(&request) {
@@ -311,11 +334,7 @@ impl TelegramGateway {
             if let Some(ux) = &self.ux {
                 ux.track(
                     TrackedRun {
-                        profile: install.profile.clone(),
-                        alias: install.alias.clone(),
-                        chat_id,
-                        message_id,
-                        thread_id,
+                        origin,
                         run: run.clone(),
                     },
                     stop.clone(),

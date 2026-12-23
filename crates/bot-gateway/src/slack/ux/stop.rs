@@ -1,7 +1,7 @@
 //! Slack thread stop handling (agent stop button, stop mentions, confirmation cards) and reaction/message helpers.
 use super::{
     ActiveRun, EYES, RunUxState, SlackUx,
-    cards::{STOP_ACK, STOP_GONE, STOP_RESUMED, can_stop, stop_card_blocks},
+    cards::{STOP_ACK, STOP_GONE, STOP_RESUMED, stop_card_blocks},
 };
 use crate::{
     identity,
@@ -11,6 +11,7 @@ use crate::{
         frame::Button,
         socket::Installation,
     },
+    stop::{NOT_YOURS, can_stop},
 };
 use bot_core::{
     id::{PrincipalId, ProfileId},
@@ -304,7 +305,7 @@ impl SlackUx {
             return;
         };
         let copy = &self.creds.host().copy;
-        let text = copy.say("Only the person who asked or an admin can stop this task.");
+        let text = copy.say(NOT_YOURS);
         let mut body = json!({"channel": active.info.channel, "user": user, "text": text});
         if !active.info.thread_ts.is_empty() {
             body["thread_ts"] = json!(active.info.thread_ts);

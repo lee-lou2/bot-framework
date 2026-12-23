@@ -213,7 +213,7 @@ pub(super) fn build(settings: &ApiSettings, request: &ModelRequest) -> Result<Bu
                 "name": name,
                 "input": args_object(&call.args),
             }));
-            let (text, failed) = result_text(&call.end);
+            let (text, failed) = result_text(&call.end, request.limits.tool_result_chars);
             let mut result = json!({"type": "tool_result", "tool_use_id": id, "content": text});
             if failed {
                 result["is_error"] = Value::Bool(true);

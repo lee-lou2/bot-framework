@@ -3,7 +3,7 @@ use crate::support::{
     telegram::{
         BOT_ID, BOT_TOKEN, FakeTelegram, GROUP_ID, USER_ID, group_and_dm_profile, host_with_groups,
     },
-    ux::UxStore,
+    ux::{FakeAdmin, UxStore},
 };
 use axum::http::StatusCode;
 use bot_core::{
@@ -50,6 +50,7 @@ async fn groups_accept_mentions_commands_replies_and_forum_topics_with_quotes_an
         )
         .with_ux_timing(
             ux_store.clone(),
+            FakeAdmin::new(),
             Duration::from_millis(20),
             Duration::from_millis(20),
             Duration::from_secs(5),

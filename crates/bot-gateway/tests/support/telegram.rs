@@ -1,5 +1,5 @@
 //! Shared Telegram test harness: fake Bot API server with injectable failures, group/DM profile, and a fast-polling gateway rig.
-use super::ux::UxStore;
+use super::ux::{FakeAdmin, UxStore};
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -29,6 +29,8 @@ use tokio_util::sync::CancellationToken;
 pub const BOT_ID: u64 = 200_300_400;
 pub const BOT_TOKEN: &str = "200300400:SYNTHETIC_GROUP_TOKEN_SECRET";
 pub const USER_ID: u64 = 77_000_001;
+/// A member without the owner role.
+pub const COLLEAGUE_ID: u64 = 77_000_002;
 pub const GROUP_ID: i64 = -100_555_666;
 
 #[derive(Clone, Debug)]
@@ -223,6 +225,7 @@ fn host_with_limits(extra: Value, limits: Value) -> Arc<HostConfig> {
         HostConfig::from_value(json!({
             "telegram": {"bots": {"ops": bot}},
             "limits": limits,
+            "stop_words": ["halt now"],
             "admin_url": "http://127.0.0.1:8787/ui"
         }))
         .unwrap(),
@@ -234,7 +237,9 @@ pub fn group_and_dm_profile(include_dm: bool) -> Arc<Snapshot> {
         .role("owner", &["run"])
         .policy_scopes(&["run"])
         .agent_scopes("main", &["run"])
+        .role("member", &["run"])
         .member(&format!("telegram:{USER_ID}"), &["owner"])
+        .member(&format!("telegram:{COLLEAGUE_ID}"), &["member"])
         .binding(
             "tg-groups",
             Adapter::TelegramGroups { bot: "ops".into() },
@@ -250,6 +255,7 @@ pub fn group_and_dm_profile(include_dm: bool) -> Arc<Snapshot> {
 pub struct TelegramRig {
     pub tg: FakeTelegram,
     pub store: Arc<UxStore>,
+    pub admin: Arc<FakeAdmin>,
     pub gateway: Arc<TelegramGateway>,
     pub install: Installation,
     pub stop: CancellationToken,
@@ -264,6 +270,7 @@ impl TelegramRig {
     pub async fn start_with_limits(extra: Value, limits: Value) -> Self {
         let tg = FakeTelegram::start().await;
         let store = UxStore::new();
+        let admin = FakeAdmin::new();
         let ingress = Arc::new(Ingress::new(
             TestCatalog::new(vec![group_and_dm_profile(true)]),
             host_with_limits(extra, limits),
@@ -280,6 +287,7 @@ impl TelegramRig {
             )
             .with_ux_timing(
                 store.clone(),
+                admin.clone(),
                 Duration::from_millis(20),
                 Duration::from_millis(20),
                 Duration::from_secs(5),
@@ -290,6 +298,7 @@ impl TelegramRig {
         Self {
             tg,
             store,
+            admin,
             gateway,
             install,
             stop: CancellationToken::new(),

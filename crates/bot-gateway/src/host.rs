@@ -26,6 +26,9 @@ pub struct HostConfig {
     pub limits: LimitsHost,
     /// Optional authenticated Admin UI URL linked when an approval card cannot fit in Slack.
     pub admin_url: Option<String>,
+    /// Chat words that stop a running task besides the built-in English ones, such as the team's own language.
+    #[serde(default)]
+    pub stop_words: Vec<String>,
     /// The host's own wording for fixed chat texts, keyed by the English text.
     #[serde(default)]
     pub copy: Copy,
@@ -56,9 +59,6 @@ pub struct SlackHost {
     pub dm_sent_notice: Option<String>,
     /// Optional trailing footnote line prefix (e.g. `"※"`) split into a Slack `context` block; disabled when unset.
     pub note_prefix: Option<String>,
-    /// Words that stop a running task besides the built-in English ones, such as the team's own language.
-    #[serde(default)]
-    pub stop_words: Vec<String>,
 }
 
 /// Socket Mode is the only supported Slack receive mode; kept to accept explicit `"receive": "socket"`.
@@ -302,16 +302,13 @@ impl HostConfig {
         if let Some(notice) = &self.slack.dm_sent_notice {
             single_line("slack.dm_sent_notice", notice, 200)?;
         }
-        if self.slack.stop_words.len() > MAX_STOP_WORDS {
-            return Err(bad("slack.stop_words", "at most 20 words are allowed"));
+        if self.stop_words.len() > MAX_STOP_WORDS {
+            return Err(bad("stop_words", "at most 20 words are allowed"));
         }
-        for word in &self.slack.stop_words {
-            single_line("slack.stop_words", word, 30)?;
+        for word in &self.stop_words {
+            single_line("stop_words", word, 30)?;
             if !word.chars().any(char::is_alphanumeric) {
-                return Err(bad(
-                    "slack.stop_words",
-                    "each entry needs a letter or digit",
-                ));
+                return Err(bad("stop_words", "each entry needs a letter or digit"));
             }
         }
         if let Some(prefix) = &self.slack.note_prefix {

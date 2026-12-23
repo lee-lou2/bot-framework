@@ -12,7 +12,7 @@ use crate::{
     guard::{CompiledNeedle, blocks_output_compiled, compile_credentials, push_credential_forms},
     json::parse,
     mcp::{self, McpError, Session, remote::Remote, wire::RemoteWire},
-    ports::{Ran, ToolJob, ToolRunner},
+    ports::{Ran, ToolJob, ToolRunner, UNREADABLE},
     proxy::{Connector, LOCAL_HOST, LocalService, Proxy, Resolver},
     resolve::HostPort,
     sandbox::{Limits, Process, ProxyEndpoint, Sandbox, SandboxSpec},
@@ -455,7 +455,7 @@ impl McpRunner {
             Err(McpError::Timeout) => Ran::Unknown("timeout"),
             Err(McpError::Closed) => Ran::Unknown("closed"),
             Err(McpError::Io) => Ran::Unknown("io"),
-            Err(_) => Ran::Unknown("protocol"),
+            Err(_) => Ran::Unknown(UNREADABLE),
         }
     }
 

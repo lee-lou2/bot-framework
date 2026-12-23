@@ -7,7 +7,7 @@ mod cards;
 mod stop;
 mod stream;
 
-pub use cards::{STOP_CONFIRM, STOP_CONTINUE, is_stop_phrase};
+pub use cards::{STOP_CONFIRM, STOP_CONTINUE};
 pub use stop::StopMention;
 
 use super::creds::Credentials;

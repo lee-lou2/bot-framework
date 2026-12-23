@@ -1,6 +1,6 @@
-//! Pure progress/stop card copy and authorization helpers (no external I/O).
+//! Pure progress and stop card copy (no external I/O).
 use crate::copy::Copy;
-use bot_core::{id::PrincipalId, intake::RunProgress, profile::Snapshot, state::RunState};
+use bot_core::{intake::RunProgress, state::RunState};
 use serde_json::{Value, json};
 
 pub const STOP_CONFIRM: &str = "bot_stop_confirm";
@@ -17,32 +17,6 @@ const STEPS: [&str; 4] = [
     "Drafting reply",
     "Sending",
 ];
-const AUTO_SEND_NOTICE: &str = "Sent automatically";
-
-/// Lowercase letters and digits only, so case, spaces, and punctuation do not matter.
-fn fold(text: &str) -> String {
-    text.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-/// Matches only standalone stop commands (built-in ones and the host's `extra`)
-/// so normal questions containing stop words are not intercepted.
-pub fn is_stop_phrase(text: &str, extra: &[String]) -> bool {
-    const COMMANDS: [&str; 6] = [
-        "stop",
-        "cancel",
-        "abort",
-        "halt",
-        "stopplease",
-        "cancelplease",
-    ];
-    let text = text.split(AUTO_SEND_NOTICE).next().unwrap_or_default();
-    let said = fold(text);
-    !said.is_empty()
-        && (COMMANDS.contains(&said.as_str()) || extra.iter().any(|word| fold(word) == said))
-}
 
 fn elapsed_label(secs: u64) -> String {
     if secs >= 60 {
@@ -168,51 +142,9 @@ pub(super) fn describe_progress(
     }
 }
 
-pub(super) fn can_stop(
-    snapshot: Option<&Snapshot>,
-    actor: &PrincipalId,
-    requester: &PrincipalId,
-) -> bool {
-    let Some(roles) = snapshot.and_then(|s| s.members.get(actor)) else {
-        return false;
-    };
-    actor == requester
-        || roles
-            .iter()
-            .any(|r| matches!(r.as_str(), "admin" | "owner"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn stop_phrase_matches_only_exact_commands() {
-        let extra = ["Halt now".to_owned(), "그만".to_owned()];
-        for text in [
-            "stop",
-            "Cancel please",
-            "STOP!",
-            "  abort. ",
-            "halt",
-            "stop please Sent automatically · test",
-            "halt NOW",
-            "그만!",
-        ] {
-            assert!(is_stop_phrase(text, &extra), "{text}");
-        }
-        for text in [
-            "stop this",
-            "why is the server stopped",
-            "don't stop",
-            "",
-            "그만두면 어때",
-        ] {
-            assert!(!is_stop_phrase(text, &extra), "{text}");
-        }
-        assert!(!is_stop_phrase("그만", &[]));
-        assert!(!is_stop_phrase("", &["!".to_owned()]));
-    }
 
     #[test]
     fn stepper_marks_done_current_and_stopped() {
@@ -269,27 +201,5 @@ mod tests {
             ..waiting
         };
         assert_eq!(told(&cancelling, 5).1, "Stopping");
-    }
-
-    #[test]
-    fn can_stop_requires_current_membership_even_for_the_requester() {
-        let mut snap = crate::testing::profile("personal")
-            .member("slack:home/U1", &["member"])
-            .member("slack:home/U2", &["admin"])
-            .member("slack:home/U3", &["owner"])
-            .member("slack:home/U4", &["member"])
-            .build();
-        let u1 = PrincipalId("slack:home/U1".into());
-        let u2 = PrincipalId("slack:home/U2".into());
-        let u3 = PrincipalId("slack:home/U3".into());
-        let u4 = PrincipalId("slack:home/U4".into());
-        assert!(can_stop(Some(&snap), &u1, &u1));
-        assert!(can_stop(Some(&snap), &u2, &u1));
-        assert!(can_stop(Some(&snap), &u3, &u1));
-        assert!(!can_stop(Some(&snap), &u4, &u1));
-        // Missing snapshot or revoked membership denies even the original requester.
-        assert!(!can_stop(None, &u1, &u1));
-        std::sync::Arc::make_mut(&mut snap).members.remove(&u1);
-        assert!(!can_stop(Some(&snap), &u1, &u1));
     }
 }

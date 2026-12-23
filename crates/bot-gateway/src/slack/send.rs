@@ -314,16 +314,13 @@ impl SlackSender {
     /// Top-level fallback `text` for notifications/screen readers with broadcast mentions neutralized.
     fn summary(&self, body: &ReplyBody) -> String {
         let mut parts: Vec<String> = body.text.iter().map(|text| neutralize(text)).collect();
-        match &body.approval {
-            Some(card) => {
-                let view = view(card, &self.creds.host().copy);
-                parts.push(if card_fits(&view) {
-                    neutralize(&view.text())
-                } else {
-                    self.notice()
-                });
-            }
-            None => {}
+        if let Some(card) = &body.approval {
+            let view = view(card, &self.creds.host().copy);
+            parts.push(if card_fits(&view) {
+                neutralize(&view.text())
+            } else {
+                self.notice()
+            });
         }
         parts.join("\n\n")
     }

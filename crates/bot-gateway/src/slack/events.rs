@@ -7,7 +7,7 @@ use super::{
     human::{Actor, NOT_HUMAN},
     socket::Installation,
     surroundings::Said,
-    ux::{StopMention, TrackedRun, is_stop_phrase},
+    ux::{StopMention, TrackedRun},
 };
 use crate::{
     entrance::Real,
@@ -15,6 +15,7 @@ use crate::{
     inbound::{Event, Inbound, valid_request_id},
     ingress::Admission,
     routes::Routes,
+    stop::is_stop_phrase,
     trigger,
 };
 use bot_core::{
@@ -157,7 +158,10 @@ impl SlackGateway {
                 ("sender_name", seen.sender_name.map(Value::from)),
                 ("channel_name", seen.channel_name.map(Value::from)),
                 (SURROUNDINGS, seen.surroundings.map(Value::from)),
-                (SURROUNDINGS_MISSING, seen.missing.then(|| json!(true))),
+                (
+                    SURROUNDINGS_MISSING,
+                    seen.missing.then_some(Value::Bool(true)),
+                ),
                 (
                     "images",
                     (!seen.images.is_empty()).then(|| json!(seen.images)),
@@ -362,7 +366,7 @@ impl SlackGateway {
         }
         let home = msg.thread_ts.clone().unwrap_or_else(|| msg.ts.clone());
         let is_mention = matches!(pick, Pick::Mention);
-        if is_stop_phrase(&text, &self.ingress.host().slack.stop_words) {
+        if is_stop_phrase(&text, &self.ingress.host().stop_words) {
             match self
                 .try_stop_mention(install, &routes, &msg.channel, &home, &msg.user)
                 .await

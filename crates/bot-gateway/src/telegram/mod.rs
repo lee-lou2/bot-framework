@@ -19,7 +19,7 @@ use api::{Raw, TelegramApi};
 use bot_core::{
     id::ProfileId,
     ledger::CallLedger,
-    port::{Broker, RunStore, SecretStore},
+    port::{Broker, RunAdmin, RunStore, SecretStore},
     profile::Adapter,
 };
 use creds::{BotCheck, Credentials};
@@ -94,13 +94,14 @@ impl TelegramGateway {
         }
     }
 
-    fn new_ux(&self, runs: Arc<dyn RunStore>) -> TelegramUx {
-        TelegramUx::new(self.creds.clone(), runs)
+    fn new_ux(&self, runs: Arc<dyn RunStore>, admin: Arc<dyn RunAdmin>) -> TelegramUx {
+        TelegramUx::new(self.creds.clone(), runs, admin)
     }
 
+    /// Enables progress feedback and stop words.
     #[must_use]
-    pub fn with_runs(mut self, runs: Arc<dyn RunStore>) -> Self {
-        self.ux = Some(Arc::new(self.new_ux(runs)));
+    pub fn with_ux(mut self, runs: Arc<dyn RunStore>, admin: Arc<dyn RunAdmin>) -> Self {
+        self.ux = Some(Arc::new(self.new_ux(runs, admin)));
         self
     }
 
@@ -109,11 +110,12 @@ impl TelegramGateway {
     pub fn with_ux_timing(
         mut self,
         runs: Arc<dyn RunStore>,
+        admin: Arc<dyn RunAdmin>,
         poll_every: Duration,
         typing_every: Duration,
         watch_limit: Duration,
     ) -> Self {
-        self.ux = Some(Arc::new(self.new_ux(runs).with_timing(
+        self.ux = Some(Arc::new(self.new_ux(runs, admin).with_timing(
             poll_every,
             typing_every,
             watch_limit,

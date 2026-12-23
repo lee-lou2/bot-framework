@@ -353,6 +353,7 @@ impl Worker {
                             limits: Limits {
                                 total: self.cfg.limits.total.min(rev_timeout),
                                 idle: self.cfg.limits.idle.min(rev_timeout),
+                                ..self.cfg.limits
                             },
                             cancel: control.signal(),
                             builtin: BTreeSet::new(),

@@ -78,6 +78,7 @@ fn request(port: Arc<FakePort>) -> ModelRequest {
         limits: Limits {
             total: Duration::from_secs(10),
             idle: Duration::from_secs(5),
+            ..Default::default()
         },
         cancel: watch::channel(false).1,
         builtin: BTreeSet::new(),

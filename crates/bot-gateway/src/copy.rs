@@ -31,6 +31,7 @@ pub const TEXTS: &[&str] = &[
     "✔️ The task finished while waiting for confirmation.",
     "This task has already finished or the prompt has expired.",
     "Only the person who asked or an admin can stop this task.",
+    "🛑 Stopped. Anything already done stays done.",
     // Approval cards
     "Approval request",
     "Memory share approval",

@@ -149,12 +149,7 @@ impl BrokerService {
                 Ok(CallResult::Done(payload))
             }
             // Server rejected before execution: no external side effects; model sees a fixed error payload.
-            Ran::Rejected => {
-                let payload = JsonPayload(crate::mcp::error_payload());
-                self.finish(flow, Outcome::Done(payload.clone())).await?;
-                self.still_current(flow).await?;
-                Ok(CallResult::Done(payload))
-            }
+            Ran::Rejected => self.tool_error(flow).await,
             // Broker refused before dispatch (e.g. tool definition mismatch): no side effects; close as denied.
             Ran::Refused(why) => {
                 self.note(
@@ -173,6 +168,8 @@ impl BrokerService {
                 self.finish(flow, Outcome::Released).await?;
                 Err(Error::Unavailable)
             }
+            // A read whose answer cannot be read would be answered the same way again, so the model gets to choose another way.
+            Ran::Unknown(UNREADABLE) if class.risk == Risk::Read => self.tool_error(flow).await,
             // Reads are declared idempotent; writes with unknown delivery must be held.
             Ran::Unknown(_) if class.risk == Risk::Read => {
                 self.finish(flow, Outcome::Released).await?;
@@ -201,6 +198,14 @@ impl BrokerService {
                 Ok(CallResult::Held(flow.call.clone()))
             }
         }
+    }
+
+    /// Closes the call with the fixed error the model sees when a tool fails.
+    async fn tool_error(&self, flow: &Flow) -> Result<CallResult, Error> {
+        let payload = JsonPayload(crate::mcp::error_payload());
+        self.finish(flow, Outcome::Done(payload.clone())).await?;
+        self.still_current(flow).await?;
+        Ok(CallResult::Done(payload))
     }
 
     async fn steps_settled(&self, flow: &Flow) -> bool {

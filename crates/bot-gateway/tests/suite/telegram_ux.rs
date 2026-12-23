@@ -1,9 +1,9 @@
-//! Telegram progress feedback tests: failure notices and the typing indicator across run states.
+//! Telegram progress feedback tests: failure notices, stop words, and the typing indicator across run states.
 use crate::support::telegram::{
-    FakeTelegram, GROUP_ID, TelegramRig, USER_ID, dm_message, group_message,
+    COLLEAGUE_ID, FakeTelegram, GROUP_ID, TelegramRig, USER_ID, dm_message, group_message,
 };
 use axum::http::StatusCode;
-use bot_core::{id::RunId, state::RunState};
+use bot_core::{id::RunId, port::Error, state::RunState};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -176,4 +176,116 @@ async fn typing_continues_for_a_delegated_child_and_pauses_when_people_must_act(
             assert_eq!(rig.tg.calls("sendChatAction").len(), before, "{case}");
         }
     }
+}
+
+fn texts(rig: &TelegramRig) -> Vec<String> {
+    let sent = rig.tg.bodies("sendMessage");
+    sent.iter()
+        .map(|body| body["text"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn cancelled(rig: &TelegramRig) -> Vec<RunId> {
+    let cancels = rig.admin.cancels();
+    cancels.into_iter().map(|(_, run, _, _)| run).collect()
+}
+
+#[tokio::test]
+async fn a_stop_word_cancels_every_unfinished_request_of_the_caller_and_starts_none() {
+    let mut rig = TelegramRig::start(json!({})).await;
+    rig.receive(vec![
+        dm_message(10, "one"),
+        dm_message(11, "two"),
+        dm_message(12, "three"),
+    ])
+    .await;
+    let runs = watched(&rig).await;
+    rig.store.set_progress(&runs[0], RunState::Succeeded);
+    rig.receive(vec![dm_message(13, "Halt now!")]).await;
+    assert_eq!(cancelled(&rig), runs[1..]);
+    assert_eq!(
+        texts(&rig),
+        ["🛑 Stopped. Anything already done stays done."]
+    );
+    assert_eq!(accepted_runs(&rig).len(), 3, "a stop word is not a request");
+
+    for run in &runs[1..] {
+        rig.store.set_progress(run, RunState::Cancelled);
+    }
+    rig.receive(vec![
+        dm_message(14, "stop"),
+        dm_message(15, "stop the ads?"),
+    ])
+    .await;
+    assert_eq!(cancelled(&rig).len(), 2);
+    assert_eq!(
+        accepted_runs(&rig).len(),
+        5,
+        "with nothing running, or in a longer sentence, it is an ordinary request"
+    );
+}
+
+#[tokio::test]
+async fn in_a_group_people_stop_their_own_requests_and_only_admins_those_of_others() {
+    let mut rig = TelegramRig::start(json!({})).await;
+    let mut other_topic = topic_mention(9);
+    other_topic["from"]["id"] = json!(COLLEAGUE_ID);
+    rig.receive(vec![
+        other_topic,
+        group_message(10, USER_ID, "@ops_bot owner's task"),
+    ])
+    .await;
+    let owners = accepted_runs(&rig)[1].clone();
+    rig.receive(vec![group_message(11, COLLEAGUE_ID, "@ops_bot stop")])
+        .await;
+    assert!(cancelled(&rig).is_empty());
+    assert_eq!(
+        texts(&rig),
+        ["Only the person who asked or an admin can stop this task."]
+    );
+
+    rig.receive(vec![group_message(
+        12,
+        COLLEAGUE_ID,
+        "@ops_bot colleague's task",
+    )])
+    .await;
+    let colleagues = accepted_runs(&rig)[2].clone();
+    rig.receive(vec![group_message(13, USER_ID, "@ops_bot stop")])
+        .await;
+    assert_eq!(
+        cancelled(&rig),
+        std::slice::from_ref(&owners),
+        "their own comes first"
+    );
+    rig.store.set_progress(&owners, RunState::Cancelled);
+    rig.receive(vec![group_message(14, USER_ID, "@ops_bot stop")])
+        .await;
+    assert_eq!(cancelled(&rig), [owners, colleagues]);
+    let last = rig.tg.bodies("sendMessage").pop().unwrap();
+    assert_eq!(last["reply_parameters"]["message_id"], 14);
+    // Without a mention it is group chatter.
+    rig.receive(vec![group_message(15, USER_ID, "stop")]).await;
+    assert_eq!(cancelled(&rig).len(), 2);
+}
+
+#[tokio::test]
+async fn a_stop_word_is_read_again_when_the_store_does_not_answer() {
+    let mut rig = TelegramRig::start(json!({})).await;
+    rig.receive(vec![dm_message(10, "one")]).await;
+    let runs = watched(&rig).await;
+    rig.admin.fail_next(Error::Unavailable);
+    let update =
+        json!({"ok": true, "result": [{"update_id": 2, "message": dm_message(11, "stop")}]});
+    let mut offset = Some(2);
+    for expected in [2, 3] {
+        rig.tg.push_updates(update.clone());
+        rig.gateway
+            .poll_once(&rig.install, &mut offset, &rig.stop)
+            .await
+            .unwrap();
+        assert_eq!(offset, Some(expected));
+    }
+    assert_eq!(cancelled(&rig), runs);
+    assert_eq!(texts(&rig).len(), 1);
 }

@@ -102,6 +102,7 @@ fn loop_limits(base: Limits, snapshot: &Snapshot, agent: &AgentId) -> Limits {
     Limits {
         idle: base.idle.max(tool + Duration::from_secs(60)),
         total: base.total.max(tool + Duration::from_secs(300)),
+        ..base
     }
 }
 

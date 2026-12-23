@@ -1,4 +1,5 @@
 //! Telegram Bot API gateway tests: startup checks, DM intake, 409 conflict abort, batch ordering, approvals, and delivery.
+use crate::support::ux::FakeAdmin;
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -206,7 +207,7 @@ async fn setup_rig() -> Rig {
             secrets,
             TelegramApi::new(Some(&tg.base)),
         )
-        .with_runs(store.clone())
+        .with_ux(store.clone(), FakeAdmin::new())
         .with_poll_timing(0, Duration::from_millis(5)),
     );
     Rig {

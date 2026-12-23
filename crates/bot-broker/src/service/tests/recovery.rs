@@ -209,6 +209,19 @@ fn an_unknown_read_result_releases_the_call_for_a_retry() {
 }
 
 #[test]
+fn an_unreadable_answer_to_a_read_is_a_tool_error_and_to_a_write_is_held() {
+    let w = World::new();
+    w.runner.script(Ran::Unknown(crate::ports::UNREADABLE));
+    assert!(done(w.call("c1", "agenda.list", "{}")).contains("tool_error"));
+    assert!(done(w.call("c1", "agenda.list", "{}")).contains("tool_error"));
+    assert_eq!(w.runner.jobs().len(), 1, "the same read is not repeated");
+
+    approve_and_start(&w, "c2");
+    w.runner.script(Ran::Unknown(crate::ports::UNREADABLE));
+    assert!(is_held(&w.call("c2", "agenda.delete", DELETE)));
+}
+
+#[test]
 fn a_failure_before_sending_releases_the_call_and_a_retry_needs_a_fresh_approval() {
     let w = World::new();
     let first = awaiting(w.call("c1", "agenda.delete", DELETE));

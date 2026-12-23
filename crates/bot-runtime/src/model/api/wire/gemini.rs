@@ -253,7 +253,7 @@ pub(super) fn build(settings: &ApiSettings, request: &ModelRequest) -> Result<Bu
                 fc_part["thoughtSignature"] = Value::String(signature);
             }
             model_parts.push(fc_part);
-            let (text, failed) = result_text(&call.end);
+            let (text, failed) = result_text(&call.end, request.limits.tool_result_chars);
             let payload = if failed {
                 json!({"error": text})
             } else {

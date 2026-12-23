@@ -2,7 +2,7 @@
 
 use crate::{
     context::Assembled,
-    model::{CallEnd, Exchange, Role, api::wire},
+    model::{CallEnd, DEFAULT_RESULT_CHARS, Exchange, Role, api::wire},
 };
 use bot_core::{command::JsonPayload, guard::GuardEvidence, state::RunContext};
 use std::{
@@ -89,7 +89,7 @@ pub(super) fn format_tool_evidence(exchanges: &[Exchange]) -> Option<String> {
     let mut entries = Vec::new();
     for exchange in exchanges {
         for call in &exchange.calls {
-            let (body, failed) = wire::result_text(&call.end);
+            let (body, failed) = wire::result_text(&call.end, DEFAULT_RESULT_CHARS);
             let status = if failed { "error" } else { "ok" };
             entries.push(format!("[tool_result status={status}]\n{body}"));
         }

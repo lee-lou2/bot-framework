@@ -21,6 +21,7 @@ pub mod reply;
 pub mod routes;
 pub mod schedule_routes;
 pub mod slack;
+mod stop;
 pub mod telegram;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
