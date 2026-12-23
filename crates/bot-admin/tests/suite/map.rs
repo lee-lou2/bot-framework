@@ -343,3 +343,17 @@ fn an_agent_card_shows_its_builtin_tools_and_its_own_description() {
     assert_eq!(fact(main, "builtin"), Some("read, glob"));
     assert!(map::problems(&m.nodes).is_empty());
 }
+
+#[test]
+fn a_brief_agent_card_says_so_and_so_do_its_childrens() {
+    let mut s = personal();
+    let research = bot_core::id::AgentId("main/research".into());
+    s.agents.get_mut(&research).expect("research").context = bot_core::profile::AgentContext::Brief;
+    let m = build(vec![s]);
+    assert_eq!(
+        fact(find(&m, "personal", "agent:main/research"), "context"),
+        Some("brief")
+    );
+    assert_eq!(fact(find(&m, "personal", "agent:main"), "context"), None);
+    assert!(map::problems(&m.nodes).is_empty());
+}
