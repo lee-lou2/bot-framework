@@ -512,6 +512,7 @@ fn scaffolded_skills_validate_and_reach_model_prompts_without_front_matter() {
             snapshot: snap,
             run: &run(agent_id),
             history: &[],
+            history_cut: false,
             memory: &[],
             now: UNIX_EPOCH + Duration::from_secs(1_795_487_400),
         })

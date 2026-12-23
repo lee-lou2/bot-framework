@@ -22,10 +22,10 @@ use std::{
 };
 use tokio::sync::watch;
 
+mod actions;
 mod chat;
 pub use chat::is_chat;
 mod deferred;
-mod group;
 mod history;
 mod input;
 pub(crate) use input::current_input;
@@ -34,6 +34,7 @@ mod memory;
 pub use memory::REFERENCE_HEADER;
 pub(crate) use memory::is_reference;
 mod request;
+mod surroundings;
 
 pub const MAX_KNOWLEDGE_DOCS: usize = 8;
 pub const MAX_KNOWLEDGE_BYTES: usize = 32 * 1024;
@@ -49,6 +50,8 @@ pub struct ContextInput<'a> {
     pub run: &'a RunContext,
     /// Previous turns in the same conversation (oldest first).
     pub history: &'a [Turn],
+    /// The conversation holds turns older than `history`.
+    pub history_cut: bool,
     /// Visibility-filtered memory hits from the store.
     pub memory: &'a [MemoryHit],
     pub now: SystemTime,
@@ -461,18 +464,19 @@ pub fn assemble_with_knowledge(
         "## Current Time\n{}\n(Server reference clock for tools and schedules; if the user explicitly states a scenario time or elapsed duration, answer from the user's timeline without contradicting or exposing the raw server clock.)",
         clock(input.now, &snapshot.timezone)
     ));
-    let (past, labelled) = match &chat {
-        // API root runs ignore server history; each request is closed over the caller's turns.
-        Some(_) => (Vec::new(), false),
-        None => history::messages(input.history, input.now, &snapshot.timezone),
+    // API root runs ignore server history; each request is closed over the caller's turns.
+    let turns = if chat.is_some() {
+        &[][..]
+    } else {
+        input.history
     };
-    if labelled {
-        sections.push(history::NOTICE.to_owned());
-    }
-    // Keep recalled memory and group chatter out of system instructions; place bodies in untrusted user blocks below.
+    let past = history::recent(turns, input.history_cut, input.now, &snapshot.timezone);
+    sections.extend(past.notice());
+    // Keep recalled memory, chat messages, and tool results out of system instructions; place bodies in untrusted user blocks below.
     let references = [
         memory::reference(input.memory),
-        group::reference(snapshot, run, input.now),
+        actions::reference(turns, input.now, &snapshot.timezone),
+        surroundings::reference(snapshot, run, turns, input.now),
     ];
     if references.iter().any(Option::is_some) {
         sections.push(memory::SYSTEM_NOTICE.to_owned());
@@ -489,7 +493,7 @@ pub fn assemble_with_knowledge(
             }]
         }
         None => {
-            let mut conversation = past;
+            let mut conversation = past.messages;
             conversation.push(Message {
                 role: Role::User,
                 speaker: Some(run.principal.clone()),

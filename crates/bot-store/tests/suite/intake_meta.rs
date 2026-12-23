@@ -37,6 +37,9 @@ async fn slack_message_ts_and_attachments_load_on_root_and_delegated_children() 
         }),
         chain: None,
         knowledge_scope: None,
+        in_order: false,
+        quiet: false,
+        covers_earlier: false,
     };
     let root = db.store.accept_with(cmd, extras).await.unwrap();
     let parent = db.store.claim().await.unwrap().unwrap();
@@ -104,6 +107,9 @@ async fn slack_message_ts_and_attachments_load_on_root_and_delegated_children() 
         }),
         chain: None,
         knowledge_scope: None,
+        in_order: false,
+        quiet: false,
+        covers_earlier: false,
     };
     let react_run = db.store.accept_with(react, react_extras).await.unwrap();
     // Claim resumes parent first; finish parent, then claim reaction run.

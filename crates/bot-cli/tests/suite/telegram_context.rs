@@ -72,6 +72,7 @@ async fn answer(store: &Store, snapshot: &Snapshot, reply: &str) -> Assembled {
         snapshot,
         run: &run,
         history: &history,
+        history_cut: false,
         memory: &[],
         now: SystemTime::now(),
     })

@@ -65,6 +65,12 @@ pub struct AcceptExtras {
     pub chain: Option<crate::pass::PassChain>,
     /// Host-authenticated per-request knowledge scope (never populated from request bodies or models).
     pub knowledge_scope: Option<String>,
+    /// Requests of one chat conversation run one at a time, so each sees the reply before it.
+    pub in_order: bool,
+    /// Nobody called the bot in this message, so a `<quiet>` answer posts nothing.
+    pub quiet: bool,
+    /// The payload carries the messages before it, so `quiet` requests still queued in this conversation are dropped.
+    pub covers_earlier: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -210,6 +216,37 @@ pub struct Turn {
     /// When the request was accepted; `None` for agent replies.
     pub at: Option<SystemTime>,
     pub text: String,
+    /// Tool calls behind an agent reply, oldest first; empty for user turns.
+    pub calls: Vec<PastCall>,
+    /// How the request behind an agent reply ended.
+    pub ending: Ending,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Ending {
+    #[default]
+    Replied,
+    /// Failed or was stopped, so nobody saw an answer.
+    Unanswered,
+    /// Still waiting for an approval or a delegated agent.
+    Pending,
+}
+
+/// What became of a tool call made for an earlier reply.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PastOutcome {
+    Done,
+    Denied,
+    /// Started without a confirmed result.
+    Unconfirmed,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PastCall {
+    pub tool: ToolId,
+    pub outcome: PastOutcome,
+    /// Result of a call that changed something; read-only calls keep only their name.
+    pub receipt: Option<String>,
 }
 
 #[derive(Clone, Debug)]

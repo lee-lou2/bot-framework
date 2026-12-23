@@ -7,6 +7,11 @@ use crate::{
 };
 use std::borrow::Cow;
 
+/// Payload key under which the chat gateways put the messages around a request: `[{name?, at?, text, you?}]`.
+pub const SURROUNDINGS: &str = "surroundings";
+/// Set to `true` instead when those messages were wanted but could not be read.
+pub const SURROUNDINGS_MISSING: &str = "surroundings_missing";
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct RequestKey {
     pub profile: ProfileId,

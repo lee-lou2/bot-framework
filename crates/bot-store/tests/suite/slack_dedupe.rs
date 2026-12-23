@@ -41,6 +41,9 @@ async fn take(db: &TestDb, a: Accept, source: Option<SlackSource>) -> RunId {
                 source,
                 chain: None,
                 knowledge_scope: None,
+                in_order: false,
+                quiet: false,
+                covers_earlier: false,
             },
         )
         .await

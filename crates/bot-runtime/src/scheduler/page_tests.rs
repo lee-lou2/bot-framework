@@ -78,9 +78,11 @@ async fn a_replaced_set_pauses_dispatch_only_until_it_is_current_again() {
     assert!(users.advanced.lock().unwrap().is_empty());
     *users.due_error.lock().unwrap() = None;
     let polled = users.clone();
-    until(Box::new(move || !polled.advanced.lock().unwrap().is_empty()))
-        .await
-        .expect("dispatch must resume once the set is current");
+    until(Box::new(move || {
+        !polled.advanced.lock().unwrap().is_empty()
+    }))
+    .await
+    .expect("dispatch must resume once the set is current");
     stop.send(true).unwrap();
     tokio::time::timeout(Duration::from_secs(2), running)
         .await

@@ -218,6 +218,7 @@ fn a_body_that_is_not_a_verified_conversation_is_never_read_as_ordinary_input() 
             snapshot: &snap,
             run: &run,
             history: &[],
+            history_cut: false,
             memory: &[],
             now: now(),
         });
@@ -234,6 +235,7 @@ fn a_body_that_is_not_a_verified_conversation_is_never_read_as_ordinary_input() 
             snapshot: &snap,
             run: &tool_run,
             history: &[],
+            history_cut: false,
             memory: &[],
             now: now(),
         })

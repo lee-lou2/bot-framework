@@ -136,6 +136,7 @@ fn auto_exposure_defers_above_threshold_and_slashes_upfront_schemas() {
         snapshot: &at_snap,
         run: &run,
         history: &[],
+        history_cut: false,
         memory: &[],
         now: SystemTime::UNIX_EPOCH,
     })
@@ -150,6 +151,7 @@ fn auto_exposure_defers_above_threshold_and_slashes_upfront_schemas() {
         snapshot: &large_snap,
         run: &run,
         history: &[],
+        history_cut: false,
         memory: &[],
         now: SystemTime::UNIX_EPOCH,
     })
@@ -173,6 +175,7 @@ fn discovered_tools_activate_deterministically_and_ignore_unlisted_ids() {
         snapshot: &snap,
         run: &run,
         history: &[],
+        history_cut: false,
         memory: &[],
         now: SystemTime::UNIX_EPOCH,
     })

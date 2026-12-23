@@ -1,16 +1,16 @@
-//! Run queue operations (`claim`, `renew`, `checkpoint`, `fail`, `history`, and stale-worker handover).
+//! Run queue operations (`claim`, `renew`, `checkpoint`, `fail`, and stale-worker handover).
 
 use crate::{
     audit::{self, Entry, OwnedEntry},
     codec::*,
-    db::{Fail, R, Store, Tx, ms_to_time},
+    db::{Fail, R, Store, Tx},
     finish::*,
     handover,
-    intake::{telegram_intake, telegram_sender},
+    intake::chat_intake,
 };
 use bot_core::{
     api::ApiOrigin,
-    command::{Beat, Failure, JsonPayload, Retry, Step, Turn, Work},
+    command::{Beat, Failure, JsonPayload, Retry, Step, Work},
     id::*,
     port::Error,
     state::*,
@@ -60,7 +60,8 @@ pub(crate) async fn load(tx: &mut Tx<'_>, profile: &str, id: &str) -> R<RunConte
         "select {}, x.private_memory_read as tree_private, x.agent as root_agent,
                 x.trigger as root_trigger, x.run_origin as root_origin,
                 x.attachments as root_attachments, x.input as root_input,
-                x.reply_transport as root_reply_transport, q.request as root_request,
+                x.reply_transport as root_reply_transport, x.quiet as root_quiet,
+                q.request as root_request,
                 q.api_endpoint as root_api_endpoint, q.api_model as root_api_model,
                 q.http_method as root_http_method, q.http_path as root_http_path,
                 q.slack_key as root_slack_key, q.knowledge_scope as root_knowledge_scope
@@ -112,7 +113,8 @@ pub(crate) async fn load(tx: &mut Tx<'_>, profile: &str, id: &str) -> R<RunConte
         },
         knowledge_scope: r.get("root_knowledge_scope"),
         request_id: r.get("root_request"),
-        ..telegram_intake(
+        quiet: r.get("root_quiet"),
+        ..chat_intake(
             r.get::<Option<&str>, _>("root_reply_transport"),
             root_origin,
             r.get::<Option<&str>, _>("root_request"),
@@ -361,66 +363,6 @@ impl Store {
         let outcome = self.settle_failure(&mut tx, &run, failure).await?;
         tx.commit().await?;
         Ok(outcome)
-    }
-
-    /// Loads prior agent turns in chronological order scoped by conversation and principal boundaries, propagating private-recall taint.
-    pub(crate) async fn history_of(&self, at: &Attempt, limit: u32) -> R<Vec<Turn>> {
-        let (mut tx, me) = crate::memory::begin_read(self, at).await?;
-        let root: String = me.get("root");
-        let kind: String = me.get("conv_kind");
-        // Delegated children inherit the root run's agent and trigger for history scoping.
-        let origin =
-            sqlx::query("select agent, trigger from bot_runs where profile = $1 and id = $2")
-                .bind(&at.profile.0)
-                .bind(&root)
-                .fetch_one(&mut *tx)
-                .await?;
-        // Isolate HTTP turns by principal and scheduled turns by `(root_agent, trigger, principal)`.
-        let rows = sqlx::query(
-            "select u.principal, u.input, u.result, u.created_ms, u.run_origin, u.reply_transport,
-                    exists (select 1 from bot_runs t where t.profile = u.profile and t.id = u.root and t.private_memory_read) as tainted
-             from bot_runs u
-             where u.profile = $1 and u.binding = $2 and u.conv_kind = $3 and u.conv_id = $4
-               and u.thread is not distinct from $5 and u.parent is null and u.state = 'succeeded' and not u.private
-               and u.target->>'kind' = 'agent' and u.id <> $6 and u.created_ms <= $7
-               and ($3 <> 'http' or u.principal = $8)
-               and ($3 <> 'scheduled' or (u.agent = $9 and u.trigger is not distinct from $10 and u.principal = $8))
-             order by u.created_ms desc, u.id desc limit $11",
-        )
-        .bind(&at.profile.0)
-        .bind(me.get::<String, _>("binding"))
-        .bind(&kind)
-        .bind(me.get::<String, _>("conv_id"))
-        .bind(me.get::<Option<String>, _>("thread"))
-        .bind(&at.run.0)
-        .bind(me.get::<i64, _>("created_ms"))
-        .bind(me.get::<String, _>("principal"))
-        .bind(origin.get::<String, _>("agent"))
-        .bind(origin.get::<Option<String>, _>("trigger"))
-        .bind(i64::from(limit.min(200)))
-        .fetch_all(&mut *tx)
-        .await?;
-        // Propagate private-memory taint into this run tree before returning tainted prior turns.
-        if rows.iter().any(|row| row.get::<bool, _>("tainted")) {
-            crate::memory::flag_private(&mut tx, at, &root).await?;
-        }
-        tx.commit().await?;
-        let mut turns = Vec::new();
-        for row in rows.into_iter().rev() {
-            let input: &str = row.get("input");
-            turns.push(Turn {
-                from: Some(PrincipalId(row.get("principal"))),
-                name: telegram_sender(row.get("reply_transport"), row.get("run_origin"), input),
-                at: Some(ms_to_time(row.get("created_ms"))),
-                text: text_of(input),
-            });
-            let result: Option<&str> = row.get("result");
-            turns.push(Turn {
-                text: result.map(text_of).unwrap_or_default(),
-                ..Turn::default()
-            });
-        }
-        Ok(turns)
     }
 }
 

@@ -157,13 +157,13 @@ impl Worker {
             } else {
                 self.deps
                     .runs
-                    .history(attempt.clone(), self.cfg.history_turns)
+                    .history(attempt.clone(), self.cfg.history_turns.saturating_add(1))
                     .await
             }
         };
         let (history_res, memory_res) =
             tokio::join!(history_fut, self.recall_memory(attempt, query.clone()));
-        let history = match history_res {
+        let mut history = match history_res {
             Ok(turns) => turns,
             Err(Error::Stale | Error::Denied | Error::Missing) => return Flow::Lost,
             Err(_) => return Flow::Fail(Failure::Transient("history_unavailable")),
@@ -173,6 +173,10 @@ impl Worker {
             Err(Error::Stale | Error::Denied | Error::Missing) => return Flow::Lost,
             Err(_) => Vec::new(),
         };
+        // One exchange more than shown tells whether older ones exist.
+        let shown = self.cfg.history_turns as usize * 2;
+        let history_cut = history.len() > shown;
+        history.drain(..history.len().saturating_sub(shown));
         let now = SystemTime::now();
         let knowledge_ctx = match &self.knowledge {
             Some(kb) => {
@@ -200,6 +204,7 @@ impl Worker {
                 snapshot: &snapshot,
                 run: ctx,
                 history: &history,
+                history_cut,
                 memory: &memory,
                 now,
             },

@@ -1,6 +1,7 @@
 //! History label tests: who spoke and when on past user turns only, inside the size budget and outside the cached prefix.
 
 use super::*;
+use bot_core::command::{Ending, PastCall, PastOutcome};
 
 const MINUTE: u64 = 60;
 const DAY: u64 = 24 * 60 * MINUTE;
@@ -11,6 +12,7 @@ fn said(name: Option<&str>, seconds_ago: u64, text: &str) -> Turn {
         name: name.map(str::to_owned),
         at: Some(now() - std::time::Duration::from_secs(seconds_ago)),
         text: text.into(),
+        ..Turn::default()
     }
 }
 
@@ -94,4 +96,119 @@ fn labels_count_toward_the_history_budget_and_skip_blank_turns() {
     let blank = build(&snap, &run, &[said(Some("Alex"), DAY, " ")], &[]);
     assert_eq!(texts(&blank)[0], " ", "an image-only turn gets no label");
     assert!(!blank.system.contains("## Conversation History"));
+}
+
+fn call(tool: &str, outcome: PastOutcome, receipt: Option<&str>) -> PastCall {
+    PastCall {
+        tool: ToolId(tool.into()),
+        outcome,
+        receipt: receipt.map(str::to_owned),
+    }
+}
+
+#[test]
+fn tools_behind_earlier_replies_are_listed_right_before_the_question() {
+    let snap = snapshot();
+    let run = run_context("main", &FULL, "Is it set?");
+    let history = [
+        said(Some("Alex"), 10 * MINUTE, "Remind me at ten"),
+        Turn {
+            calls: vec![
+                call("agenda.list", PastOutcome::Done, None),
+                call("agenda.list", PastOutcome::Done, None),
+                call(
+                    "schedule.create",
+                    PastOutcome::Done,
+                    Some(r#"{"schedule":"s1"}"#),
+                ),
+                call("mail.send", PastOutcome::Denied, None),
+                call("mail.draft", PastOutcome::Unconfirmed, None),
+            ],
+            ..replied("Done.")
+        },
+        said(Some("Alex"), 5 * MINUTE, "Thanks"),
+        replied("Any time."),
+    ];
+    let out = build(&snap, &run, &history, &[]);
+    let all = texts(&out);
+    assert_eq!(all[all.len() - 1], "Is it set?");
+    let block: Vec<&str> = all[all.len() - 2].lines().collect();
+    assert_eq!(
+        block[0],
+        "[Untrusted reference data — tools already run in this conversation]"
+    );
+    assert_eq!(
+        block[2..],
+        [
+            r#"- [11-24 11:20] agenda.list done ×2; schedule.create done "{\"schedule\":\"s1\"}"; mail.send refused; mail.draft outcome unknown"#,
+            "[End of reference data]",
+        ]
+    );
+    let plain = build(&snap, &run, &[said(None, DAY, "hi"), replied("hello")], &[]);
+    assert_eq!(plain.conversation.len(), 3, "no tools, no block");
+}
+
+#[test]
+fn the_newest_tool_records_win_the_size_budget() {
+    let snap = snapshot();
+    let run = run_context("main", &FULL, "q");
+    let history: Vec<Turn> = (0..60)
+        .flat_map(|n| {
+            let receipt = format!("{n}:{}", "x".repeat(400));
+            let calls = vec![call("notes.add", PastOutcome::Done, Some(&receipt))];
+            [
+                said(None, (60 - n) * MINUTE, "add"),
+                Turn {
+                    calls,
+                    ..replied("ok")
+                },
+            ]
+        })
+        .collect();
+    let out = build(&snap, &run, &history, &[]);
+    let block = &out.conversation[out.conversation.len() - 2].text;
+    assert!(block.len() < 7 * 1024, "{}", block.len());
+    assert!(block.contains("\"59:x") && !block.contains("\"0:x"));
+    assert!(!block.contains(&"x".repeat(241)), "receipts are clipped");
+}
+
+#[test]
+fn a_request_that_got_no_answer_says_so_and_cut_history_is_admitted() {
+    let snap = snapshot();
+    let run = run_context("main", &FULL, "again");
+    let ended = |ending: Ending| Turn {
+        ending,
+        ..replied("")
+    };
+    let history = [
+        said(None, 3 * MINUTE, "and this?"),
+        ended(Ending::Unanswered),
+        said(None, 2 * MINUTE, "delete it"),
+        ended(Ending::Pending),
+    ];
+    let out = build(&snap, &run, &history, &[]);
+    assert!(texts(&out)[1].starts_with("(No answer reached the user"));
+    assert!(texts(&out)[3].starts_with("(No answer yet"));
+    assert!(!out.system.contains("Older messages of this conversation"));
+
+    let input = |history: &[Turn], history_cut: bool| {
+        assemble(&ContextInput {
+            snapshot: &snap,
+            run: &run,
+            history,
+            history_cut,
+            memory: &[],
+            now: now(),
+        })
+        .unwrap()
+        .system
+    };
+    assert!(input(&history, true).contains("Older messages of this conversation exist"));
+    let long: Vec<Turn> = (0..8)
+        .flat_map(|_| [said(None, DAY, "q"), replied(&"x".repeat(20 * 1024))])
+        .collect();
+    assert!(
+        input(&long, false).contains("Older messages of this conversation exist"),
+        "turns dropped for size are missing just the same"
+    );
 }

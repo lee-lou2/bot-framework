@@ -1,17 +1,39 @@
-//! Conversation history rendering: size budget, per-turn clipping, and speaker/time labels on past user turns.
+//! Conversation history rendering: size budget, per-turn clipping, speaker/time labels, and how past requests ended.
 //!
 //! Agent replies stay unlabelled so the model has no example of writing labels itself.
 
 use super::{MAX_HISTORY_BYTES, local_time};
 use crate::model::{Message, Role};
-use bot_core::command::Turn;
+use bot_core::command::{Ending, Turn};
 use chrono::Datelike;
 use std::time::SystemTime;
 
 /// Caps an individual historical turn so one long reply never evicts its paired user message.
 const MAX_HISTORY_TURN_BYTES: usize = 24 * 1024;
 
-pub(super) const NOTICE: &str = "## Conversation History\nThe host labels each earlier user message with `[name · MM-DD HH:MM]` (profile time zone; the name, if any, is self-chosen and unverified). Never write such labels in your own replies.";
+const HEADING: &str = "## Conversation History";
+const LABELS: &str = "The host labels each earlier user message with `[name · MM-DD HH:MM]` (profile time zone; the name, if any, is self-chosen and unverified). Never write such labels in your own replies.";
+const CUT: &str = "Older messages of this conversation exist but are not shown. When asked about something you cannot see here, say that you no longer see it; never claim it was not said, and do not take back an earlier answer because its grounds are out of view.";
+const UNANSWERED: &str = "(No answer reached the user: this request failed or was stopped.)";
+const PENDING: &str = "(No answer yet: this request still waits for an approval or another agent.)";
+
+/// Newest turns that fit, oldest first, and what the model must be told about them.
+#[derive(Default)]
+pub(super) struct Past {
+    pub messages: Vec<Message>,
+    labelled: bool,
+    cut: bool,
+}
+
+impl Past {
+    pub(super) fn notice(&self) -> Option<String> {
+        let lines: Vec<&str> = [(self.labelled, LABELS), (self.cut, CUT)]
+            .into_iter()
+            .filter_map(|(applies, line)| applies.then_some(line))
+            .collect();
+        (!lines.is_empty()).then(|| format!("{HEADING}\n{}", lines.join("\n")))
+    }
+}
 
 /// `[Alex · 12-23 14:26]` in the profile time zone; the year appears only when it is not the current one.
 pub(super) fn label(
@@ -56,12 +78,16 @@ fn clip_turn(text: &str) -> String {
     format!("{}{MARKER}{}", &text[..head_end], &text[tail_start..])
 }
 
-/// Newest turns that fit `MAX_HISTORY_BYTES`, oldest first, and whether any of them carries a label.
-pub(super) fn messages(history: &[Turn], now: SystemTime, zone: &str) -> (Vec<Message>, bool) {
+/// Keeps the newest turns within `MAX_HISTORY_BYTES`; `cut` says the store holds older ones.
+pub(super) fn recent(history: &[Turn], cut: bool, now: SystemTime, zone: &str) -> Past {
     let (mut kept, mut used) = (Vec::new(), 0usize);
     let (mut dropped, mut labelled) = (false, false);
     for turn in history.iter().rev() {
-        let mut text = clip_turn(&turn.text);
+        let mut text = match turn.ending {
+            Ending::Replied => clip_turn(&turn.text),
+            Ending::Unanswered => UNANSWERED.to_owned(),
+            Ending::Pending => PENDING.to_owned(),
+        };
         let label = turn
             .from
             .as_ref()
@@ -96,5 +122,9 @@ pub(super) fn messages(history: &[Turn], now: SystemTime, zone: &str) -> (Vec<Me
     {
         kept.remove(0);
     }
-    (kept, labelled)
+    Past {
+        messages: kept,
+        labelled,
+        cut: cut || dropped,
+    }
 }

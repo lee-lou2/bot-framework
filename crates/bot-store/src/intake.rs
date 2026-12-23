@@ -1,4 +1,4 @@
-//! Telegram fields read back from accepted request payloads: verified message IDs and the sender's unverified display name.
+//! Chat fields read back from accepted request payloads: Telegram message IDs and unverified display names.
 
 use bot_core::{identity::display_name, state::IntakeMeta};
 use serde_json::Value;
@@ -19,38 +19,35 @@ fn message_id_from_request(request: &str) -> Option<String> {
     positive_decimal_id(msg_id)
 }
 
-/// Payload of a Telegram message request; other bodies are caller-controlled, so their look-alike fields are ignored.
-fn telegram_payload(transport: Option<&str>, origin: &str, input: &str) -> Option<Value> {
-    (transport == Some("telegram") && origin == "message")
+/// Payload of a Slack or Telegram message request, which only the gateway writes; other bodies are
+/// caller-controlled, so their look-alike fields are ignored.
+fn chat_payload(transport: Option<&str>, origin: &str, input: &str) -> Option<Value> {
+    (matches!(transport, Some("slack" | "telegram")) && origin == "message")
         .then(|| serde_json::from_str(input).unwrap_or_default())
 }
 
-fn sender_name(payload: &Value) -> Option<String> {
-    payload["sender_name"].as_str().and_then(display_name)
+fn name(payload: &Value, key: &str) -> Option<String> {
+    payload[key].as_str().and_then(display_name)
 }
 
-/// Unverified display name of whoever sent a past Telegram request.
-pub(crate) fn telegram_sender(
-    transport: Option<&str>,
-    origin: &str,
-    input: &str,
-) -> Option<String> {
-    sender_name(&telegram_payload(transport, origin, input)?)
+/// Unverified display name of whoever sent a past chat request.
+pub(crate) fn chat_sender(transport: Option<&str>, origin: &str, input: &str) -> Option<String> {
+    name(&chat_payload(transport, origin, input)?, "sender_name")
 }
 
-/// `IntakeMeta` holding only the Telegram fields of the root request.
-pub(crate) fn telegram_intake(
+/// `IntakeMeta` holding only the chat fields of the root request.
+pub(crate) fn chat_intake(
     transport: Option<&str>,
     origin: &str,
     request: Option<&str>,
     input: &str,
 ) -> IntakeMeta {
-    let (Some(payload), Some(request)) = (telegram_payload(transport, origin, input), request)
-    else {
+    let (Some(payload), Some(request)) = (chat_payload(transport, origin, input), request) else {
         return IntakeMeta::default();
     };
+    let telegram = transport == Some("telegram");
     let id = |key: &str| {
-        let field = payload.get(key)?;
+        let field = payload.get(key).filter(|_| telegram)?;
         field
             .as_str()
             .and_then(positive_decimal_id)
@@ -59,7 +56,8 @@ pub(crate) fn telegram_intake(
     IntakeMeta {
         message_id: id("message_id").or_else(|| message_id_from_request(request)),
         reply_to_message_id: id("reply_to_message_id"),
-        sender_name: sender_name(&payload),
+        sender_name: name(&payload, "sender_name"),
+        channel_name: name(&payload, "channel_name").filter(|_| !telegram),
         ..IntakeMeta::default()
     }
 }

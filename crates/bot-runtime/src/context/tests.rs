@@ -174,6 +174,7 @@ fn build<'a>(
         snapshot,
         run,
         history,
+        history_cut: false,
         memory,
         now: now(),
     })
@@ -184,9 +185,9 @@ const FULL: [&str; 3] = ["run", "calendar.read", "calendar.delete"];
 
 mod builtin;
 mod chat;
-mod group;
 mod history;
 mod request;
+mod surroundings;
 
 #[test]
 fn system_has_a_fixed_shape_and_the_conversation_ends_with_the_input() {
@@ -438,6 +439,7 @@ fn bad_runs_are_rejected_and_into_request_wires_every_field() {
         snapshot: &snap,
         run: &run,
         history: &[],
+        history_cut: false,
         memory: &[],
         now: now(),
     };
@@ -455,6 +457,7 @@ fn bad_runs_are_rejected_and_into_request_wires_every_field() {
         snapshot: &snap,
         run: &run,
         history: &[],
+        history_cut: false,
         memory: &[],
         now: now(),
     };
@@ -493,6 +496,7 @@ fn static_system_prefix_stays_byte_identical_across_timestamps_and_requests() {
         snapshot: &snap,
         run: &run1,
         history: &[],
+        history_cut: false,
         memory: &[],
         now: UNIX_EPOCH + std::time::Duration::from_secs(1_795_487_400),
     })
@@ -501,6 +505,7 @@ fn static_system_prefix_stays_byte_identical_across_timestamps_and_requests() {
         snapshot: &snap,
         run: &run2,
         history: &[],
+        history_cut: false,
         memory: &[],
         now: UNIX_EPOCH + std::time::Duration::from_secs(1_795_487_460),
     })
@@ -548,6 +553,7 @@ fn current_time_includes_reference_clock_framing_with_and_without_knowledge() {
         snapshot: &snap,
         run: &run,
         history: &[],
+        history_cut: false,
         memory: &[],
         now: now(),
     };

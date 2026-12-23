@@ -1,13 +1,13 @@
 //! Per-adapter host-authenticated request context rendered into the system prompt.
 //!
 //! Only host-verified identifiers from `RunContext` and `Snapshot` enter this section, never
-//! caller-supplied payload text; the one exception is the Telegram sender's display name, which is
-//! cleaned, quoted, and marked unverified. Every value is scrubbed to a single control-free line so
+//! caller-supplied payload text; the exceptions are chat display names, which are cleaned, quoted,
+//! and marked unverified. Every value is scrubbed to a single control-free line so
 //! malformed identifiers or attachment refs cannot forge prompt headings or instructions.
 
 use bot_core::{
     profile::{Adapter, Snapshot},
-    state::{ConversationKind, RunContext},
+    state::{ConversationKind, RunContext, RunOrigin},
 };
 use serde_json::Value;
 
@@ -41,17 +41,38 @@ fn push(lines: &mut Vec<String>, key: &str, value: &str) {
     }
 }
 
-/// Authenticated requester plus their self-chosen name, which must never be mistaken for the identity.
-fn push_telegram_requester(lines: &mut Vec<String>, run: &RunContext) {
-    push(lines, "requester", &run.principal.0);
-    if let Some(name) = &run.intake.sender_name {
+/// A name people pick for themselves or a channel, which must never be mistaken for the identity beside it.
+fn push_name(lines: &mut Vec<String>, key: &str, name: Option<&String>) {
+    if let Some(name) = name {
         let quoted = Value::from(name.as_str());
-        push(
-            lines,
-            "requester_name",
-            &format!("{quoted} (self-chosen, unverified)"),
-        );
+        push(lines, key, &format!("{quoted} (self-chosen, unverified)"));
     }
+}
+
+fn push_chat_requester(lines: &mut Vec<String>, run: &RunContext) {
+    push(lines, "requester", &run.principal.0);
+    push_name(lines, "requester_name", run.intake.sender_name.as_ref());
+}
+
+const SLACK_FORMAT: &str =
+    "Slack Markdown (headings, lists, tables, links, code); write people and channels by name";
+
+/// Tells the model when staying silent is a valid answer; the store drops a final `<quiet>` for these root runs only.
+fn push_silence(lines: &mut Vec<String>, run: &RunContext) {
+    if !run.intake.quiet || run.attempt.run != run.root {
+        return;
+    }
+    let (key, value) = match run.origin {
+        RunOrigin::Message => (
+            "addressed_to_you",
+            "no; people may be talking to each other. Answer only when this message is clearly meant for you or continues what you were doing here. Otherwise reply with exactly <quiet> and nothing is posted",
+        ),
+        _ => (
+            "silence",
+            "when there is nothing worth reporting, reply with exactly <quiet> and nothing is posted",
+        ),
+    };
+    push(lines, key, value);
 }
 
 fn slack_workspace<'a>(snapshot: &'a Snapshot, run: &'a RunContext) -> Option<&'a str> {
@@ -118,7 +139,7 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
                 if let Some(reply_id) = &run.intake.reply_to_message_id {
                     push(&mut lines, "reply_to_message_id", reply_id);
                 }
-                push_telegram_requester(&mut lines, run);
+                push_chat_requester(&mut lines, run);
                 push(
                     &mut lines,
                     "format",
@@ -138,13 +159,15 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
                 } else {
                     push(&mut lines, "channel_id", &run.conversation.id);
                 }
+                push_name(&mut lines, "channel_name", run.intake.channel_name.as_ref());
                 if let Some(thread) = &run.conversation.thread {
                     push(&mut lines, "thread_ts", thread);
                 }
                 if let Some(ts) = &run.intake.message_ts {
                     push(&mut lines, "message_ts", ts);
                 }
-                push(&mut lines, "requester", &run.principal.0);
+                push_chat_requester(&mut lines, run);
+                push(&mut lines, "format", SLACK_FORMAT);
                 push_attachments(&mut lines, &run.work.attachments);
             }
         }
@@ -170,7 +193,7 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
                 if let Some(reply_id) = &run.intake.reply_to_message_id {
                     push(&mut lines, "reply_to_message_id", reply_id);
                 }
-                push_telegram_requester(&mut lines, run);
+                push_chat_requester(&mut lines, run);
                 push(
                     &mut lines,
                     "format",
@@ -191,7 +214,8 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
                 if let Some(ts) = &run.intake.message_ts {
                     push(&mut lines, "message_ts", ts);
                 }
-                push(&mut lines, "requester", &run.principal.0);
+                push_chat_requester(&mut lines, run);
+                push(&mut lines, "format", SLACK_FORMAT);
                 push_attachments(&mut lines, &run.work.attachments);
             }
         }
@@ -240,5 +264,6 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
             push(&mut lines, "requester", &run.principal.0);
         }
     }
+    push_silence(&mut lines, run);
     lines.join("\n")
 }
