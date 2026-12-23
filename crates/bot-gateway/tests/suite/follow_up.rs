@@ -249,3 +249,76 @@ async fn a_stop_word_beside_the_thread_stops_the_request_in_it_and_says_so_there
     let text = notices[0].body["text"].as_str().unwrap();
     assert!(text.starts_with("🛑 Stopped."), "{text}");
 }
+
+/// The same post as Slack sends it for a mention in a channel: `app_mention` and `message`.
+fn twice(ids: [&str; 2], ts: &str, thread: Option<&str>, text: &str) -> [Value; 2] {
+    let mention = match thread {
+        Some(root) => thread_mention_frame(ids[0], "C1", "U1", ts, root, text),
+        None => mention_frame(ids[0], "T1", "C1", "U1", ts, text),
+    };
+    let post = post_frame(ids[1], ("T1", "C1"), "U1", ts, thread, text);
+    [mention, post]
+}
+
+#[tokio::test]
+async fn both_deliveries_of_a_mention_join_the_same_earlier_request() {
+    let rig = thread_rig().await;
+    let half = thread_mention_frame("E1", "C1", "U1", "50.1", "50.0", "<@UBOT> refund rules");
+    rig.slack.push(half).await;
+    assert!(rig.slack.until(|s| s.acks().contains(&"E1".into())).await);
+    let run = rig.store.inner.accepted()[0].run.clone();
+
+    // The first delivery has ended the earlier request but not yet heard so when the second one comes.
+    let cancel = rig.admin.hold_next();
+    let [first, second] = twice(["E2", "E3"], "50.2", Some("50.0"), "<@UBOT> for plan B");
+    rig.slack.push(first).await;
+    settle().await;
+    rig.store.set_progress(&run, RunState::Cancelled);
+    rig.slack.push(second).await;
+    settle().await;
+    cancel.add_permits(1);
+    let acked = |s: &FakeSlack| {
+        ["E2", "E3"]
+            .iter()
+            .all(|id| s.acks().contains(&(*id).into()))
+    };
+    assert!(rig.slack.until(acked).await);
+
+    let last = thread_mention_frame("E4", "C1", "U1", "50.3", "50.0", "<@UBOT> with tax");
+    rig.slack.push(last).await;
+    assert!(rig.slack.until(|s| s.acks().contains(&"E4".into())).await);
+    let accepted = rig.store.inner.accepted();
+    let texts: Vec<Value> = accepted
+        .iter()
+        .map(|item| serde_json::from_str::<Value>(&item.body).unwrap()["text"].clone())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "refund rules",
+            "refund rules\nfor plan B",
+            "refund rules\nfor plan B\nwith tax"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_stop_word_delivered_twice_stops_once_and_is_not_a_request() {
+    let rig = thread_rig().await;
+    let call = mention_frame("E1", "T1", "C1", "U1", "70.1", "<@UBOT> compare the plans");
+    rig.slack.push(call).await;
+    assert!(rig.slack.until(|s| s.acks().contains(&"E1".into())).await);
+    for frame in twice(["E2", "E3"], "71.1", None, "<@UBOT> stop") {
+        rig.slack.push(frame).await;
+    }
+    let acked = |s: &FakeSlack| {
+        ["E2", "E3"]
+            .iter()
+            .all(|id| s.acks().contains(&(*id).into()))
+    };
+    assert!(rig.slack.until(acked).await);
+    settle().await;
+    assert_eq!(rig.store.inner.accepted().len(), 1);
+    assert_eq!(rig.admin.cancels().len(), 1);
+    assert_eq!(rig.slack.calls("chat.postMessage").len(), 1);
+}

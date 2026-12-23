@@ -266,9 +266,11 @@ impl FollowUps {
 
     pub(super) fn remember(&self, note: Note, run: RunId) {
         let mut state = self.state();
-        state
-            .seen
-            .insert((note.speaker.profile.clone(), note.request.clone()));
+        // A repeated delivery does not say what the first one joined.
+        let first = (note.speaker.profile.clone(), note.request.clone());
+        if !state.seen.insert(first) {
+            return;
+        }
         state
             .recent
             .retain(|recent| recent.note.speaker != note.speaker);

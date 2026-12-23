@@ -7,6 +7,7 @@ pub(crate) mod blocks;
 pub mod cards;
 mod channel;
 pub mod creds;
+mod deliveries;
 mod events;
 pub mod frame;
 mod handle;
@@ -59,6 +60,7 @@ pub struct SlackGateway {
     creds: Arc<Credentials>,
     api: SlackApi,
     people: people::People,
+    deliveries: deliveries::Deliveries,
     /// Evidence store for `thread_reply`; when absent, no thread replies are admitted.
     threads: Option<Arc<dyn BotThreads>>,
     ux: Option<Arc<ux::SlackUx>>,
@@ -87,6 +89,7 @@ impl SlackGateway {
             creds,
             api,
             people: people::People::default(),
+            deliveries: deliveries::Deliveries::default(),
             threads: None,
             ux: None,
             shutdown: CancellationToken::new(),

@@ -374,7 +374,11 @@ impl SlackGateway {
         }
         let home = msg.thread_ts.clone().unwrap_or_else(|| msg.ts.clone());
         let is_mention = matches!(pick, Pick::Mention);
+        let _turn = self.deliveries.enter(&request).await;
         if is_stop_phrase(&text, &self.ingress.host().stop_words) {
+            if self.deliveries.has_stopped(&request) {
+                return true;
+            }
             let here = Conversation {
                 kind: ConversationKind::Channel,
                 id: msg.channel.clone(),
@@ -382,7 +386,10 @@ impl SlackGateway {
             };
             match self.try_stop(install, &routes, &here, &msg.user).await {
                 StopWord::Pass => {}
-                StopWord::Handled => return true,
+                StopWord::Handled => {
+                    self.deliveries.note_stop(&request);
+                    return true;
+                }
                 StopWord::Retry => return false,
             }
         }
