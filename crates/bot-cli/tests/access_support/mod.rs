@@ -68,7 +68,9 @@ async fn answer(state: &TelegramState, method: &str, body: Value) -> Value {
         .unwrap()
         .push((method.to_owned(), body.clone()));
     match method {
-        "getMe" => json!({"ok": true, "result": {"id": BOT_ID, "is_bot": true, "username": "ops_bot"}}),
+        "getMe" => {
+            json!({"ok": true, "result": {"id": BOT_ID, "is_bot": true, "username": "ops_bot"}})
+        }
         "getUpdates" => {
             let next = state.updates.lock().unwrap().pop_front();
             match next {
@@ -218,7 +220,11 @@ impl Rig {
             ("BOT_DATABASE_URL", schema.url()),
             (
                 "BOT_SOCKET",
-                dir.path().join("run/gateway.sock").to_str().unwrap().to_owned(),
+                dir.path()
+                    .join("run/gateway.sock")
+                    .to_str()
+                    .unwrap()
+                    .to_owned(),
             ),
         ]
         .map(|(k, v)| (k.to_owned(), v))
@@ -349,7 +355,8 @@ impl Rig {
                 .enumerate()
                 .filter(|(_, body)| {
                     body["chat_id"].as_u64() == Some(chat)
-                        && body["reply_markup"]["inline_keyboard"][0][0]["callback_data"].is_string()
+                        && body["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+                            .is_string()
                 })
                 .nth(skip)
                 .map(|(at, body)| Card {

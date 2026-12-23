@@ -88,6 +88,18 @@ impl Fixture {
         self
     }
 
+    pub fn feature(mut self, id: &str, read: &[&str]) -> Self {
+        self.snapshot.features.insert(
+            id.into(),
+            bot_core::access::Feature {
+                title: id.into(),
+                read: read.iter().map(|s| (*s).to_owned()).collect(),
+                write: Default::default(),
+            },
+        );
+        self
+    }
+
     pub fn member(mut self, identity: &str, roles: &[&str]) -> Self {
         self.snapshot.members.insert(
             PrincipalId(identity.into()),

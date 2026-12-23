@@ -65,6 +65,8 @@ mod slack_context;
 mod slack_events;
 #[path = "suite/slack_evidence_seam.rs"]
 mod slack_evidence_seam;
+#[path = "suite/slack_knocks.rs"]
+mod slack_knocks;
 #[path = "suite/slack_media.rs"]
 mod slack_media;
 #[path = "suite/slack_reactions.rs"]
@@ -81,6 +83,8 @@ mod telegram_ext;
 mod telegram_files;
 #[path = "suite/telegram_group_context.rs"]
 mod telegram_group_context;
+#[path = "suite/telegram_knocks.rs"]
+mod telegram_knocks;
 #[path = "suite/telegram_ux.rs"]
 mod telegram_ux;
 #[path = "suite/token_rejected.rs"]

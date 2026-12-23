@@ -91,7 +91,11 @@ async fn a_person_is_let_in_by_chat_and_every_change_applies_without_a_restart()
         "- access: Calculator=read, Reminders=write"
     );
     let second = rig.request(before + 1).await;
-    assert!(tool_outputs(&second).contains('5'), "{}", tool_outputs(&second));
+    assert!(
+        tool_outputs(&second).contains('5'),
+        "{}",
+        tool_outputs(&second)
+    );
 
     // A revoke from another process stops the next call of a run that is already going.
     let before = rig.requests_so_far();
