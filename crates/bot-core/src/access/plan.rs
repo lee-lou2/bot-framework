@@ -373,12 +373,14 @@ pub fn grant(book: &Book, ask: &Ask) -> Result<Plan, Refusal> {
         },
     };
     let stored = row.and_then(|p| p.name.clone());
-    let name = ask
-        .name
-        .as_deref()
-        .and_then(display_name)
-        .or_else(|| stored.clone())
-        .or_else(|| knock_name(book, &principal).cloned());
+    let given = ask.name.as_deref().and_then(display_name);
+    // A knock names only someone who is not a member; a member keeps the name they have.
+    let name = given.clone().or_else(|| stored.clone()).or_else(|| {
+        member
+            .is_none()
+            .then(|| knock_name(book, &principal).cloned())
+            .flatten()
+    });
 
     let held = held_scopes(&current, &principal);
     let same_levels = ask.features.iter().all(|(id, level)| {
@@ -387,7 +389,7 @@ pub fn grant(book: &Book, ask: &Ask) -> Result<Plan, Refusal> {
             .get(id)
             .is_some_and(|f| f.standing(&held) == level.as_str())
     });
-    let renamed = name.is_some() && name != stored && (row.is_some() || !listed);
+    let renamed = given.is_some() && given != stored;
     if member.is_some() && role.is_none() && !renamed && same_levels {
         return Err(Refusal::Unchanged);
     }

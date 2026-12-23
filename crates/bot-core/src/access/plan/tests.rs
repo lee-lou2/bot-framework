@@ -432,3 +432,40 @@ fn a_card_also_lists_what_changes_without_being_asked_for() {
         Some("read → none")
     );
 }
+
+#[test]
+fn a_profile_member_can_be_named_and_an_old_knock_adds_no_name() {
+    let book = empty();
+    let named = Ask {
+        name: Some("Alex".into()),
+        ..ask("telegram:2")
+    };
+    let plan = grant(&book, &named).unwrap();
+    assert_eq!(
+        plan.card,
+        card(&[
+            ("Person", "telegram:2"),
+            ("Name", "Alex"),
+            ("Change", "names them"),
+        ])
+    );
+    assert_eq!(
+        plan.edit,
+        Edit::Set {
+            person: Some(person(Some("Alex"), None)),
+            levels: BTreeMap::new(),
+        }
+    );
+    round_trips(&book, true, &plan);
+
+    // telegram:2 once knocked, before profile.yaml listed them: the card must not pick that name up.
+    let knocked = self::book(Rows::default(), vec![knock("telegram:2", Some("Old"))]);
+    let plan = grant(
+        &knocked,
+        &with("telegram:2", None, &[("browser", Level::Write)]),
+    )
+    .unwrap();
+    assert_eq!(plan.name, None);
+    assert_eq!(plan.card.get("Name"), None);
+    round_trips(&knocked, true, &plan);
+}
