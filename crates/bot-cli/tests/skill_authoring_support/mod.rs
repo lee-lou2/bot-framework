@@ -31,6 +31,8 @@ pub enum Turn {
         prefix: String,
         args: Value,
     },
+    /// Answers 503, as a model service that is briefly down would.
+    Down,
     Reply(String),
     /// Replies only after `delay`, as a slow model would.
     Slow {
@@ -184,7 +186,14 @@ async fn handle_llm(
         }
         other => other,
     };
+    if matches!(turn, Turn::Down) {
+        let reply =
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        stream.write_all(reply.as_bytes()).await?;
+        return stream.flush().await;
+    }
     let response = match turn {
+        Turn::Down => unreachable!("answered above"),
         Turn::Held { .. } => unreachable!("released above"),
         Turn::CallTool { prefix, args } => {
             let alias = tool_names
