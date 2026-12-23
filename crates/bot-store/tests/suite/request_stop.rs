@@ -244,3 +244,43 @@ async fn stop_means_this_thread_then_the_channel_then_what_others_asked_here() {
     let direct = ConversationKind::Direct;
     assert_eq!(open(OWNER, &direct, None).await, ["direct"]);
 }
+
+#[tokio::test]
+async fn a_bare_stop_means_what_is_going_on_not_an_older_card_with_an_answer_since() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let open = async || -> Vec<String> {
+        let here = Conversation {
+            kind: ConversationKind::Direct,
+            id: "d1".into(),
+            thread: None,
+        };
+        let (profile, owner) = (ProfileId("personal".into()), PrincipalId(OWNER.into()));
+        let found = admin(&db).open_requests(profile, here, owner).await;
+        let found = found.unwrap().into_iter();
+        found.map(|request| request.text).collect()
+    };
+    let card = running(&db, "a", OWNER, "d1", "post the notice").await;
+    begin_call(&db, &card.attempt, "c1").await;
+    calls(&db)
+        .open_approval(open_approval(binding(&card.attempt, "c1", "n1")))
+        .await
+        .unwrap();
+    db.sql(&format!(
+        "update bot_runs set state = 'waiting', wait_kind = 'approval', lease_until_ms = null, lease_owner = null where id = '{}'",
+        card.attempt.run.0
+    ))
+    .await;
+    assert_eq!(open().await, ["post the notice"], "it is the latest thing");
+
+    let scheduled = running(&db, "b", OWNER, "d1", "send the answer at nine").await;
+    assert_eq!(open().await, ["post the notice", "send the answer at nine"]);
+    runs(&db)
+        .finish_with(scheduled.attempt, done("Scheduled."), Default::default())
+        .await
+        .unwrap();
+    assert!(open().await.is_empty(), "\"stop\" may mean the schedule");
+    running(&db, "c", OWNER, "d1", "count them all").await;
+    assert_eq!(open().await, ["count them all"]);
+}

@@ -89,7 +89,8 @@ pub trait RunAdmin: Send + Sync {
         reason: String,
     ) -> Reply<'_, ()>;
     /// What `principal` means by "stop" here: their unfinished requests of this conversation, or when they have none in
-    /// a channel's thread, of that whole channel, or else those of others in this conversation.
+    /// a channel's thread, of that whole channel, or else those of others in this conversation. A request older than an
+    /// answered one of the same person is left out: "stop" may mean what that answer did.
     fn open_requests(
         &self,
         profile: ProfileId,

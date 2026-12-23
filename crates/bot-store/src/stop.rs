@@ -22,7 +22,9 @@ use sqlx::Row;
 /// Characters of a stopped request the receipt shows.
 const STOPPED_PREVIEW_CHARS: usize = 60;
 
-/// See `RunAdmin::open_requests`; `before` leaves out one request and whatever was asked after it.
+/// See `RunAdmin::open_requests`; `before` leaves out one request and whatever was asked after it. Without `before` this
+/// is about a bare stop word, which means the latest thing: once a later request of the same person was answered, only
+/// words can tell which of the two they mean, so the older one is left out.
 async fn open_in(
     tx: &mut Tx<'_>,
     profile: &str,
@@ -31,12 +33,19 @@ async fn open_in(
     before: Option<&(String, i64)>,
 ) -> R<Vec<OpenRequest>> {
     let rows = sqlx::query(
-        "select id, principal, thread, input from bot_runs
-         where profile = $1 and parent is null and not private and not cancel_requested
-           and state in ('ready', 'retry', 'leased', 'waiting')
-           and conv_kind = $2 and conv_id = $3
-           and ($4::text is null or (id <> $4 and created_ms <= $5))
-         order by created_ms, id",
+        "select r.id, r.principal, r.thread, r.input from bot_runs r
+         where r.profile = $1 and r.parent is null and not r.private and not r.cancel_requested
+           and r.state in ('ready', 'retry', 'leased', 'waiting')
+           and r.conv_kind = $2 and r.conv_id = $3
+           and ($4::text is null or (r.id <> $4 and r.created_ms <= $5))
+           and ($4::text is not null
+             or not exists (select 1 from bot_runs later
+                            where later.profile = r.profile and later.binding = r.binding
+                              and later.conv_kind = r.conv_kind and later.conv_id = r.conv_id
+                              and (r.conv_kind = 'direct' or later.thread is not distinct from r.thread)
+                              and later.parent is null and not later.private and later.principal = r.principal
+                              and later.state = 'succeeded' and later.created_ms > r.created_ms))
+         order by r.created_ms, r.id",
     )
     .bind(profile)
     .bind(kind_str(&conversation.kind))
