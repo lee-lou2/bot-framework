@@ -134,7 +134,8 @@ async fn a_child_agents_picture_reaches_the_person() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_chat_schedule_and_a_wake_deliver_their_pictures() {
     let mut rig = rig!();
-    let at = (chrono::Utc::now() + chrono::Duration::seconds(4))
+    // Far enough ahead that a slow machine still creates it in the future.
+    let at = (chrono::Utc::now() + chrono::Duration::seconds(15))
         .format("%Y-%m-%dT%H:%M:%SZ")
         .to_string();
     rig.llm.push([
@@ -147,6 +148,10 @@ async fn a_chat_schedule_and_a_wake_deliver_their_pictures() {
         say("Your scheduled page."),
     ]);
     rig.say("do it in a moment");
+    rig.until("the schedule was never created", |r| {
+        r.count("select count(*) from {s}.bot_user_schedules") == 1
+    })
+    .await;
     rig.until("the scheduled picture never arrived", |r| {
         r.tg.posts().iter().any(|c| c.shot().is_some())
     })
@@ -165,7 +170,7 @@ async fn a_chat_schedule_and_a_wake_deliver_their_pictures() {
     );
 
     rig.llm.push([
-        call("capture_later", json!({"seconds": 2})),
+        call("capture_later", json!({"seconds": 6})),
         say("I will look again."),
         take("wake", 1),
         say("Looked again."),

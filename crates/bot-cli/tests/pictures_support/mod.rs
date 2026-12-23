@@ -201,9 +201,10 @@ impl Rig {
             telegram_base: Some(tg.base.clone()),
             upstream: None,
             store_config: Some(bot_store::Config {
-                // Retried deliveries come back quickly enough to watch.
-                backoff_base: Duration::from_millis(200),
-                backoff_cap: Duration::from_millis(400),
+                // Retried deliveries come back quickly enough to watch, but a run that hits a busy machine
+                // (sandbox start-up) still spreads its attempts over a while.
+                backoff_base: Duration::from_millis(500),
+                backoff_cap: Duration::from_secs(5),
                 ..bot_store::Config::default()
             }),
         };
@@ -243,14 +244,43 @@ impl Rig {
     }
 
     pub async fn until(&mut self, what: &str, mut ready: impl FnMut(&Self) -> bool) {
-        for _ in 0..600 {
+        // Generous: several bots share this machine with other builds.
+        for _ in 0..1200 {
             if ready(self) {
                 return;
             }
             self.check_running().await;
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        panic!("{what}");
+        panic!("{what}\n{}", self.dump());
+    }
+
+    /// What the store and Telegram saw, for a failure that needs explaining.
+    fn dump(&self) -> String {
+        let one = |sql: &str| self.schema.query(sql);
+        format!(
+            "runs: {}\nschedules: {}\ncalls: {}\noutbox: {}\naudit: {}\ntelegram: {:?}",
+            one(
+                "select string_agg(agent || ' ' || conv_kind || ' ' || state || ' ' || coalesce(error, '-') || ' attempts=' || attempts, '; ' order by created_ms) from {s}.bot_runs"
+            ),
+            one(
+                "select string_agg(state || ' next=' || coalesce(next_ms::text, '-') || ' now=' || {s}.bot_now_ms() || ' ' || coalesce(close_reason, '-'), '; ') from {s}.bot_user_schedules"
+            ),
+            one(
+                "select string_agg(tool || ' ' || state || ' ' || coalesce(reason, '-'), '; ') from {s}.bot_calls"
+            ),
+            one(
+                "select string_agg(state || ' ' || coalesce(reason, '-'), '; ') from {s}.bot_outbox"
+            ),
+            one(
+                "select string_agg(action || ':' || verdict, '; ' order by seq) from {s}.bot_audit where action like 'run.%' or action like 'call%' or action like 'schedule%'"
+            ),
+            self.tg
+                .posts()
+                .iter()
+                .map(|c| (c.method.clone(), c.text(), c.shot()))
+                .collect::<Vec<_>>(),
+        )
     }
 
     pub fn count(&self, sql: &str) -> u64 {
@@ -270,6 +300,8 @@ impl Rig {
         })
         .await;
         tokio::time::sleep(Duration::from_millis(300)).await;
+        let dead = self.count("select count(*) from {s}.bot_runs where state = 'dead'");
+        assert_eq!(dead, 0, "a run died\n{}", self.dump());
     }
 
     pub fn held_pictures(&self) -> u64 {
