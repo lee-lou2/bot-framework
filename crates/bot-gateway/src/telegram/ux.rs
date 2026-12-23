@@ -1,7 +1,7 @@
-//! Telegram progress feedback (eyes reaction, typing heartbeat) and bounded reply-target tracking.
+//! Telegram progress feedback (eyes reaction, typing heartbeat, failure notice) and bounded reply-target tracking.
 //!
-//! All reaction and chat-action calls are strictly best-effort and never block intake or reply delivery.
-use super::creds::Credentials;
+//! All feedback calls are strictly best-effort and never block intake or reply delivery.
+use super::{api::Raw, creds::Credentials, send::Target};
 use bot_core::{
     id::{ProfileId, RunId},
     port::RunStore,
@@ -18,6 +18,12 @@ use tokio_util::sync::CancellationToken;
 /// Verified emojis from Telegram Bot API `ReactionTypeEmoji`.
 pub(crate) const EYES: &str = "👀";
 pub(crate) const DONE: &str = "👍";
+
+/// Default copy when a run dies; `telegram.bots.<alias>.failure_notice` replaces it.
+const FAILURE_NOTICE: &str = "Sorry, I couldn't finish that request. Please try again.";
+const NOTICE_ATTEMPTS: usize = 3;
+const NOTICE_RETRY: Duration = Duration::from_millis(250);
+const MAX_NOTICE_WAIT: Duration = Duration::from_secs(60);
 
 const POLL_EVERY: Duration = Duration::from_secs(1);
 const TYPING_EVERY: Duration = Duration::from_secs(4);
@@ -153,6 +159,10 @@ impl TelegramUx {
                 RunState::Succeeded | RunState::Dead | RunState::Cancelled
             )
         {
+            // Too late for progress feedback, but a run that died this fast has told the user nothing yet.
+            if progress.state == RunState::Dead {
+                self.send_failure_notice(&info, &stop).await;
+            }
             return;
         }
         self.set_reaction(&info, Some(EYES)).await;
@@ -200,9 +210,42 @@ impl TelegramUx {
 
         match final_state {
             Some(RunState::Succeeded) => self.set_reaction(&info, Some(DONE)).await,
-            Some(RunState::Dead | RunState::Cancelled) => self.set_reaction(&info, None).await,
+            Some(RunState::Dead) => {
+                self.set_reaction(&info, None).await;
+                self.send_failure_notice(&info, &stop).await;
+            }
+            Some(RunState::Cancelled) => self.set_reaction(&info, None).await,
             None | Some(_) => {}
         }
+    }
+
+    /// Tells the requester that their run died, retrying only refusals Telegram confirms were not delivered.
+    async fn send_failure_notice(&self, info: &TrackedRun, stop: &CancellationToken) {
+        let bot = self.creds.host().telegram.bots.get(&info.alias);
+        let text = bot.and_then(|bot| bot.failure_notice.as_deref());
+        let body = Target {
+            chat_id: info.chat_id,
+            thread_id: info.thread_id,
+            reply_to_message_id: (info.chat_id < 0).then_some(info.message_id),
+        }
+        .text_body(text.unwrap_or(FAILURE_NOTICE), true);
+        for _ in 0..NOTICE_ATTEMPTS {
+            let raw = match self.creds.bot_token(&info.profile, &info.alias).await {
+                Some(token) => self.creds.call_json("sendMessage", &token, &body).await,
+                None => Raw::BeforeWrite,
+            };
+            let pause = match raw {
+                Raw::BeforeWrite | Raw::TokenRejected => NOTICE_RETRY,
+                Raw::RateLimited(wait) => wait.min(MAX_NOTICE_WAIT),
+                Raw::Error(_, _) => break,
+                Raw::Ok(_) | Raw::Unknown | Raw::Conflict => return,
+            };
+            tokio::select! {
+                _ = stop.cancelled() => return,
+                _ = tokio::time::sleep(pause) => {}
+            }
+        }
+        tracing::warn!(profile = %info.profile.0, run = %info.run.0, "failed to deliver Telegram failure notice");
     }
 
     async fn set_reaction(&self, info: &TrackedRun, emoji: Option<&str>) {

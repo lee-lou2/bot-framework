@@ -192,3 +192,27 @@ fn slack_dm_sent_notice_validates_single_line_text_within_limit() {
         assert!(rejects(bad).contains("slack.note_prefix"), "{bad}");
     }
 }
+
+#[test]
+fn telegram_failure_notice_validates_single_line_text_within_limit() {
+    let bot = |notice: &str| {
+        format!(
+            r#"{{"telegram":{{"bots":{{"ops":{{"bot_id":1,"bot_token":"tg-tok","failure_notice":"{notice}"}}}}}}}}"#
+        )
+    };
+    let longest = "가".repeat(300);
+    for ok in ["Please try again.", &longest] {
+        let host = HostConfig::from_json(&bot(ok)).unwrap();
+        assert_eq!(
+            host.telegram.bots["ops"].failure_notice.as_deref(),
+            Some(ok)
+        );
+    }
+    for bad in ["", "   ", r"line1\nline2", &"a".repeat(301)] {
+        let message = rejects(&bot(bad));
+        assert!(
+            message.contains("telegram.bots.ops.failure_notice") && message.contains("300 chars"),
+            "{bad} -> {message}"
+        );
+    }
+}

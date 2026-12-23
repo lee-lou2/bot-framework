@@ -103,6 +103,8 @@ pub struct TelegramBot {
     /// Explicit opt-in enabling group/supergroup mention and reply bindings (`groups: true`) for this bot.
     #[serde(default)]
     pub groups: bool,
+    /// Optional single-line copy replacing the default notice sent when a run started by a message dies.
+    pub failure_notice: Option<String>,
 }
 
 /// Deserialized by `host/openai.rs`, splitting `endpoints` by `kind` into `endpoints` (webhook) and `openai`.
@@ -178,6 +180,19 @@ fn secret(path: &str, name: &str) -> Result<(), HostError> {
             "secret name must be lowercase kebab-case within 63 chars",
         )
     })
+}
+
+/// Validates operator-authored one-line copy shown in chat.
+fn single_line(path: &str, text: &str, max: usize) -> Result<(), HostError> {
+    if text.trim().is_empty() || text.chars().count() > max || text.chars().any(char::is_control) {
+        return Err(bad(
+            path,
+            &format!(
+                "must be a non-empty single-line string of at most {max} chars without control characters"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 impl HostConfig {
@@ -262,15 +277,8 @@ impl HostConfig {
                 }
             }
         }
-        if let Some(notice) = &self.slack.dm_sent_notice
-            && (notice.trim().is_empty()
-                || notice.chars().count() > 200
-                || notice.chars().any(char::is_control))
-        {
-            return Err(bad(
-                "slack.dm_sent_notice",
-                "must be a non-empty single-line string of at most 200 chars without control characters",
-            ));
+        if let Some(notice) = &self.slack.dm_sent_notice {
+            single_line("slack.dm_sent_notice", notice, 200)?;
         }
         if let Some(prefix) = &self.slack.note_prefix {
             let first = prefix.chars().next();
@@ -305,6 +313,9 @@ impl HostConfig {
                 ));
             }
             secret(&format!("{path}.bot_token"), &bot.bot_token)?;
+            if let Some(notice) = &bot.failure_notice {
+                single_line(&format!("{path}.failure_notice"), notice, 300)?;
+            }
         }
         if let Some(url) = &self.admin_url
             && (!(url.starts_with("https://") || url.starts_with("http://"))

@@ -39,10 +39,31 @@ pub(crate) enum CardPost {
 }
 
 #[derive(Clone, Copy)]
-struct Target {
-    chat_id: i64,
-    thread_id: Option<u64>,
-    reply_to_message_id: Option<u64>,
+pub(super) struct Target {
+    pub chat_id: i64,
+    pub thread_id: Option<u64>,
+    pub reply_to_message_id: Option<u64>,
+}
+
+impl Target {
+    /// Plain-text `sendMessage` body routed to the chat and forum topic.
+    pub(super) fn text_body(self, text: &str, attach_reply: bool) -> Value {
+        let mut body = json!({
+            "chat_id": self.chat_id,
+            "text": text,
+            "link_preview_options": {"is_disabled": true},
+        });
+        if let Some(thread_id) = self.thread_id {
+            body["message_thread_id"] = json!(thread_id);
+        }
+        if attach_reply && let Some(message_id) = self.reply_to_message_id {
+            body["reply_parameters"] = json!({
+                "message_id": message_id,
+                "allow_sending_without_reply": true,
+            });
+        }
+        body
+    }
 }
 
 pub struct TelegramSender {
@@ -74,18 +95,6 @@ impl TelegramSender {
         }
     }
 
-    fn apply_routing(payload: &mut Value, target: Target, attach_reply: bool) {
-        if let Some(thread_id) = target.thread_id {
-            payload["message_thread_id"] = json!(thread_id);
-        }
-        if attach_reply && let Some(message_id) = target.reply_to_message_id {
-            payload["reply_parameters"] = json!({
-                "message_id": message_id,
-                "allow_sending_without_reply": true,
-            });
-        }
-    }
-
     async fn post_text_chunks(&self, token: &str, target: Target, text: &str) -> Delivery {
         let cleaned = plain_text(text);
         let chunks = split_plain(&cleaned, MAX_UTF16_UNITS);
@@ -94,12 +103,7 @@ impl TelegramSender {
         }
         let mut last_receipt = None;
         for (idx, chunk) in chunks.iter().enumerate() {
-            let mut body = json!({
-                "chat_id": target.chat_id,
-                "text": chunk,
-                "link_preview_options": {"is_disabled": true},
-            });
-            Self::apply_routing(&mut body, target, idx == 0);
+            let body = target.text_body(chunk, idx == 0);
             let raw = self.creds.call_json("sendMessage", token, &body).await;
             match classify_delivery(raw, target.chat_id, idx > 0) {
                 Step::Sent(receipt) => last_receipt = Some(receipt),

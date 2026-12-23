@@ -33,14 +33,20 @@ use tokio_util::sync::CancellationToken;
 pub struct UxStore {
     pub inner: Arc<MemoryStore>,
     progress: Mutex<HashMap<RunId, RunProgress>>,
+    accepted_as: Mutex<Option<RunState>>,
 }
 
 impl UxStore {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             inner: MemoryStore::new(),
-            progress: Mutex::new(HashMap::new()),
+            ..Self::default()
         })
+    }
+
+    /// Reports newly accepted runs in this state from their first poll (`Leased` otherwise).
+    pub fn accept_as(&self, state: RunState) {
+        *self.accepted_as.lock().unwrap() = Some(state);
     }
 
     pub fn set_progress(&self, run: &RunId, state: RunState) {
@@ -78,7 +84,8 @@ impl RunStore for UxStore {
         let fut = self.inner.accept_with(command, extras);
         Box::pin(async move {
             let run = fut.await?;
-            self.set_progress(&run, RunState::Leased);
+            let state = *self.accepted_as.lock().unwrap();
+            self.set_progress(&run, state.unwrap_or(RunState::Leased));
             Ok(run)
         })
     }
