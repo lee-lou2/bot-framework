@@ -36,6 +36,8 @@ pub enum Command {
     Mcp(McpArgs),
     /// Manage host-encrypted OAuth, service-account, and opt-in CLI subscription credentials
     Auth(AuthArgs),
+    /// Read or change database-kept access of a profile that declares `features`
+    Access(AccessArgs),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
@@ -141,6 +143,49 @@ pub enum McpAction {
     Sync {
         /// Skill directory under BOT_PROFILES (e.g. `<profile>/skills/<name>`)
         dir: std::path::PathBuf,
+    },
+}
+
+#[derive(Args)]
+pub struct AccessArgs {
+    #[command(subcommand)]
+    pub action: AccessAction,
+}
+
+#[derive(Subcommand)]
+pub enum AccessAction {
+    /// List features, people with their level per feature, and who messaged the bot without access
+    List {
+        #[arg(long)]
+        profile: String,
+    },
+    /// Add a person, change their role, or set feature levels
+    Grant {
+        #[arg(long)]
+        profile: String,
+        /// Principal (`telegram:123`, `slack:<workspace>/U…`) or an exact known name
+        #[arg(long)]
+        person: String,
+        /// Display name to remember for the person
+        #[arg(long)]
+        name: Option<String>,
+        /// Role from profile.yaml (needed for a new person unless only one can be given)
+        #[arg(long)]
+        role: Option<String>,
+        /// Feature level as `<feature>=read|write`, repeatable
+        #[arg(long = "feature")]
+        features: Vec<String>,
+    },
+    /// Lower feature levels; without `--feature`, remove an added person or block a profile person
+    Revoke {
+        #[arg(long)]
+        profile: String,
+        /// Principal or an exact known name
+        #[arg(long)]
+        person: String,
+        /// Feature level as `<feature>=none|read`, repeatable
+        #[arg(long = "feature")]
+        features: Vec<String>,
     },
 }
 
