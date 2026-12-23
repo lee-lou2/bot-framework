@@ -3,7 +3,7 @@ use crate::support::telegram::{
     COLLEAGUE_ID, FakeTelegram, GROUP_ID, TelegramRig, USER_ID, dm_message, group_message,
 };
 use axum::http::StatusCode;
-use bot_core::{id::RunId, port::Error, state::RunState};
+use bot_core::{id::RunId, intake::Replies, port::Error, state::RunState};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -95,6 +95,35 @@ async fn finished_and_cancelled_runs_send_no_failure_notice() {
     );
     settle().await;
     assert!(rig.tg.calls("sendMessage").is_empty());
+}
+
+#[tokio::test]
+async fn a_run_is_marked_done_only_when_its_answer_arrived() {
+    let mut rig = TelegramRig::start(json!({})).await;
+    rig.receive(vec![dm_message(10, "one"), dm_message(11, "two")])
+        .await;
+    let runs = watched(&rig).await;
+    for run in &runs {
+        rig.store.set_progress(run, RunState::Succeeded);
+        rig.store.set_replies(run, Replies::Sending);
+    }
+    settle().await;
+    assert_eq!(rig.tg.bodies("setMessageReaction").len(), 2, "only 👀");
+    rig.store.set_replies(&runs[0], Replies::Settled);
+    rig.store.set_replies(&runs[1], Replies::Lost);
+    assert!(rig.tg.until(|tg| !tg.calls("sendMessage").is_empty()).await);
+    settle().await;
+    let reactions = rig.tg.bodies("setMessageReaction");
+    let last = |id: u64| {
+        let mut mine = reactions.iter().filter(|body| body["message_id"] == id);
+        mine.next_back().unwrap()["reaction"].clone()
+    };
+    assert_eq!(last(10), json!([{"type": "emoji", "emoji": "👍"}]));
+    assert_eq!(last(11), json!([]));
+    assert_eq!(
+        texts(&rig),
+        ["My answer may not have been posted. Please ask again if you can't see it."]
+    );
 }
 
 #[tokio::test]

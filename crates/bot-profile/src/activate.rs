@@ -61,6 +61,22 @@ fn http_endpoint(host: &HostCatalog, endpoint: &str, openai: bool, at: &str, iss
     }
 }
 
+/// A local tool reaches services of this machine only through a name mapped in host `private_egress`.
+fn local_egress(id: &str, tool: &bot_core::profile::Tool, file: &str, issues: &mut Issues) {
+    for entry in &tool.egress {
+        let host = entry
+            .rsplit_once(':')
+            .map_or(entry.as_str(), |(host, _)| host);
+        if bot_core::profile::names_this_machine(host) {
+            issues.error(
+                "local-egress",
+                file,
+                format!("{id}: `{entry}` is this machine; declare a name and map it in host `private_egress`"),
+            );
+        }
+    }
+}
+
 fn remote_tool(
     host: &HostCatalog,
     profile: &str,
@@ -323,6 +339,8 @@ pub fn check_host(snap: &Snapshot, host: &HostCatalog, issues: &mut Issues) {
             }
             if let Some(target) = host.remote_servers.get(&tool.server) {
                 remote_tool(host, profile, id.0.as_str(), tool, target, &file, issues);
+            } else {
+                local_egress(id.0.as_str(), tool, &file, issues);
             }
             timeout_cap(host, id.0.as_str(), tool, &file, issues);
             let kept = host.effective_egress(profile, &tool.egress);

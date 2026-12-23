@@ -6,7 +6,8 @@ use crate::{
 use bot_core::{identity::display_name, media::MAX_IMAGE_BYTES};
 use serde_json::Value;
 
-const MAX_QUOTE_CHARS: usize = 1200;
+/// A whole Telegram message, so an answer to a long card keeps the end of it.
+const MAX_QUOTE_CHARS: usize = 4_096;
 const MAX_FILE_ID_LEN: usize = 200;
 
 /// Extracts a positive integer ID from a Telegram JSON field.

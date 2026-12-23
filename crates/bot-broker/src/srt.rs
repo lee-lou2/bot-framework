@@ -113,7 +113,9 @@ pub fn settings(spec: &SandboxSpec, work: &Path, install: &Path, cfg: &SrtConfig
     let paths = |items: &[&Path]| -> Vec<String> {
         items.iter().map(|p| p.display().to_string()).collect()
     };
-    let mut deny_read: Vec<&Path> = cfg.deny_read.iter().map(PathBuf::as_path).collect();
+    // `srt` cannot hide a missing file on Linux, so existence is checked for every call.
+    let present = cfg.deny_read.iter().filter(|path| path.exists());
+    let mut deny_read: Vec<&Path> = present.map(PathBuf::as_path).collect();
     deny_read.push(&cfg.work_root);
     // Block srt's default shared `/tmp/claude` directory from both reads and writes across calls.
     let shared_tmp = [Path::new("/tmp/claude"), Path::new("/private/tmp/claude")];

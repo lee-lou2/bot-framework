@@ -13,6 +13,12 @@ pub enum RunState {
     Cancelled,
 }
 
+impl RunState {
+    pub fn is_final(self) -> bool {
+        matches!(self, Self::Succeeded | Self::Dead | Self::Cancelled)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EffectState {
     Started,

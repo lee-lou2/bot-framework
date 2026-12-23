@@ -2,10 +2,13 @@
 //!
 //! All feedback calls are strictly best-effort and never block intake or reply delivery.
 use super::{api::Raw, creds::Credentials, send::Target};
-use crate::stop::{NOT_YOURS, can_stop};
+use crate::{
+    slack::ux::LOST_NOTICE,
+    stop::{NOT_YOURS, can_stop},
+};
 use bot_core::{
     id::{PrincipalId, ProfileId, RunId},
-    intake::RunProgress,
+    intake::{Replies, RunProgress},
     port::{Error, RunAdmin, RunStore},
     profile::Snapshot,
     state::RunState,
@@ -97,13 +100,6 @@ impl SeenRuns {
         }
         true
     }
-}
-
-fn finished(state: RunState) -> bool {
-    matches!(
-        state,
-        RunState::Succeeded | RunState::Dead | RunState::Cancelled
-    )
 }
 
 /// Bounded in-memory map from accepted `RunId` to triggering Telegram `message_id` for group `reply_parameters`.
@@ -235,7 +231,7 @@ impl TelegramUx {
         let mut running = Vec::new();
         for run in tracked {
             match self.state(&run).await {
-                Ok(Some(state)) if !finished(state) => running.push(run),
+                Ok(Some(state)) if !state.is_final() => running.push(run),
                 Err(Error::Unavailable) => return StopWord::Retry,
                 Ok(_) | Err(_) => {}
             }
@@ -282,11 +278,13 @@ impl TelegramUx {
         StopWord::Handled
     }
 
+    async fn progress(&self, run: &TrackedRun) -> Result<Option<RunProgress>, Error> {
+        let profile = run.origin.profile.clone();
+        self.runs.progress(profile, run.run.clone()).await
+    }
+
     async fn state(&self, run: &TrackedRun) -> Result<Option<RunState>, Error> {
-        let progress = self
-            .runs
-            .progress(run.origin.profile.clone(), run.run.clone());
-        Ok(progress.await?.map(|progress| progress.state))
+        Ok(self.progress(run).await?.map(|progress| progress.state))
     }
 
     /// Posts one line next to `origin`; best-effort.
@@ -298,12 +296,13 @@ impl TelegramUx {
     }
 
     async fn watch_run(self: Arc<Self>, info: TrackedRun, stop: CancellationToken) {
-        if let Ok(Some(state)) = self.state(&info).await
-            && finished(state)
+        let first = self.progress(&info).await;
+        if let Ok(Some(progress)) = first
+            && progress.is_over()
         {
             self.forget(&info.run);
             // Too late for progress feedback, but a run that died this fast has told the user nothing yet.
-            if state == RunState::Dead {
+            if progress.state == RunState::Dead {
                 self.send_failure_notice(&info, &stop).await;
             }
             return;
@@ -313,6 +312,7 @@ impl TelegramUx {
         let deadline = tokio::time::Instant::now() + self.watch_limit;
         let mut last_typing: Option<Instant> = None;
         let mut final_state: Option<RunState> = None;
+        let mut lost = false;
         let mut first = true;
 
         while tokio::time::Instant::now() < deadline {
@@ -331,13 +331,14 @@ impl TelegramUx {
             let progress = tokio::select! {
                 _ = stop.cancelled() => break,
                 _ = tokio::time::sleep_until(deadline) => break,
-                res = self.runs.progress(info.origin.profile.clone(), info.run.clone()) => res,
+                res = self.progress(&info) => res,
             };
             let Ok(Some(progress)) = progress else {
                 continue;
             };
-            if finished(progress.state) {
+            if progress.is_over() {
                 final_state = Some(progress.state);
+                lost = progress.replies == Replies::Lost;
                 self.forget(&info.run);
                 break;
             }
@@ -350,6 +351,11 @@ impl TelegramUx {
         }
 
         match final_state {
+            Some(RunState::Succeeded) if lost => {
+                self.set_reaction(&info.origin, None).await;
+                self.say(&info.origin, self.creds.host().copy.say(LOST_NOTICE))
+                    .await;
+            }
             Some(RunState::Succeeded) => self.set_reaction(&info.origin, Some(DONE)).await,
             Some(RunState::Dead) => {
                 self.set_reaction(&info.origin, None).await;

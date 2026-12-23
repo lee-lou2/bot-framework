@@ -8,7 +8,7 @@ use crate::{
 use bot_core::{
     command::{Accept, AcceptExtras, HttpRoute},
     id::*,
-    intake::{PushTransportId, RequestKey, RequestState},
+    intake::{PushTransportId, Replies, RequestKey, RequestState},
     port::Error,
     profile::ResponseMode,
     state::{ConversationKind, RunOrigin},
@@ -326,12 +326,7 @@ impl Store {
         };
         let state = state_from(&text(root, "state"))?;
         let cancel_requested: bool = root.get("cancel_requested");
-        let terminal = matches!(
-            state,
-            bot_core::state::RunState::Succeeded
-                | bot_core::state::RunState::Dead
-                | bot_core::state::RunState::Cancelled
-        );
+        let terminal = state.is_final();
         let mut active_agent = None;
         let mut active_tool = None;
         let mut waiting_approval =
@@ -372,6 +367,23 @@ impl Store {
                 }
             }
         }
+        let mut replies = Replies::Settled;
+        if terminal {
+            let outbox = sqlx::query(
+                "select coalesce(bool_or(state in ('pending', 'sending')), false) as sending,
+                        coalesce(bool_or(state in ('rejected', 'held')), false) as lost
+                 from bot_outbox where profile = $1 and run = $2",
+            )
+            .bind(&profile.0)
+            .bind(&run.0)
+            .fetch_one(&mut *tx)
+            .await?;
+            if outbox.get("sending") {
+                replies = Replies::Sending;
+            } else if outbox.get("lost") {
+                replies = Replies::Lost;
+            }
+        }
         tx.rollback().await?;
         Ok(Some(bot_core::intake::RunProgress {
             state,
@@ -379,6 +391,7 @@ impl Store {
             active_agent,
             active_tool,
             waiting_approval,
+            replies,
         }))
     }
 }

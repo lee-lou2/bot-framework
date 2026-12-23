@@ -28,6 +28,17 @@ pub struct RequestState {
     pub http: Option<HttpRoute>,
 }
 
+/// What became of the replies of a run.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Replies {
+    /// Every reply arrived, or there is none.
+    #[default]
+    Settled,
+    Sending,
+    /// The chat refused a reply, or it is unknown whether one arrived.
+    Lost,
+}
+
 /// Non-sensitive summary of an active run tree for Slack progress and stop cards (no bodies, args, or results).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunProgress {
@@ -37,6 +48,14 @@ pub struct RunProgress {
     pub active_agent: Option<String>,
     pub active_tool: Option<String>,
     pub waiting_approval: bool,
+    pub replies: Replies,
+}
+
+impl RunProgress {
+    /// The run reached its end and its replies are no longer on their way.
+    pub fn is_over(&self) -> bool {
+        self.state.is_final() && self.replies != Replies::Sending
+    }
 }
 
 /// Private DM call mapped directly to a tool; the private ledger never persists raw input.

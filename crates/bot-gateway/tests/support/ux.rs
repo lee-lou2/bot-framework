@@ -5,7 +5,7 @@ use bot_core::{
         Accept, AcceptExtras, Beat, Completion, Failure, Finish, Retry, RunOutcome, Step, Turn,
     },
     id::{Attempt, PrincipalId, ProfileId, RunId},
-    intake::{RequestKey, RequestState, RunProgress},
+    intake::{Replies, RequestKey, RequestState, RunProgress},
     port::{Error, Reply, RunAdmin, RunStore},
     state::{RunContext, RunState},
 };
@@ -68,8 +68,15 @@ impl UxStore {
                 active_agent: active_agent.map(str::to_owned),
                 active_tool: active_tool.map(str::to_owned),
                 waiting_approval: false,
+                replies: Replies::Settled,
             },
         );
+    }
+
+    pub fn set_replies(&self, run: &RunId, replies: Replies) {
+        if let Some(entry) = self.progress.lock().unwrap().get_mut(run) {
+            entry.replies = replies;
+        }
     }
 
     pub fn set_waiting_approval(&self, run: &RunId, waiting_approval: bool) {

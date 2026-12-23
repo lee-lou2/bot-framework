@@ -49,7 +49,7 @@ fn on_path(name: &str, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
         .find(|candidate| candidate.is_absolute() && candidate.is_file())
 }
 
-/// Host paths blocked from sandboxed tool reads (only existing absolute paths are included).
+/// Host paths blocked from sandboxed tool reads, including files that appear later such as the admin token.
 fn denied(settings: &Settings, base: &Path) -> Vec<PathBuf> {
     let mut paths = vec![base.to_owned()];
     paths.extend(std::env::var_os("HOME").map(PathBuf::from));
@@ -58,7 +58,7 @@ fn denied(settings: &Settings, base: &Path) -> Vec<PathBuf> {
     paths.extend(settings.secrets.protected_paths());
     paths.extend(settings.socket.as_deref().map(PathBuf::from));
     paths.extend(settings.admin_token_file.clone());
-    paths.retain(|path| path.is_absolute() && path.exists());
+    paths.retain(|path| path.is_absolute());
     paths.sort();
     paths.dedup();
     paths
@@ -371,22 +371,22 @@ mod tests {
     use bot_gateway::testing::ports::MemoryActive;
 
     #[test]
-    fn the_work_root_defaults_next_to_the_install_base_and_denied_paths_exist_only() {
+    fn the_work_root_defaults_next_to_the_install_base_and_later_files_are_denied_too() {
         assert_eq!(
             default_work(Path::new("/home/me/.local/state/bot/installs")),
             PathBuf::from("/home/me/.local/state/bot/work")
         );
         let dir = tempfile::tempdir().unwrap();
+        let token = dir.path().join("run/admin.token");
         let settings = Settings::read(&|name| {
-            (name == "BOT_PROFILES").then(|| dir.path().join("profiles").display().to_string())
+            (name == "BOT_ADMIN_TOKEN_FILE").then(|| token.display().to_string())
         })
         .unwrap();
         let base = dir.path().join("installs");
         std::fs::create_dir(&base).unwrap();
         let paths = denied(&settings, &base);
         assert!(paths.contains(&base));
-        assert!(!paths.contains(&dir.path().join("profiles")));
-        assert!(paths.iter().all(|path| path.exists()));
+        assert!(!token.exists() && paths.contains(&token));
     }
 
     #[test]

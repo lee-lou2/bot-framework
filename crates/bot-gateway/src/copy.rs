@@ -69,6 +69,7 @@ pub const TEXTS: &[&str] = &[
     "This card is not open yet — please try again shortly.",
     "This request is already closed.",
     // Notices in the originating conversation
+    "My answer may not have been posted. Please ask again if you can't see it.",
     "Approval request sent via DM",
     "Approval request could not be sent via DM; request closed.",
     "Could not confirm approval DM delivery; request closed.",

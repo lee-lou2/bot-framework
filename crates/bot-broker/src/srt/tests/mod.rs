@@ -184,6 +184,8 @@ async fn it_runs_only_registered_servers_at_the_approved_revision_and_no_effects
 async fn the_settings_are_private_live_outside_the_work_dir_and_follow_the_policy() {
     let tmp = tempfile::tempdir().unwrap();
     let sandbox = open(tmp.path()).await;
+    // Created after the sandbox was opened, as a token file is.
+    std::fs::create_dir(tmp.path().join("home")).unwrap();
     let process = sandbox.spawn(spec("r1.1.c1", true)).await.unwrap();
     let meta = tmp.path().join("work/.srt");
     let path = one_file(&meta, "json");
@@ -237,6 +239,8 @@ async fn the_settings_are_private_live_outside_the_work_dir_and_follow_the_polic
     assert!(
         deny.contains(&tmp.path().join("home").display().to_string())
             && deny.contains(&tmp.path().join("work").display().to_string())
+            && !deny.contains(&tmp.path().join("profiles").display().to_string()),
+        "a missing path cannot be hidden"
     );
     assert!(
         !text.contains("sekret-value-1"),

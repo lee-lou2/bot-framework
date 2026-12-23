@@ -166,6 +166,7 @@ mod tests {
             active_agent: None,
             active_tool: None,
             waiting_approval: false,
+            replies: Default::default(),
         };
         let told = |progress: &RunProgress, elapsed: u64| {
             let (_, shown, doing) = describe_progress(progress, elapsed, &Copy::default());

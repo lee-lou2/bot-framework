@@ -13,6 +13,7 @@ pub use stop::StopMention;
 use super::creds::Credentials;
 use bot_core::{
     id::{PrincipalId, ProfileId, RunId},
+    intake::Replies,
     port::{RunAdmin, RunStore},
     state::RunState,
 };
@@ -35,6 +36,9 @@ const FAIL: &str = "x";
 
 /// Default copy when a run dies; `slack.workspaces.<alias>.failure_notice` replaces it.
 const FAILURE_NOTICE: &str = "Sorry, I couldn't finish that request. Please try again.";
+/// A reply that was refused, or that may not have arrived.
+pub(crate) const LOST_NOTICE: &str =
+    "My answer may not have been posted. Please ask again if you can't see it.";
 
 const POLL_EVERY: Duration = Duration::from_millis(750);
 const WATCH_LIMIT: Duration = Duration::from_secs(30 * 60);
@@ -274,10 +278,7 @@ impl SlackUx {
             .runs
             .progress(info.profile.clone(), info.run.clone())
             .await
-            && matches!(
-                progress.state,
-                RunState::Succeeded | RunState::Dead | RunState::Cancelled
-            )
+            && progress.is_over()
         {
             self.remove_active(info);
             self.retire_run(&info.channel, &info.thread_ts, &info.run, false)
@@ -298,6 +299,7 @@ impl SlackUx {
         .await;
 
         let mut final_state: Option<RunState> = None;
+        let mut lost = false;
         let deadline = tokio::time::Instant::now() + self.watch_limit;
         let mut first = true;
         while tokio::time::Instant::now() < deadline {
@@ -329,11 +331,9 @@ impl SlackUx {
                 st.step = step;
                 st.doing.clone_from(&doing);
             }
-            if matches!(
-                progress.state,
-                RunState::Succeeded | RunState::Dead | RunState::Cancelled
-            ) {
+            if progress.is_over() {
                 final_state = Some(progress.state);
+                lost = progress.replies == Replies::Lost;
                 break;
             }
             self.update_status(active.seq, info, shown.then_some(doing.as_str()))
@@ -358,9 +358,13 @@ impl SlackUx {
                     &info.workspace,
                     &info.channel,
                     &info.msg_ts,
-                    DONE,
+                    if lost { FAIL } else { DONE },
                 )
                 .await;
+                if lost {
+                    self.post_notice(info, self.creds.host().copy.say(LOST_NOTICE))
+                        .await;
+                }
             }
             Some(RunState::Cancelled) => {
                 self.settle_stop_notice(&active, STOP_ACK).await;
@@ -417,6 +421,10 @@ impl SlackUx {
         let text = workspace
             .and_then(|ws| ws.failure_notice.as_deref())
             .unwrap_or(FAILURE_NOTICE);
+        self.post_notice(info, text).await;
+    }
+
+    async fn post_notice(&self, info: &TrackedRun, text: &str) {
         let blocks = vec![json!({"type": "markdown", "text": text})];
         let posted = self
             .post_blocks(
@@ -429,7 +437,7 @@ impl SlackUx {
             )
             .await;
         if posted.is_none() {
-            tracing::warn!(profile = %info.profile.0, run = %info.run.0, "failed to deliver Slack failure notice");
+            tracing::warn!(profile = %info.profile.0, run = %info.run.0, "failed to deliver Slack notice");
         }
     }
 }

@@ -1,4 +1,23 @@
-//! Forbidden tool and secret environment variable names shared by profile validation and broker execution.
+//! Names a tool may not use, shared by profile validation and broker execution: reserved environment variables and this machine as an egress host.
+
+use std::net::Ipv4Addr;
+
+/// True for `localhost`, loopback addresses, and number forms that may be one (`127.1`, `0x7f.0.0.1`, `2130706433`).
+/// The tool sandbox connects to loopback directly, past the proxy that vets addresses, so no local tool may declare it;
+/// host `private_egress` maps a name to a local service instead.
+pub fn names_this_machine(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".localhost") {
+        return true;
+    }
+    let last = host.rsplit('.').next().unwrap_or_default();
+    let numeric =
+        !last.is_empty() && (last.bytes().all(|b| b.is_ascii_digit()) || last.starts_with("0x"));
+    numeric
+        && host
+            .parse::<Ipv4Addr>()
+            .map_or(true, |ip| ip.is_loopback() || ip.is_unspecified())
+}
 
 pub fn forbidden_env_name(name: &str) -> bool {
     let valid = !name.is_empty()
@@ -63,7 +82,35 @@ pub fn forbidden_env_name(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::forbidden_env_name;
+    use super::{forbidden_env_name, names_this_machine};
+
+    #[test]
+    fn every_spelling_of_this_machine_is_recognised_and_other_hosts_are_not() {
+        for host in [
+            "localhost",
+            "LOCALHOST.",
+            "api.localhost",
+            "127.0.0.1",
+            "127.9.9.9",
+            "0.0.0.0",
+            "127.1",
+            "2130706433",
+            "0x7f.0.0.1",
+            "127.0.0.0x1",
+        ] {
+            assert!(names_this_machine(host), "{host}");
+        }
+        for host in [
+            "api.example",
+            "localhost.example",
+            "tool.internal",
+            "10.0.0.5",
+            "93.184.216.34",
+            "0xcafe.example",
+        ] {
+            assert!(!names_this_machine(host), "{host}");
+        }
+    }
 
     #[test]
     fn profile_settings_cannot_replace_host_transport_or_interpreter_settings() {

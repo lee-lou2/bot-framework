@@ -274,6 +274,10 @@ impl McpRunner {
         }
         let via_proxy = tool.effects && self.deps.sandbox.effects_via_proxy();
         let policy = EgressPolicy::new(&job.tool.egress, egress_cap.as_deref());
+        let local = |item: &HostPort| bot_core::profile::names_this_machine(&item.host);
+        if policy.allowed().iter().any(local) {
+            return Ran::Refused("local_egress");
+        }
         let (mut proxy, mut endpoint, mut host_env) = (None, None, Vec::new());
         let mut hosts: Vec<String> = policy
             .allowed()

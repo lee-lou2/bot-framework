@@ -416,4 +416,4 @@ pub trait InputValidator: Send + Sync {
 }
 
 /// Tool environment names share the sandbox launcher's reserved namespace.
-pub use crate::tool_env::forbidden_env_name;
+pub use crate::tool_env::{forbidden_env_name, names_this_machine};
