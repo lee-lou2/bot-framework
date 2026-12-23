@@ -67,12 +67,33 @@ Each tool in `tools.yaml` requires `id`, `class` (`read`, `write`, `irreversible
 1. **Authorize & approve:** Broker pins tool name, revision, and arguments; checks scopes, risk class, and rate limits; blocks until any required human approval completes.
 2. **Isolate:** Starts a fresh sandbox per call from an empty environment containing only declared `secrets` and `env` keys (verifying `env` names and values match both pinned and current revisions), plus host-injected proxy and callback URLs.
 3. **Invoke:** Verifies negotiated MCP version and tool schema, then sends `tools/call` with host-owned `params._meta`, e.g. `{"bot/call-id":"c-17","bot/conversation":{"id":"owner","kind":"cli","thread":null},"bot/generation":4,"bot/principal":"local:owner","bot/profile-id":"personal","bot/run-id":"r-3","bot/trigger":"message"}` (plus `bot/destination` for `destination: "reply"` tools). `stdout` is MCP; `stderr` is bounded and redacted; no parent FDs are inherited.
-4. **Record & terminate:** Persists the result by logical call ID and terminates the process. Downstream idempotency keys hash `[profile, run, call(, step)]` (excluding `generation` and claim). Unknown outcomes without safe read verification hold the call. An answer that is not a readable JSON-RPC frame (malformed, or over 1 MiB) is a tool error the model sees when the tool is `read`, and holds the call otherwise.
+4. **Record & terminate:** Persists the result by logical call ID and terminates the process. Downstream idempotency keys hash `[profile, run, call(, step)]` (excluding `generation` and claim). Unknown outcomes without safe read verification hold the call. An answer that is not a readable JSON-RPC frame (malformed, or over 1 MiB; a local server's line may also carry the pictures of one call) is a tool error the model sees when the tool is `read`, and holds the call otherwise.
 
 - **Identity, origin, & conversation:** `bot/principal` preserves the authenticated requester (`local:<account>`, `slack:<ws>/<user>`, `telegram:<user-id>`, `http:<endpoint>/<sub>`, `service:<name>`) across delegation, approvals, and resumes; models cannot spoof `_meta`. `bot/trigger` records root origin: `message` (CLI/Slack/Telegram human input including private DM), `http`, `schedule` (static cron or user schedule), `wake`, or `unknown`. Interactive tools waiting for user replies should accept only `message`. `bot/conversation` carries the host-verified read-only conversation (`{"id","kind","thread"}`) for every local stdio tool (including `read` tools), separate from `bot/destination` which stays gated on `destination: "reply"` mutating tools.
 - **Timeouts & limits:** Default timeout is `60s`; `timeout_secs` allows `1..=900` up to host `limits.tool_call_max_secs` (default `60`, max `900`; exceeding fails activation with `tool-timeout-over-cap` or blocks pre-call with `tool_timeout_over_cap`). Sandbox deadline is `max(300s, timeout + 240s)`; proxy tunnel deadline is `600s` (raised to match when `timeout_secs > 600`); VM CLI loop idle/total budgets stretch above defaults (`max(idle, timeout + 60s)` and `max(total, timeout + 300s)`) when an agent declares `timeout_secs > 60`, and `/mcp` `tools/call` streams SSE `: keepalive` comments every 15s when the client accepts `text/event-stream`. Callback frames are capped at 64 KiB. Post-send `timeout` is unknown (writes hold without auto-retry; see [reliability.md](reliability.md)).
 - **Input schema vocabulary:** Supported keywords: `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `items`, `minItems`, `maxItems`, `minLength`, `maxLength`, `minimum`, `maximum`, `pattern`, `anyOf`, `oneOf`, `allOf`, `title`, `description`, `default`, plus non-validating annotations (`$schema`, `$comment`, `examples`, `format`, `deprecated`, `readOnly`, `writeOnly`). Local `$defs`/`definitions` and `#/$defs/<name>`/`#/definitions/<name>` `$ref`s are expanded at compile time (percent-decoded, then JSON Pointer `~1`/`~0`); `$ref` siblings may be annotation keywords only; recursive/external/missing refs or > 20,000 expanded nodes are rejected. `pattern` uses portable Rust regex syntax without `\d`/`\w`/`\s`/`\b`, inline flags, or lookaround.
 - **External & destination declarations:** Set `external: true` (default `false`) on any tool that sends input to third parties (including search); calling an `external` tool after recalling private memory escalates approval. `destination: "reply"` injects the original conversation into `_meta["bot/destination"]`. `destination: {recipient: "args.<path>", content: "args.<path>"}` targets an argument-specified recipient and automatically elevates the tool's effective class to `irreversible`.
+
+## Pictures for the Person
+
+A local stdio tool can hand the person pictures (a screenshot, a chart) with the bot's answer. The model never receives the bytes.
+
+```json
+{"type":"image","data":"<base64>","mimeType":"image/png","annotations":{"audience":["user"]}}
+```
+
+| Rule | Behavior |
+|---|---|
+| Who gets it | Only items whose `annotations.audience` includes `user`; any other image is refused (`result_shape`), and remote HTTP servers stay text only |
+| Formats | JPEG, PNG, WebP, GIF; the leading bytes must match `mimeType` |
+| Size | ≤ 700 KiB each, decoded |
+| Count | ≤ 4 per call; ≤ 8 per root run, delegated children included |
+| `isError: true` | Pictures are dropped |
+
+- A picture that breaks a limit is left out and one line tells the model why; the text result still counts and the call is not held. Text keeps its own budget, and a local server's line may be 1 MiB plus four full pictures.
+- In the result the model reads one line per picture, such as `[picture 1 goes to the person with your reply]`. Where the answer cannot carry pictures (CLI, HTTP, a static cron run, another destination) the line is `[picture 1 stays behind: only chat replies carry pictures]`.
+- A declared credential value inside the picture bytes blocks the whole result (`result_credential`).
+- How pictures are kept and sent: [reliability.md](reliability.md#pictures-from-tools) and [gateway.md](gateway.md#pictures-from-tools).
 
 ## Optional Callbacks for Multi-Step Writes
 

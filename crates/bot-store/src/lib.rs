@@ -47,6 +47,7 @@ mod memory_search;
 mod memory_terms;
 mod outbox;
 mod pass;
+mod pictures;
 mod ports;
 mod private;
 mod profile_bundles;

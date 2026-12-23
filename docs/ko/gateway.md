@@ -167,7 +167,7 @@ v2.0은 Slack 이벤트와 버튼 클릭을 오직 [Socket Mode](https://docs.sl
 | 1:1 DM | 봇 스코프 `im:history`; 봇 이벤트 `message.im`; **App Home → Messages Tab**에서 사용자 메시지 허용; 워크스페이스 `dm: true` 및 DM 바인딩 추가. | [`message.im`](https://docs.slack.dev/reference/events/message.im/) (`type: message`, `channel_type: im`). |
 | 승인 / 중지 버튼 | **Interactivity & Shortcuts → Interactivity** 활성화. | Socket Mode를 통한 `block_actions`. |
 | 채널 승인용 소유자 DM | 봇 스코프 `im:write`(및 `chat:write`, Interactivity). | [`conversations.open`](https://docs.slack.dev/reference/methods/conversations.open/)으로 소유자와 1:1 DM 열기(DM 접수가 꺼져 있어도 동작). |
-| 응답 파일 첨부 | 봇 스코프 `files:write`. | [`files.getUploadURLExternal`](https://docs.slack.dev/reference/methods/files.getUploadURLExternal/) → 바이트 업로드 → `files.completeUploadExternal`. |
+| 응답 파일 첨부와 도구가 준 그림 | 봇 스코프 `files:write`. | [`files.getUploadURLExternal`](https://docs.slack.dev/reference/methods/files.getUploadURLExternal/) → 바이트 업로드 → `files.completeUploadExternal`. |
 | 수신 인라인 이미지 | 봇 스코프 `files:read`(멘션 없는 직전 스레드 이미지 조회에는 채널/그룹/DM 이력 스코프 포함); `gateway.limits.body_bytes` 상향(최대 8 MiB). | `https://files.slack.com` 호스트 고정 다운로드(스레드 답글에 직접 이미지 첨부가 없으면 `conversations.replies` 조회). |
 | 진행 표시 및 중지 (선택) | 봇 스코프 `reactions:write`(👀/✅/❌용); 스트리밍 진행 표시 및 중지 카드를 위해 `chat:write`·Interactivity와 Slack AI App/스트리밍 활성화. | `reactions.add`/`remove`, `chat.startStream`/`appendStream`/`stopStream`/`delete`, `agent_session_stopped`. |
 
@@ -191,7 +191,7 @@ v2.0은 Slack 이벤트와 버튼 클릭을 오직 [Socket Mode](https://docs.sl
   - *실패 시 차단(fail-closed) ack*: `users:read` 누락, 속도 제한, 오류, 2초 타임아웃, 형식 오류 시 고정 사유(`actor_not_human`, `actor_scope_missing`, `actor_unverified`)를 기록하고 후보나 폴백 채팅을 실행하지 않은 채 Slack 3초 제한 내에 ack합니다. 멘션과 DM에는 `users:read`가 필요하지 않습니다.
   - *응답 스레드*: 리액션 대상 메시지가 검증된 봇 참여 스레드의 루트일 때만 스레드 답글로, 그 외에는 채널 최상위로 응답합니다.
 - **미처리 이벤트 넘기기 (`bot/pass`)**: 인증된 Slack 이벤트의 직접 도구 트리거는 빈 `content`와 함께 `_meta["bot/pass"]: true`를 반환할 수 있습니다. 접수 시 매칭된 직접 트리거를 `order` 순으로 고정하고, 각 PASS마다 판정·커서 이동·감사를 원자적으로 커밋한 뒤 다음 후보로 진행하며, 마지막에는 기본 채팅으로 한 번 폴백합니다(첫 에이전트 지시 트리거, 없으면 바인딩 에이전트; 멘션/답글은 원문 텍스트, 리액션은 `{"event":"reaction_added","item_ts":…,"reaction":…}`). 폴백은 체인 생성 시와 마지막 후보가 PASS할 때 **현재 리비전과 실행에 고정된 리비전 양쪽**에서 `run` 스코프를 검증합니다(없거나 회수되면 조용히 종료). 읽기 전용 분류 호출만 PASS할 수 있습니다([MCP 도구](plugins.md)).
-- **첨부 파일**: 3단계 외부 업로드(URL → 바이트 → 완료)를 사용하며, 승인 카드와 첨부 파일은 한 응답에 합치지 않습니다. 푸시 대화(채널/DM)에서는 루트 에이전트 응답 앞부분의 `<attachment name="attachment.md">...</attachment>` 블록을 같은 스레드의 후속 `text/plain` 첨부 응답으로 분리합니다(ASCII가 아닌 글자가 든 `.csv`·`.tsv`는 표 계산 프로그램이 읽도록 UTF-8 BOM으로 시작합니다. 남은 본문이 비어 있으면 첨부 내용이 본문이 되며, 위임된 하위 실행·CLI·HTTP는 원문을 유지).
+- **첨부 파일**: 3단계 외부 업로드(URL → 바이트 → 완료)를 사용하며, 승인 카드와 첨부 파일은 한 응답에 합치지 않습니다. 푸시 대화(채널/DM)에서는 루트 에이전트 응답 앞부분의 `<attachment name="attachment.md">...</attachment>` 블록을 같은 스레드의 후속 `text/plain` 첨부 응답으로 분리합니다(ASCII가 아닌 글자가 든 `.csv`·`.tsv`는 표 계산 프로그램이 읽도록 UTF-8 BOM으로 시작합니다. 남은 본문이 비어 있으면 첨부 내용이 본문이 되며, 위임된 하위 실행·CLI·HTTP는 원문을 유지). 업로드가 거부돼도 글은 전달합니다([도구가 준 그림](#도구가-준-그림)).
 - **수신 인라인 이미지**: 등록된 멤버의 Slack DM·채널 멘션·추적 스레드 답글에서 첨부 이미지 최대 4장(`image/png`, `image/jpeg`, `image/gif`, `image/webp`; `heic`/`heif`·2 MiB 초과·4,000 px 초과 원본은 썸네일 폴백)을 리다이렉트 비활성화·매직 바이트 및 해상도 검증·2.4초 예산 제한으로 `https://files.slack.com`에서만 내려받아 직접 API 모델 제공자로 네이티브 전달합니다(CLI VM 러너는 텍스트만 수신). 자기 이미지가 없는 요청에는 바로 앞에 올라온 최근 이미지(그 스레드, 또는 30분 안의 최근 메시지 10개)를 함께 담습니다. `gateway.limits.body_bytes`를 넘거나 다운로드에 실패한 이미지는 빼고, 몇 장이 빠졌는지 글에 적습니다.
 - **꼬리 주석**: Slack 응답 본문 끝의 `※` 줄은 브로드캐스트 멘션을 무력화한 `context` 블록(`mrkdwn`)으로 분리 표시합니다. Slack의 3,000자 블록 한도를 넘는 주석은 잘라내지 않고 본문 `markdown` 블록에 유지합니다(마크다운 블록 한도 초과 시 평문 폴백).
 - **스레드 버튼 안내**: 스레드 안의 승인 버튼을 클릭할 때 발생하는 `chat.postEphemeral` 안내는 원본 `thread_ts`를 함께 실어 채널 최상위가 아닌 해당 스레드 안에서 바로 보이도록 합니다.
@@ -224,7 +224,19 @@ Telegram 지원은 Bot API 롱 폴링(`getUpdates`, `allowed_updates: ["message"
 - **진행 표시(`👀` + 입력 중)**: 수락된 실행은 즉시 `setMessageReaction`으로 👀 리액션을 달고(최선 노력) `sendChatAction("typing")`(포럼 토픽은 `message_thread_id` 포함)을 유지합니다. 위임한 하위 에이전트가 일하는 동안에도 계속 표시하고, 승인 대기나 운영자 보류 중에는 멈췄다가 다시 진행되면 재개합니다. 완료가 확인되면 성공(`Succeeded`) 시 👍로 바꾸고 실패·취소(`Dead` / `Cancelled`) 시 리액션을 제거합니다.
 - **실패 안내**: 사람이 보낸 메시지로 시작한 실행이 `Dead`로 끝나면 요청자에게 짧은 안내(`failure_notice`)를 한 번 보내며, 그룹에서는 원래 메시지에 대한 답글로 보냅니다. 취소된 실행과 예약 실행에는 보내지 않습니다. 실행은 메모리에서 최대 30분 동안만 감시하므로 그 사이 게이트웨이가 재시작되거나 더 늦게 실패하면 안내가 나가지 않습니다. 거절됐거나 도착을 알 수 없는 응답은 👍 대신 그 사실을 알리는 안내를 남깁니다.
 - **중지 낱말**: 중지 낱말만 쓰면(`stop`, `cancel`, `gateway.stop_words` 등) 그 토픽에서, 거기에 없으면 그룹 전체에서 보낸 사람의 끝나지 않은 요청을 `RunAdmin::cancel`로 취소하고(감사 사유 `telegram_user_stop`) 한 줄로 답하며, 여러 개였으면 무엇이었는지, 이미 무언가를 바꾼 도구가 있으면 무엇인지 적습니다. Slack과 같이, 이미 답을 받은 요청보다 오래된 것은 일반 요청에 맡깁니다. 자기 요청이 없는 `admin`/`owner`는 그 토픽의 남의 요청을 멈춥니다. 그룹에서는 봇을 불러야 하며, 진행 중인 것이 없으면 일반 요청입니다.
-- **평문 응답, 첨부 파일, DM 전용 승인**: `TelegramSender`는 `PushTransportId::TELEGRAM`(`telegram`) 아웃박스 행을 점유해 Markdown을 깔끔한 평문으로 정리한 뒤 `parse_mode` 없이 링크 미리보기를 꺼서 전송합니다(UTF-16 경계 청크당 ≤ 3,800유닛; 그룹 응답은 `reply_parameters`와 `message_thread_id` 포함). 이미지 첨부(`image/jpeg`, `image/png`, `image/webp` ≤ 10 MB)는 `sendPhoto`로 전송하고(HTTP 400 시 `sendDocument`로 폴백), 그 외 파일은 `sendDocument`(멀티파트)로 업로드합니다. DM 출처 승인 카드는 인라인 **Approve** / **Deny** 버튼(`bot:a:<nonce>` / `bot:d:<nonce>`)을 표시하며, 그룹 출처 승인 카드는 그룹에 절대 게시하지 않고 `TelegramCardDeliverer`가 소유자 1:1 DM으로만 전달한 뒤 그룹에는 `DM_SENT_NOTICE`만 남기며 클릭을 확인된 DM 영수증에 묶어 검증합니다. 길이가 초과된 승인 카드는 인라인 버튼 없이 `gateway.admin_url` 링크를 안내합니다. 봇 토큰은 URL이나 오류 설명에 절대 기록되지 않습니다.
+- **평문 응답, 첨부 파일, DM 전용 승인**: `TelegramSender`는 `PushTransportId::TELEGRAM`(`telegram`) 아웃박스 행을 점유해 Markdown을 깔끔한 평문으로 정리한 뒤 `parse_mode` 없이 링크 미리보기를 꺼서 전송합니다(UTF-16 경계 청크당 ≤ 3,800유닛; 그룹 응답은 `reply_parameters`와 `message_thread_id` 포함). 이미지 첨부(`image/jpeg`, `image/png`, `image/webp` ≤ 10 MB)는 `sendPhoto`로 전송하고(HTTP 400 시 `sendDocument`로 폴백), 그 외 파일은 `sendDocument`(멀티파트)로 업로드합니다. 캡션을 단 업로드가 거부되면 글만 따로 보내고 파일이 빠졌다고 알립니다. DM 출처 승인 카드는 인라인 **Approve** / **Deny** 버튼(`bot:a:<nonce>` / `bot:d:<nonce>`)을 표시하며, 그룹 출처 승인 카드는 그룹에 절대 게시하지 않고 `TelegramCardDeliverer`가 소유자 1:1 DM으로만 전달한 뒤 그룹에는 `DM_SENT_NOTICE`만 남기며 클릭을 확인된 DM 영수증에 묶어 검증합니다. 길이가 초과된 승인 카드는 인라인 버튼 없이 `gateway.admin_url` 링크를 안내합니다. 봇 토큰은 URL이나 오류 설명에 절대 기록되지 않습니다.
+
+## 도구가 준 그림
+
+푸시 대화(Slack, Telegram)의 루트 실행이 정상 답으로 끝나면 도구가 건넨 그림([사람에게 보내는 그림](plugins.md#사람에게-보내는-그림))을 위임한 하위 실행의 것까지 호출 순서대로 보냅니다. 파일 이름은 `picture-1.png`, `picture-2.jpg`처럼 봇이 정합니다.
+
+| 경우 | 보내는 것 |
+|---|---|
+| 그림 한 장이고 다른 첨부가 없음 | 950 UTF-16 유닛 이하의 글은 그림과 한 응답으로 보냅니다. Telegram은 캡션으로, Slack은 파일 설명(`mrkdwn`)으로 보여 줍니다. 더 긴 글은 따로 보낸 뒤 그림이 따라갑니다 |
+| 그림이 여러 장이거나 다른 첨부가 있음 | 글, 그림, 다른 파일 순서로 보냅니다. 실행당 응답 16개, 응답당 1 MiB 안입니다 |
+| `<quiet>` 답, 실패·취소·대체된 실행 | 그림을 보내지 않습니다 |
+| CLI·HTTP 답, 다른 대상 | 글만 보내고 그림은 보내지 않았다는 줄을 덧붙입니다 |
+| 업로드가 거부됨(`files:write` 없음 등) | 글은 그대로 전달하고 파일이 빠졌다고 알립니다. 결과를 알 수 없으면 다른 응답과 똑같이 보류합니다 |
 
 ## 시크릿 저장소와 명령
 

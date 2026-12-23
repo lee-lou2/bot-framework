@@ -319,7 +319,12 @@ impl PrivateGate {
                 run.attempt.run.0, run.attempt.generation.0
             ),
         };
-        let outcome = match self.parts.runner.run(job).await {
+        // Private results are never delivered, so their pictures are dropped here.
+        let ran = self.parts.runner.run(job).await.map(|ran| match ran {
+            Ran::Pictured(payload, _) => Ran::Done(payload),
+            other => other,
+        });
+        let outcome = match ran {
             // `isError` may still have caused partial effects; hold rather than mark completed.
             Ok(Ran::Done(payload)) if reports_error(&payload.0) => PrivateOutcome::Held,
             Ok(Ran::Done(payload)) if crate::service::pass::carries_marker(&payload.0) => {
@@ -330,7 +335,7 @@ impl PrivateGate {
                     PrivateOutcome::Held
                 }
             }
-            Ok(Ran::Done(_)) => PrivateOutcome::Completed,
+            Ok(Ran::Done(_) | Ran::Pictured(..)) => PrivateOutcome::Completed,
             Ok(Ran::Rejected | Ran::Refused(_)) => PrivateOutcome::Rejected,
             Ok(Ran::NotSent) => PrivateOutcome::NotSent,
             // Blocked or unknown outcomes mean the tool may already have executed; hold without retrying.

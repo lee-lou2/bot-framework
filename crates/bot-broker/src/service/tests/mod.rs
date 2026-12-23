@@ -17,6 +17,7 @@ mod memory_list;
 mod memory_ops;
 mod openai;
 mod owner_precedence;
+mod pictures;
 mod preflight;
 mod recovery;
 mod remote;

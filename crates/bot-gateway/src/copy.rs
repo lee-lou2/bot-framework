@@ -85,6 +85,7 @@ pub const TEXTS: &[&str] = &[
     "Scheduled message destination is no longer registered; schedule stopped.",
     "Scheduled delivery route changed; this reply was not sent.",
     "I couldn't finish a scheduled task. Ask me again if you still need it:",
+    "A file could not be attached to this reply.",
 ];
 
 /// Replacements by English text. Tool IDs, argument names, risk or reason codes, and principals on cards can be renamed the same way.

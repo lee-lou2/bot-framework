@@ -14,6 +14,7 @@ English | [한국어](ko/reliability.md)
 | Schedules | `(profile, agent, trigger ID, scheduled UTC instant)`. Schedule edits split intervals at the effective timestamp. DB-clock cursor, occurrence row, and queue advance in one commit; leader failover and concurrent schedulers converge on the same key. |
 | Delegation | `(parent run, saved step ID)`. Child run and parent wait commit together; parent crash reuses the same child result. Model steps, tool calls, and results checkpoint for resume. |
 | Replies | `(run, origin destination, answer seq)`. Finish result and outbox commit together; delivery follows the same unknown-outcome hold and receipt policy as tool effects. |
+| Tool pictures | `(profile, root run, run, call, position)`. Bytes commit before the call is marked done and move into the reply in the finishing transaction. |
 
 **Cron, DST, and `beat` rules:**
 - Cron evaluates in profile local time: DST-skipped minutes are skipped; repeated fall-back minutes fire twice as distinct UTC instants.
@@ -167,6 +168,13 @@ The Admin UI submits the `hold_id` selected during initial inspection. The store
 ### Completed Call Redelivery
 
 After checking current permissions, the broker looks up completed calls via `CallLedger::lookup`: normal tools match name + canonical args hash; completed `memory.share` matches name + stored receipt memory ID (later edits/deletions keep the receipt intact, while pre-completion edits abort approval and sharing). Both initial and redelivered results verify PG's active profile revision and current claim via `active_revision(attempt)` immediately before returning; on swap, cancel, lease expiry, or lookup error, the result is withheld while the confirmed receipt stays in the ledger.
+
+### Pictures From Tools
+
+- Bytes are stored in `bot_pictures` (migration `0034`) under a lock per run tree, which enforces the per-run cap. A call run again after a crash or a lease takeover replaces its own rows, so nothing is lost or repeated.
+- A root run that ends in any way deletes the tree's pictures in that transaction, a child that ends without success deletes its own, and the claim loop sweeps rows whose root run is over.
+- Reply bodies with pictures are ordinary outbox rows: a rate-limited upload is retried without repeating what already arrived, and a failure after part of a reply was delivered holds it.
+- An operator resume of a dead run keeps its recorded results but not its pictures, which went when the run ended.
 
 ### Private Memory Writes, Embeddings, and Auto-Capture
 

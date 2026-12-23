@@ -50,6 +50,7 @@ struct Inner {
     private_roots: HashSet<RunId>,
     woken: Vec<(RunId, CallId)>,
     active: HashMap<ProfileId, Revision>,
+    pictures: Vec<(RunId, CallId, bot_core::pictures::Picture)>,
 }
 
 struct RunEntry {
@@ -131,6 +132,7 @@ impl MemLedger {
 
 mod helpers;
 mod openai;
+mod pictures;
 mod steps;
 
 impl MemLedger {
@@ -231,6 +233,15 @@ impl MemLedger {
 }
 
 impl CallLedger for MemLedger {
+    fn hold_pictures(
+        &self,
+        attempt: Attempt,
+        call: CallId,
+        pictures: Vec<bot_core::pictures::Picture>,
+    ) -> Reply<'_, bot_core::pictures::Held> {
+        self.hold(attempt, call, pictures)
+    }
+
     fn stop_requests(&self, start: StartCall) -> Reply<'_, ()> {
         let done = self.complete_builtin(start, "request.stop", r#"{"requests":[],"stopped":0}"#);
         Box::pin(async move { done.map(|_| ()) })

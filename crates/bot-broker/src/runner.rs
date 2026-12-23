@@ -9,7 +9,7 @@ use crate::{
     canon::canonicalize,
     effects::EffectChannel,
     egress::EgressPolicy,
-    guard::{CompiledNeedle, blocks_output_compiled, compile_credentials, push_credential_forms},
+    guard::push_credential_forms,
     json::parse,
     mcp::{self, McpError, Session, remote::Remote, wire::RemoteWire},
     ports::{Ran, ToolJob, ToolRunner, UNREADABLE},
@@ -67,6 +67,7 @@ pub struct McpRunner {
 
 mod config;
 mod remote;
+mod vet;
 
 use config::Budget;
 pub use config::{RunnerConfig, TIMEOUT_OVER_CAP};
@@ -146,19 +147,6 @@ fn check_definition(tool: &Tool, entry: Option<&Value>, declared: &str) -> Resul
         Ok(())
     } else {
         Err(Ran::NotSent)
-    }
-}
-
-/// Scans decoded keys, string values, and numeric tokens so JSON escapes cannot conceal credentials.
-fn structured_blocked(value: &Value, needles: &[CompiledNeedle]) -> bool {
-    match value {
-        Value::String(text) => blocks_output_compiled(text, needles),
-        Value::Number(number) => blocks_output_compiled(&number.to_string(), needles),
-        Value::Array(items) => items.iter().any(|item| structured_blocked(item, needles)),
-        Value::Object(map) => map.iter().any(|(name, item)| {
-            blocks_output_compiled(name, needles) || structured_blocked(item, needles)
-        }),
-        _ => false,
     }
 }
 
@@ -452,7 +440,7 @@ impl McpRunner {
             let _ = timeout(Duration::from_secs(5), task).await;
         }
         match result {
-            Ok(value) => self.vet(&value, credentials),
+            Ok(value) => self.vet(&value, credentials, true),
             // JSON-RPC invalid request / method not found / invalid params prove pre-execution rejection.
             Err(McpError::Server(-32602..=-32600)) => Ran::Rejected,
             Err(McpError::Server(_)) => Ran::Unknown("server_error"),
@@ -460,50 +448,6 @@ impl McpRunner {
             Err(McpError::Closed) => Ran::Unknown("closed"),
             Err(McpError::Io) => Ran::Unknown("io"),
             Err(_) => Ran::Unknown(UNREADABLE),
-        }
-    }
-
-    fn vet(&self, value: &Value, credentials: &[Vec<u8>]) -> Ran {
-        let output = match mcp::parse_result(value) {
-            Ok(output) => output,
-            Err(code) => return Ran::Blocked(code),
-        };
-        let needles = compile_credentials(credentials);
-        let mut size = 0usize;
-        for text in &output.texts {
-            size += text.len();
-            if blocks_output_compiled(text, &needles) {
-                return Ran::Blocked("result_credential");
-            }
-        }
-        if let Some(structured) = &output.structured {
-            let Some(text) = canonicalize(structured) else {
-                return Ran::Blocked("result_shape");
-            };
-            size += text.len();
-            if structured_blocked(structured, &needles) {
-                return Ran::Blocked("result_credential");
-            }
-        }
-        // Wake and pass markers can carry model-visible text, so vet them identically.
-        for marker in [&output.wake, &output.pass].into_iter().flatten() {
-            let Some(text) = canonicalize(marker) else {
-                return Ran::Blocked("result_shape");
-            };
-            size += text.len();
-            if structured_blocked(marker, &needles) {
-                return Ran::Blocked("result_credential");
-            }
-        }
-        if size > self.cfg.max_result_bytes {
-            return Ran::Blocked("result_size");
-        }
-        match mcp::payload(&output) {
-            Some(payload) if payload.len() <= self.cfg.max_result_bytes => {
-                Ran::Done(JsonPayload(payload))
-            }
-            Some(_) => Ran::Blocked("result_size"),
-            None => Ran::Blocked("result_shape"),
         }
     }
 }

@@ -282,7 +282,7 @@ impl McpRunner {
             )
             .await;
         RemoteStep::Done(match result {
-            Ok(value) => self.vet(&value, credentials),
+            Ok(value) => self.vet(&value, credentials, false),
             Err(McpError::Unreached | McpError::Stale) => Ran::NotSent,
             // Call already reached the server, so block the response (writes become held).
             Err(McpError::Exposed) => Ran::Blocked("result_credential"),

@@ -230,6 +230,15 @@ impl CallLedger for Store {
         reply!(self.requests_stop(start))
     }
 
+    fn hold_pictures(
+        &self,
+        attempt: Attempt,
+        call: CallId,
+        pictures: Vec<bot_core::pictures::Picture>,
+    ) -> Reply<'_, bot_core::pictures::Held> {
+        reply!(async move { self.picture_hold(&attempt, &call, pictures).await })
+    }
+
     fn approval_end(&self, attempt: Attempt, call: CallId) -> Reply<'_, Option<ApprovalEnd>> {
         reply!(async move { self.call_approval_end(&attempt, &call).await })
     }
