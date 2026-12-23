@@ -132,7 +132,7 @@ pub const STOP: ModelTool = ModelTool {
     class: Risk::Write,
     external: false,
     super_admin: false,
-    description: "Stop the requests this person made earlier in this conversation that have not finished: still running, queued, or waiting for an approval, whose card then stops working. Use it when they say to cancel or not to do something you have not finished. It only stops: it runs and approves nothing, and leaves schedules alone (use schedule.cancel).",
+    description: "Stop the requests this person made earlier in this conversation that have not finished: still running, queued, or waiting for an approval, whose card then stops working. Use it when they say to cancel or not to do something you have not finished. It only stops: it runs and approves nothing, and leaves schedules alone (use schedule.cancel). Tell them what `already_done` lists, because that is not undone.",
     schema: r#"{"additionalProperties":false,"properties":{},"type":"object"}"#,
 };
 pub const STOP_TOOL: &str = STOP.id;

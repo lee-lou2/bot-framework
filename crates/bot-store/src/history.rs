@@ -99,9 +99,14 @@ impl Store {
                 text: text_of(input),
                 ..Turn::default()
             });
+            let mut calls = calls.remove(row.get::<&str, _>("id")).unwrap_or_default();
+            // What a tool answered to somebody else stays between them; the reply everybody saw is above.
+            if row.get::<&str, _>("principal") != origin.get::<&str, _>("principal") {
+                calls.iter_mut().for_each(|call| call.receipt = None);
+            }
             turns.push(Turn {
                 text,
-                calls: calls.remove(row.get::<&str, _>("id")).unwrap_or_default(),
+                calls,
                 ending: match row.get("state") {
                     "succeeded" => Ending::Replied,
                     "dead" => Ending::Unanswered,
@@ -113,6 +118,11 @@ impl Store {
         }
         Ok(turns)
     }
+}
+
+fn is_tool_error(result: Option<&str>) -> bool {
+    let result = result.and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
+    result.is_some_and(|result| result["isError"] == true)
 }
 
 /// Tool calls of whole run trees by root, oldest first.
@@ -143,6 +153,7 @@ async fn calls_behind(
         calls.entry(row.get("root")).or_default().push(PastCall {
             tool: ToolId(row.get("tool")),
             outcome: match row.get("state") {
+                "done" if is_tool_error(row.get("result")) => PastOutcome::Failed,
                 "done" => PastOutcome::Done,
                 "denied" => match approval_end(&row) {
                     Some(ApprovalEnd::Rejected) => PastOutcome::Rejected,

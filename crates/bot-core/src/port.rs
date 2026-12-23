@@ -105,6 +105,8 @@ pub struct OpenRequest {
     pub run: RunId,
     pub principal: PrincipalId,
     pub text: String,
+    /// Tools that already changed something for it. Stopping does not undo them.
+    pub done: Vec<ToolId>,
 }
 
 /// Reads atomically record `private_memory_read` on the request tree before returning data to the model.

@@ -10,7 +10,7 @@ mod stream;
 pub use cards::{STOP_CONFIRM, STOP_CONTINUE};
 pub use stop::StopWord;
 
-use super::creds::Credentials;
+use super::{channel::check_channel_passive, creds::Credentials};
 use crate::{bounded::Bounded, ingress::FollowUps};
 use bot_core::{
     id::{PrincipalId, ProfileId, RunId},
@@ -446,6 +446,13 @@ impl SlackUx {
     }
 
     async fn post_notice(&self, info: &TrackedRun, text: &str) {
+        if info.catch_all {
+            let token = self.creds.bot_token(&info.profile, &info.workspace).await;
+            let Some(token) = token else { return };
+            if !check_channel_passive(&self.creds, &token, &info.channel, &info.team).await {
+                return;
+            }
+        }
         let blocks = vec![json!({"type": "markdown", "text": text})];
         let posted = self
             .post_blocks(

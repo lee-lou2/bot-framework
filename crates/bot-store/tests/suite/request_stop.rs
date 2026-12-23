@@ -77,6 +77,17 @@ async fn every_unfinished_earlier_request_of_mine_here_stops_and_nothing_else() 
         .await
         .unwrap();
     let busy = running(&db, "b", OWNER, "d1", "look something up").await;
+    for (id, risk, error) in [
+        ("w1", "write", false),
+        ("w2", "write", true),
+        ("w3", "read", false),
+    ] {
+        begin_call(&db, &busy.attempt, id).await;
+        db.sql(&format!(
+            "update bot_calls set risk = '{risk}', state = 'done', tool = 'tool.{id}', result = '{{\"isError\":{error}}}' where call = '{id}'"
+        ))
+        .await;
+    }
     let queued = running(&db, "c", OWNER, "d1", &"then book a room ".repeat(8)).await;
     db.sql(&format!(
         "update bot_runs set state = 'retry', lease_until_ms = null, lease_owner = null, not_before_ms = bot_now_ms() + 600000 where id = '{}'",
@@ -99,6 +110,7 @@ async fn every_unfinished_earlier_request_of_mine_here_stops_and_nothing_else() 
             format!("{preview}…")
         ])
     );
+    assert_eq!(stopped["already_done"], serde_json::json!(["tool.w1"]));
     assert_eq!(cancelling(&db, &waiting.attempt.run).await.0, "cancelled");
     assert_eq!(cancelling(&db, &queued.attempt.run).await.0, "cancelled");
     assert_eq!(

@@ -178,7 +178,8 @@ impl SlackGateway {
                 id: message.channel.clone(),
                 thread: message.thread_ts.clone(),
             };
-            match self.try_stop(install, &routes, &here, &message.user).await {
+            let stopped = self.try_stop(install, &routes, &here, &message.user, true);
+            match stopped.await {
                 StopWord::Pass => {}
                 StopWord::Handled => return true,
                 StopWord::Retry => return false,

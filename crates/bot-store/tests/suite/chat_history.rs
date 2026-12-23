@@ -163,6 +163,9 @@ async fn past_turns_say_how_they_ended_and_which_tools_ran() {
         .await;
     }
     begin_call(&db, &run.attempt, "c3").await;
+    begin_call(&db, &run.attempt, "c4").await;
+    db.sql("update bot_calls set risk = 'write', state = 'done', result = '{\"content\":[],\"isError\":true}' where call = 'c4'")
+        .await;
     finish(&db, &run, "Done.").await;
 
     let failed = take(&db, chat("2", "room", "and this?"), false).await;
@@ -210,9 +213,23 @@ async fn past_turns_say_how_they_ended_and_which_tools_ran() {
         outcome: PastOutcome::Done,
         receipt: kept.then(|| format!(r#"{{"id":"{id}"}}"#)),
     };
+    let failed = &turns[1].calls[2];
     assert_eq!(
-        turns[1].calls,
+        turns[1].calls[..2],
         [call("c1", false), call("c2", true)],
         "reads keep only their name, and a call that never started is not listed"
     );
+    assert_eq!(
+        (turns[1].calls.len(), failed.outcome),
+        (3, PastOutcome::Failed)
+    );
+
+    // Somebody else in the room learns that the tool ran, not what it answered.
+    finish(&db, &run, "Again.").await;
+    let mut other = chat("5", "room", "what was that?");
+    other.event.principal = bot_core::id::PrincipalId("telegram:43".into());
+    let other = take(&db, other, false).await;
+    let seen = past(&db, &other).await;
+    assert_eq!(seen[1].calls[1].outcome, PastOutcome::Done);
+    assert_eq!(seen[1].calls[1].receipt, None);
 }

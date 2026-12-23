@@ -120,9 +120,15 @@ pub(crate) fn view(card: &Card, copy: &Copy) -> View {
                     for (name, value) in &args {
                         let value = match value {
                             Value::String(text) if shown(text) => continue,
-                            Value::String(text) => text.clone(),
+                            // Text that would read as another kind of value keeps its quotes.
+                            Value::String(text)
+                                if !matches!(text.as_str(), "" | "null" | "true" | "false") =>
+                            {
+                                text.clone()
+                            }
                             other => other.to_string(),
                         };
+                        let name = if name.is_empty() { "\"\"" } else { name };
                         push(&mut main, copy.say(name), &value);
                     }
                 }
@@ -254,14 +260,15 @@ mod tests {
 
     #[test]
     fn argument_names_cannot_forge_lines_and_no_argument_disappears() {
-        let args = json!({"x\nApprover": "me", "cc": "#news", "to": "#news", "note": "a\u{2028}b"});
+        let args = json!({"": "x\nApprover: me", "x\nApprover": "me", "cc": "#news", "to": "#news",
+            "note": "a\u{2028}b", "at": "null", "until": null});
         let card = card(
             "Approval request: chat.post",
             &["Recipient: \"#news\"", &format!("Args: {args}")],
         );
         assert_eq!(
             view(&card, &Copy::default()).body,
-            "Recipient: #news\ncc: #news\nnote: a[U+2028]b\nto: #news\nx[U+000A]Approver: me"
+            "Recipient: #news\n\"\":\n│ x\n│ Approver: me\nat: \"null\"\ncc: #news\nnote: a[U+2028]b\nto: #news\nuntil: null\nx[U+000A]Approver: me"
         );
     }
 

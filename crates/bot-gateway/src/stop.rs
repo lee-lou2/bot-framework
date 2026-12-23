@@ -1,21 +1,38 @@
 //! Stop words and who may stop a running task, shared by the chat gateways.
 use crate::copy::Copy;
-use bot_core::{id::PrincipalId, profile::Snapshot, text::preview};
+use bot_core::{id::PrincipalId, port::OpenRequest, profile::Snapshot, text::preview};
 
 pub(crate) const STOPPED: &str = "🛑 Stopped. Anything already done stays done.";
+const LEFTOVERS: &str = "Already done and not undone: {tools}. Ask if that should be undone, too.";
 pub(crate) const NOT_YOURS: &str = "Only the person who asked or an admin can stop this task.";
 
 const NAMED_CHARS: usize = 60;
 
 /// Names what was stopped, for whoever cannot tell from where they said so.
-pub(crate) fn stopped_notice(copy: &Copy, requests: &[String]) -> String {
+pub(crate) fn stopped_notice(copy: &Copy, requests: &[OpenRequest]) -> String {
     let mut notice = copy.say(STOPPED).to_owned();
     for request in requests {
-        let line = request.split_whitespace().collect::<Vec<_>>().join(" ");
+        let line = request
+            .text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         notice.push_str("\n• ");
         notice.push_str(&preview(&line, NAMED_CHARS));
     }
     notice
+}
+
+/// What the stopped requests had already changed, such as a schedule that goes on.
+pub(crate) fn leftovers(copy: &Copy, requests: &[OpenRequest]) -> Option<String> {
+    let mut tools: Vec<&str> = Vec::new();
+    for tool in requests.iter().flat_map(|request| &request.done) {
+        let name = copy.say(&tool.0);
+        if !tools.contains(&name) {
+            tools.push(name);
+        }
+    }
+    (!tools.is_empty()).then(|| copy.fill(LEFTOVERS, &[("tools", &tools.join(", "))]))
 }
 
 /// Footer Slack adds under messages an app sends for a person.

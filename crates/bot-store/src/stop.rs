@@ -33,7 +33,11 @@ async fn open_in(
     before: Option<&(String, i64)>,
 ) -> R<Vec<OpenRequest>> {
     let rows = sqlx::query(
-        "select r.id, r.principal, r.thread, r.input from bot_runs r
+        "select r.id, r.principal, r.thread, r.input,
+                array(select distinct c.tool from bot_calls c join bot_runs t on t.profile = c.profile and t.id = c.run
+                      where t.profile = r.profile and t.root = r.id and c.state = 'done' and c.risk is distinct from 'read'
+                        and c.result not like '%\"isError\":true%') as done
+         from bot_runs r
          where r.profile = $1 and r.parent is null and not r.private and not r.cancel_requested
            and r.state in ('ready', 'retry', 'leased', 'waiting')
            and r.conv_kind = $2 and r.conv_id = $3
@@ -61,6 +65,11 @@ async fn open_in(
                 run: RunId(row.get("id")),
                 principal: PrincipalId(row.get("principal")),
                 text: text_of(row.get("input")),
+                done: row
+                    .get::<Vec<String>, _>("done")
+                    .into_iter()
+                    .map(ToolId)
+                    .collect(),
             };
             (row.get("thread"), request)
         })
@@ -141,13 +150,14 @@ impl Store {
         .await?;
         earlier.retain(|request| request.principal.0 == principal);
         let actor = PrincipalId(principal.clone());
-        let (mut stopped, mut audits) = (Vec::new(), Vec::new());
+        let (mut stopped, mut done, mut audits) = (Vec::new(), Vec::new(), Vec::new());
         for request in &earlier {
             let id = &request.run.0;
             if cancel_tree(&mut tx, &at.profile.0, id, &actor, &mut audits).await? == 0 {
                 continue;
             }
             stopped.push(preview(&request.text, STOPPED_PREVIEW_CHARS));
+            done.extend(request.done.iter().map(|tool| tool.0.as_str()));
             audits.push(OwnedEntry::new(
                 &at.profile.0,
                 &principal,
@@ -156,7 +166,11 @@ impl Store {
                 "requester_stop",
             ));
         }
-        let receipt = json!({ "stopped": stopped.len(), "requests": stopped }).to_string();
+        let mut receipt = json!({ "stopped": stopped.len(), "requests": stopped });
+        if !done.is_empty() {
+            receipt["already_done"] = json!(done);
+        }
+        let receipt = receipt.to_string();
         finish_call(&mut tx, &s, &receipt, approval.as_deref()).await?;
         audits.push(done_entry(&at.profile.0, &principal, &s.call.0, sealed));
         audit::append_many(&mut tx, &audits).await?;

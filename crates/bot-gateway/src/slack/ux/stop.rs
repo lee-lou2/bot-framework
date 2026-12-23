@@ -12,13 +12,13 @@ use crate::{
         frame::Button,
         socket::Installation,
     },
-    stop::{NOT_YOURS, can_stop, stopped_notice},
+    stop::{NOT_YOURS, can_stop, leftovers, stopped_notice},
 };
 use bot_core::{
     id::{PrincipalId, ProfileId, RunId},
-    port::{Error, OpenRequest},
+    port::Error,
     profile::Snapshot,
-    state::Conversation,
+    state::{Conversation, RunState},
 };
 use serde_json::{Value, json};
 use std::sync::Mutex;
@@ -139,7 +139,8 @@ impl SlackUx {
         true
     }
 
-    /// Intercepts a stop word and cancels what the actor means by it.
+    /// Intercepts a stop word and cancels what the actor means by it. Without a mention (`called`) it may be meant for
+    /// somebody else, so it reaches only what is running in that thread.
     pub async fn on_stop_word(
         &self,
         ingress: &Ingress,
@@ -147,6 +148,7 @@ impl SlackUx {
         snapshot: Option<&Snapshot>,
         conversation: &Conversation,
         user: &str,
+        called: bool,
     ) -> StopWord {
         let Some(actor) = (!user.is_empty())
             .then(|| identity::slack(&install.alias, user))
@@ -159,44 +161,70 @@ impl SlackUx {
             Err(Error::Unavailable) => return StopWord::Retry,
             Err(_) => return StopWord::Handled,
         }
-        let open =
-            self.admin
-                .open_requests(install.profile.clone(), conversation.clone(), actor.clone());
-        let mut open = match open.await {
-            Ok(open) if !open.is_empty() => open,
-            Err(Error::Unavailable) => return StopWord::Retry,
-            Ok(_) | Err(_) => return StopWord::Pass,
-        };
         let home = Place {
             profile: &install.profile,
             workspace: &install.alias,
             channel: &conversation.id,
             thread_ts: conversation.thread.as_deref().unwrap_or_default(),
         };
+        let open =
+            self.admin
+                .open_requests(install.profile.clone(), conversation.clone(), actor.clone());
+        let mut open = match open.await {
+            Ok(open) => open,
+            Err(Error::Unavailable) => return StopWord::Retry,
+            Err(_) => return StopWord::Pass,
+        };
+        open.retain(|request| {
+            let active = self.active_by_run(&request.run.0);
+            called || active.is_some_and(|active| active.info.thread_ts == home.thread_ts)
+        });
+        if open.is_empty() {
+            return StopWord::Pass;
+        }
         open.retain(|request| can_stop(snapshot, &actor, &request.principal));
         if open.is_empty() {
             self.deny_stop(&home, user).await;
             return StopWord::Handled;
         }
-        let (mut settled, mut shown) = (true, false);
-        let texts: Vec<String> = open.iter().map(|request| request.text.clone()).collect();
-        for OpenRequest { run, .. } in open {
+        let (mut settled, mut shown, mut stopped) = (true, false, Vec::new());
+        for request in open {
+            let run = &request.run;
             if let Some(active) = self.active_by_run(&run.0) {
                 shown |= active.info.thread_ts == home.thread_ts;
                 settled &= self.confirm_stop(&active, actor.clone()).await;
             } else {
                 settled &= self
-                    .cancel(&install.profile, &run, actor.clone())
+                    .cancel(&install.profile, run, actor.clone())
                     .await
                     .is_some();
+            }
+            // It may have finished in the moment before the cancellation.
+            let now = self
+                .runs
+                .progress(install.profile.clone(), run.clone())
+                .await;
+            let state = now.ok().flatten().map(|progress| progress.state);
+            if !matches!(state, Some(RunState::Succeeded | RunState::Dead)) {
+                stopped.push(request);
             }
         }
         if !settled {
             return StopWord::Retry;
         }
+        let copy = &self.creds.host().copy;
+        let mut lines = Vec::new();
         // The card appears where the stopped request runs, which this process may not know or may be another thread.
         if !shown {
-            let text = stopped_notice(&self.creds.host().copy, &texts);
+            lines.push(if stopped.is_empty() {
+                copy.say(STOP_GONE).to_owned()
+            } else {
+                stopped_notice(copy, &stopped)
+            });
+        }
+        lines.extend(leftovers(copy, &stopped));
+        if !lines.is_empty() {
+            let text = lines.join("\n");
             let blocks = vec![markdown_block(&text)];
             self.post_blocks(
                 home.profile,

@@ -183,6 +183,45 @@ async fn an_unmentioned_reply_shows_nothing_but_a_stop_word_still_reaches_it() {
 }
 
 #[tokio::test]
+async fn an_unmentioned_stop_word_ends_nothing_outside_its_thread() {
+    let rig = thread_rig().await;
+    let call = mention_frame("E1", "T1", "C1", "U1", "70.1", "<@UBOT> compare the plans");
+    let aside = post_frame("E2", ("T1", "C1"), "U1", "50.2", Some("50.0"), "stop");
+    for (id, frame) in [("E1", call), ("E2", aside)] {
+        rig.slack.push(frame).await;
+        assert!(rig.slack.until(|s| s.acks().contains(&id.into())).await);
+    }
+    assert!(rig.admin.cancels().is_empty());
+    assert_eq!(rig.store.inner.accepted().len(), 2, "said to somebody else");
+}
+
+#[tokio::test]
+async fn a_stop_says_what_was_already_done_and_when_it_came_too_late() {
+    let rig = thread_rig().await;
+    let call = mention_frame("E1", "T1", "C1", "U1", "70.1", "<@UBOT> remind me at nine");
+    rig.slack.push(call).await;
+    assert!(rig.slack.until(|s| s.acks().contains(&"E1".into())).await);
+    let run = rig.store.inner.accepted()[0].run.clone();
+    rig.admin.did(&run, "schedule.create");
+    let stop = mention_frame("E2", "T1", "C1", "U1", "71.1", "<@UBOT> stop");
+    rig.slack.push(stop).await;
+    let said = |s: &FakeSlack| -> Vec<String> {
+        let posts = s.calls("chat.postMessage").into_iter();
+        let posts = posts.filter(|post| post.body["thread_ts"] == "71.1");
+        posts
+            .map(|post| post.body["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert!(rig.slack.until(|s| !said(s).is_empty()).await);
+    assert_eq!(
+        said(&rig.slack),
+        [
+            "🛑 Stopped. Anything already done stays done.\n• remind me at nine\nAlready done and not undone: schedule.create. Ask if that should be undone, too."
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_failed_unmentioned_reply_gets_a_mark_and_no_words() {
     let rig = thread_rig().await;
     let reply = post_frame("E1", ("T1", "C1"), "U1", "50.1", Some("50.0"), "and B?");

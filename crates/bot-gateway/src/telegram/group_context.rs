@@ -2,7 +2,7 @@
 //!
 //! Group messages are kept only for bots with `group_context` set. They are untrusted text from anyone in the chat and
 //! reach the database solely inside the payload of a request that called the bot.
-use super::parse::Upload;
+use super::uploads::Upload;
 use crate::chat::newest_within;
 use bot_core::media::MAX_IMAGES_PER_TURN;
 use serde_json::{Value, json};

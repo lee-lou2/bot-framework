@@ -234,6 +234,8 @@ pub enum Ending {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PastOutcome {
     Done,
+    /// The tool ran and answered with an error.
+    Failed,
     /// The approver declined, so nothing ran.
     Rejected,
     /// The approval card lapsed unanswered, so nothing ran.

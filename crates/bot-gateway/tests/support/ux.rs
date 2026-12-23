@@ -4,7 +4,7 @@ use bot_core::{
     command::{
         Accept, AcceptExtras, Beat, Completion, Failure, Finish, Retry, RunOutcome, Step, Turn,
     },
-    id::{Attempt, PrincipalId, ProfileId, RunId},
+    id::{Attempt, PrincipalId, ProfileId, RunId, ToolId},
     intake::{Replies, RequestKey, RequestState, RunProgress},
     port::{Error, OpenRequest, Reply, RunAdmin, RunStore},
     state::{Conversation, ConversationKind, RunContext, RunState},
@@ -149,9 +149,18 @@ pub struct FakeAdmin {
     cancels: Mutex<Vec<(ProfileId, RunId, PrincipalId, String)>>,
     failures: Mutex<VecDeque<Error>>,
     gate: Mutex<Option<Arc<Semaphore>>>,
+    done: Mutex<HashMap<RunId, Vec<ToolId>>>,
 }
 
 impl FakeAdmin {
+    /// The run has already used this tool to change something.
+    pub fn did(&self, run: &RunId, tool: &str) {
+        let mut done = self.done.lock().unwrap();
+        done.entry(run.clone())
+            .or_default()
+            .push(ToolId(tool.into()));
+    }
+
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
     }
@@ -211,6 +220,13 @@ impl RunAdmin for FakeAdmin {
                         .as_str()
                         .unwrap_or_default()
                         .to_owned(),
+                    done: self
+                        .done
+                        .lock()
+                        .unwrap()
+                        .get(&item.run)
+                        .cloned()
+                        .unwrap_or_default(),
                 };
                 (kind == "direct" || item.conversation == here, request)
             })

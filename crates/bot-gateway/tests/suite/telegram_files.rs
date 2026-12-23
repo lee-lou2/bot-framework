@@ -1,7 +1,7 @@
 //! Telegram pictures, albums, and files: what the model sees, what it can open later, and what is said when something is missing.
 use crate::support::telegram::{TelegramRig, USER_ID, dm_message, group_message};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
-use bot_core::media::extract_webhook_images;
+use bot_core::{media::extract_webhook_images, port::Error};
 use serde_json::{Value, json};
 
 const PNG_1X1: &str =
@@ -142,4 +142,33 @@ async fn a_picture_that_cannot_be_loaded_is_admitted_and_strangers_load_nothing(
         )]
     );
     assert_eq!(rig.tg.calls("getFile").len(), 1);
+}
+
+#[tokio::test]
+async fn an_album_that_could_not_be_stored_comes_again_with_all_its_parts() {
+    let rig = rig(&["P1", "P3"]).await;
+    let part = |n: u64| {
+        let mut message = with_photo(dm_message(n, ""), &format!("P{n}"), Some("sum these"));
+        message["media_group_id"] = json!("g1");
+        json!({"update_id": n, "message": message})
+    };
+    let batch = [
+        part(1),
+        json!({"update_id": 2}),
+        part(3),
+        json!({"update_id": 4}),
+    ];
+    let batch = json!({"ok": true, "result": batch});
+    let mut offset = None;
+    for (outage, expected) in [(true, 1), (false, 5)] {
+        rig.tg.push_updates(batch.clone());
+        if outage {
+            rig.store.inner.fail_next(Error::Unavailable);
+        }
+        let poll = rig.gateway.poll_once(&rig.install, &mut offset, &rig.stop);
+        poll.await.unwrap();
+        assert_eq!(offset, Some(expected));
+    }
+    let seen = requests(&rig);
+    assert_eq!(seen.last().unwrap().1, 2, "{seen:?}");
 }

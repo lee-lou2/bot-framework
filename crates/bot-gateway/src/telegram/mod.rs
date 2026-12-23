@@ -12,6 +12,7 @@ mod message;
 mod parse;
 pub mod render;
 pub mod send;
+mod uploads;
 mod ux;
 
 use crate::ingress::Ingress;
@@ -24,7 +25,6 @@ use bot_core::{
 };
 use creds::{BotCheck, Credentials};
 use group_context::GroupContext;
-use parse::{ends_in_album, join_albums};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -34,6 +34,7 @@ use std::{
 };
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
+use uploads::{ends_in_album, first_update_id, join_albums};
 use ux::{ReplyTargets, TelegramUx};
 
 const POLL_TIMEOUT_SECS: u64 = 30;
@@ -293,19 +294,23 @@ impl TelegramGateway {
                         updates = all;
                     }
                 }
-                for update in join_albums(updates) {
+                let updates = join_albums(updates);
+                for (n, update) in updates.iter().enumerate() {
                     let Some(update_id) = update["update_id"].as_i64() else {
                         continue;
                     };
                     if stop.is_cancelled() {
                         return Ok(Duration::ZERO);
                     }
-                    let settled = self.on_update(&current, &update, stop).await;
+                    let settled = self.on_update(&current, update, stop).await;
                     if !settled {
                         // Stop before advancing offset past an unsettled update so transient DB errors retry in order.
                         return Ok(self.error_backoff);
                     }
-                    *offset = Some(update_id.saturating_add(1));
+                    // An album further down may have begun before this update; a retry needs all of its parts.
+                    let open = updates[n + 1..].iter().filter_map(first_update_id).min();
+                    let next = update_id.saturating_add(1);
+                    *offset = Some(open.map_or(next, |first| first.min(next)));
                 }
                 Ok(Duration::ZERO)
             }

@@ -3,9 +3,10 @@ use super::{
     Installation, TelegramGateway,
     group_context::{Heard, unix_now},
     parse::{
-        Upload, forum_topic_id, mentions_bot, negative_i64, positive_u64, replies_to_bot,
-        reply_context_prefix, reply_to_message_id, sender_name, strip_bot_mention, uploads,
+        forum_topic_id, mentions_bot, negative_i64, positive_u64, replies_to_bot,
+        reply_context_prefix, reply_to_message_id, sender_name, strip_bot_mention,
     },
+    uploads::{Upload, uploads},
     ux::{Origin, StopWord, TrackedRun},
 };
 use crate::{
@@ -56,8 +57,10 @@ impl TelegramGateway {
             return Pictures::default();
         };
         let api = self.creds.api();
+        let share = (room / wanted.len()).saturating_sub(IMAGE_BYTES);
         let loads = wanted.iter().map(|(_, picture)| async {
-            let load = api.download(&token, &picture.file_id, MAX_IMAGE_BYTES);
+            let copy = picture.fitting(share);
+            let load = api.download(&token, &copy.file_id, MAX_IMAGE_BYTES);
             let bytes = tokio::time::timeout(PICTURE_BUDGET, load).await.ok()??;
             checked(&bytes)
         });
@@ -74,7 +77,7 @@ impl TelegramGateway {
             pictures.parts.push(part);
             let shown = Shown {
                 number: pictures.parts.len(),
-                reduced: picture.reduced,
+                reduced: picture.fitting(share).reduced,
                 original: picture.original,
             };
             pictures.shown.insert(upload.file_id.clone(), shown);

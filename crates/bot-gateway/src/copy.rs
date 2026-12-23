@@ -34,6 +34,7 @@ pub const TEXTS: &[&str] = &[
     "This task has already finished or the prompt has expired.",
     "Only the person who asked or an admin can stop this task.",
     "🛑 Stopped. Anything already done stays done.",
+    "Already done and not undone: {tools}. Ask if that should be undone, too.",
     // Approval cards
     "Approval request",
     "Memory share approval",

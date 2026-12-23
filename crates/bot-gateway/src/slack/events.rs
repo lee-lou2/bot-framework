@@ -105,12 +105,13 @@ impl SlackGateway {
         routes: &Routes,
         conversation: &Conversation,
         user: &str,
+        called: bool,
     ) -> StopWord {
         let Some(ux) = &self.ux else {
             return StopWord::Pass;
         };
         let snapshot = routes.snapshot(&install.profile).map(|v| &**v);
-        ux.on_stop_word(&self.ingress, install, snapshot, conversation, user)
+        ux.on_stop_word(&self.ingress, install, snapshot, conversation, user, called)
             .await
     }
 
@@ -386,7 +387,8 @@ impl SlackGateway {
                 id: msg.channel.clone(),
                 thread: Some(home.clone()),
             };
-            match self.try_stop(install, &routes, &here, &msg.user).await {
+            let stopped = self.try_stop(install, &routes, &here, &msg.user, is_mention);
+            match stopped.await {
                 StopWord::Pass => {}
                 StopWord::Handled => {
                     self.deliveries.note_stop(&request);

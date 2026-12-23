@@ -76,7 +76,7 @@ Rust workspace that runs bots from declarative profile directories (agents, skil
 | Stopping requests | stop words `crates/bot-gateway/src/stop.rs`, `request.stop` and lookup `crates/bot-store/src/stop.rs` |
 | Fixed chat texts & approval card layout | `crates/bot-gateway/src/{copy,card}.rs` |
 | Telegram (DM, groups, cards, UX) | `crates/bot-gateway/src/telegram/{mod,handle,send,cards,ux}.rs` |
-| Names, files, surrounding messages | `crates/bot-gateway/src/{chat,image}.rs`, `crates/bot-gateway/src/slack/{surroundings,people,text}.rs`, `crates/bot-gateway/src/telegram/{message,parse,group_context}.rs` → `crates/bot-store/src/{intake,history}.rs` → `crates/bot-runtime/src/context/{history,surroundings,actions,request}.rs` |
+| Names, files, surrounding messages | `crates/bot-gateway/src/{chat,image}.rs`, `crates/bot-gateway/src/slack/{surroundings,people,text}.rs`, `crates/bot-gateway/src/telegram/{message,parse,uploads,group_context}.rs` → `crates/bot-store/src/{intake,history}.rs` → `crates/bot-runtime/src/context/{history,surroundings,actions,request}.rs` |
 | Schedules | Static cron `crates/bot-runtime/src/scheduler.rs`+`crates/bot-core/src/cron.rs`, chat schedules `crates/bot-store/src/user_schedule.rs`+`crates/bot-broker/src/service/schedule.rs` |
 | Memory & private DM | `crates/bot-core/src/memory.rs`, `crates/bot-store/src/{memory,memory_search,memory_ops,memory_auto,share,private}.rs`, `crates/bot-runtime/src/{embeddings.rs,memory_judge.rs,context/memory.rs,worker/memory.rs}`, `crates/bot-broker/src/{private.rs,service/memory.rs}` |
 | Pre-approval grants | `crates/bot-core/src/grant.rs`, `crates/bot-store/src/grants.rs`, `crates/bot-broker/src/preapproval.rs`, `crates/bot-admin/src/preapproval.rs` |
