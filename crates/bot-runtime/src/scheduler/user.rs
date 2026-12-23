@@ -1,8 +1,7 @@
 //! Chat-created user schedule firing with live-revision re-evaluation and fair keyset pagination.
 //!
-//! Each pass serves every schedule at most once (`Pass::served`) so backlogged recurring schedules
-//! advancing into later pages cannot starve others, while carrying `more_due` to the end of the
-//! pass to trigger an immediate follow-up pass.
+//! Each pass serves every schedule at most once (`Pass::served`), so a retried page never handles a row twice.
+//! Occurrences a recurring schedule missed become one run, the latest.
 
 use super::Scheduler;
 use crate::cron::Cron;
@@ -23,7 +22,6 @@ use std::{collections::HashSet, time::SystemTime};
 pub(super) struct Pass {
     after: Option<DueKey>,
     served: HashSet<(ProfileId, ScheduleId)>,
-    more_due: bool,
 }
 
 enum Row<'a> {
@@ -100,11 +98,15 @@ pub(crate) fn plan(
             match cron.next_after(zone, s.cursor) {
                 None => NextOccurrence::Close(CloseReason::Finished),
                 Some(first) if first > now => NextOccurrence::WaitUntil(first),
-                Some(first) => NextOccurrence::Fire {
-                    at: first,
-                    next: cron.next_after(zone, first),
-                    scopes,
-                },
+                Some(first) => {
+                    // Occurrences missed while nothing ran are one late run, the latest, not a burst.
+                    let at = cron.last_in(zone, s.cursor, now).unwrap_or(first);
+                    NextOccurrence::Fire {
+                        at,
+                        next: cron.next_after(zone, at),
+                        scopes,
+                    }
+                }
             }
         }
     };
@@ -147,27 +149,24 @@ impl Scheduler {
         // Process valid and unreadable rows in storage order so a locked broken row does not stall earlier rows.
         for row in in_page_order(&page) {
             match row {
-                Row::Broken(u) => self.close_unreadable(u, page.now, &mut tick).await?,
+                Row::Broken(u) => self.close_unreadable(u, &mut tick).await?,
                 Row::Ready(s) => self.step(s, page.now, &mut tick).await?,
             }
         }
         // Only update the pass cursor after the whole page succeeds so transient store errors retry this page.
-        let mut backlog = page.next.is_some();
         if let Ok(mut pass) = self.user_pass.lock() {
             pass.after.clone_from(&page.next);
             if page.next.is_none() {
-                backlog |= std::mem::take(&mut pass.more_due);
                 pass.served.clear();
             }
         }
-        tick.backlog = backlog;
+        tick.backlog = page.next.is_some();
         Ok(tick)
     }
 
     async fn close_unreadable(
         &self,
         u: &UnreadableSchedule,
-        now: SystemTime,
         tick: &mut UserTick,
     ) -> Result<(), Error> {
         if self.served(&u.profile, &u.id) {
@@ -184,7 +183,7 @@ impl Scheduler {
             checked_revision,
             next: NextOccurrence::Close(reason),
         };
-        self.advance_one(command, now, tick).await?;
+        self.advance_one(command, tick).await?;
         self.serve(&u.profile, &u.id);
         Ok(())
     }
@@ -219,9 +218,7 @@ impl Scheduler {
             checked_revision,
             next,
         };
-        if self.advance_one(command, now, tick).await? {
-            self.note_more_due();
-        }
+        self.advance_one(command, tick).await?;
         self.serve(&s.profile, &s.id);
         Ok(())
     }
@@ -229,21 +226,15 @@ impl Scheduler {
     async fn advance_one(
         &self,
         command: AdvanceSchedule,
-        now: SystemTime,
         tick: &mut UserTick,
-    ) -> Result<bool, Error> {
+    ) -> Result<(), Error> {
         let (closes, waits) = (
             matches!(command.next, NextOccurrence::Close(_)),
             matches!(command.next, NextOccurrence::WaitUntil(_)),
         );
-        let remaining =
-            matches!(&command.next, NextOccurrence::Fire { next: Some(next), .. } if *next <= now);
         let (profile, id) = (command.profile.0.clone(), command.id.0.clone());
         match self.deps.user.advance(command).await {
-            Ok(Some(_)) => {
-                tick.fired += 1;
-                return Ok(remaining);
-            }
+            Ok(Some(_)) => tick.fired += 1,
             Ok(None) if closes => tick.closed += 1,
             Ok(None) if waits => tick.waiting += 1,
             Ok(None) => {}
@@ -253,19 +244,13 @@ impl Scheduler {
             }
             Err(error) => return Err(error),
         }
-        Ok(false)
+        Ok(())
     }
 
     fn served(&self, profile: &ProfileId, id: &ScheduleId) -> bool {
         self.user_pass
             .lock()
             .is_ok_and(|pass| pass.served.contains(&(profile.clone(), id.clone())))
-    }
-
-    fn note_more_due(&self) {
-        if let Ok(mut pass) = self.user_pass.lock() {
-            pass.more_due = true;
-        }
     }
 
     fn serve(&self, profile: &ProfileId, id: &ScheduleId) {

@@ -166,6 +166,8 @@ mod schedule;
 mod schedule_create_approval;
 #[path = "suite/schedule_destination.rs"]
 mod schedule_destination;
+#[path = "suite/schedule_due_time.rs"]
+mod schedule_due_time;
 #[path = "suite/schedule_list.rs"]
 mod schedule_list;
 #[path = "suite/schedule_seal.rs"]

@@ -11,6 +11,8 @@ use std::borrow::Cow;
 pub const SURROUNDINGS: &str = "surroundings";
 /// Set to `true` instead when those messages were wanted but could not be read.
 pub const SURROUNDINGS_MISSING: &str = "surroundings_missing";
+/// Payload key of a run a chat schedule fired: the instant it was due, in Unix milliseconds. Written by the host only.
+pub const SCHEDULED_FOR_MS: &str = "scheduled_for_ms";
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct RequestKey {

@@ -1,5 +1,5 @@
 //! PostgreSQL + scheduler tests for user-schedule fairness and head-of-line blocking avoidance.
-//! Verifies keyset pagination advances past held rows within one cycle, preserves held occurrences without loss, bounds recovery under continuous arrivals, and gives overdue recurring schedules one turn per pass.
+//! Verifies keyset pagination advances past held rows within one cycle, preserves held occurrences without loss, bounds recovery under continuous arrivals, and runs a recurring backlog once.
 
 use crate::support::*;
 use bot_broker::testing::{FakeCatalog, snapshot};
@@ -325,9 +325,29 @@ async fn overdue_healthy(w: &World) -> Vec<String> {
     .unwrap()
 }
 
+/// Ticks until a pass reports no more pages.
+async fn until_rest(w: &World, scheduler: &Scheduler, seen: &mut usize) -> Vec<String> {
+    let mut fired = Vec::new();
+    for _ in 0..100 {
+        let (fresh, backlog) = one_tick(w, scheduler, seen).await;
+        fired.extend(fresh);
+        if !backlog {
+            return fired;
+        }
+    }
+    panic!("the pass never ended");
+}
+
+/// The backlog of thirty missed minutes is one run; a minute may pass while the test runs, adding at most one more.
+async fn assert_backlog_merged(w: &World) {
+    let all = occurrences_of(w, "r-minutely").await;
+    let now = w.pg.scalar::<i64>("select bot_now_ms()").await;
+    assert!((1..=2).contains(&all.len()), "{all:?}");
+    assert!(all.iter().all(|at| now - at < 120_000), "{all:?} vs {now}");
+}
+
 #[tokio::test]
-async fn an_overdue_recurring_schedule_gets_one_turn_per_pass_and_the_others_fire_in_the_first_ticks()
- {
+async fn an_overdue_recurring_schedule_fires_once_for_its_backlog_and_the_others_fire_too() {
     let Some(w) = world().await else {
         return;
     };
@@ -340,59 +360,40 @@ async fn an_overdue_recurring_schedule_gets_one_turn_per_pass_and_the_others_fir
     let scheduler = scheduler(&w, &routes, 1);
     let mut seen = 0;
 
-    // First pass: fire recurring once, skip its re-entry in the same pass, hold `h-held`, fire `z-free`.
+    // First pass: fire the backlog once, hold `h-held`, fire `z-free`.
     let mut order = Vec::new();
-    for _ in 0..4 {
-        let (fresh, backlog) = one_tick(&w, &scheduler, &mut seen).await;
-        order.push((fresh, backlog));
+    for _ in 0..3 {
+        order.push(one_tick(&w, &scheduler, &mut seen).await);
     }
     assert_eq!(
         order,
         [
             (vec!["r-minutely".to_owned()], true),
             (vec![], true),
-            (vec![], true),
-            (vec!["z-free".to_owned()], true),
+            (vec!["z-free".to_owned()], false),
         ]
     );
     assert!(occurrences_of(&w, "h-held").await.is_empty());
     assert_eq!(routes.asked(), 1);
 
     routes.now_says(Ok(channel("T1/C9")));
-    let mut after = Vec::new();
-    for _ in 0..3 {
-        after.push(one_tick(&w, &scheduler, &mut seen).await.0);
-    }
+    let after = until_rest(&w, &scheduler, &mut seen).await;
     assert_eq!(
-        after,
-        [
-            vec!["r-minutely".to_owned()],
-            vec![],
-            vec!["h-held".to_owned()]
-        ]
+        after.iter().filter(|id| *id == "h-held").count(),
+        1,
+        "{after:?}"
     );
-
-    let mut ticks = 0;
-    loop {
-        let (_, backlog) = one_tick(&w, &scheduler, &mut seen).await;
-        ticks += 1;
-        assert!(ticks <= 100, "failed to catch up");
-        if !backlog {
-            break;
-        }
-    }
     assert_eq!(overdue_healthy(&w).await, Vec::<String>::new());
-    let all = occurrences_of(&w, "r-minutely").await;
-    assert!(all.len() >= 29, "expected ~30 occurrences: {}", all.len());
-    assert!(all.windows(2).all(|pair| pair[1] - pair[0] == 60_000));
+    assert_backlog_merged(&w).await;
+    let recurring = occurrences_of(&w, "r-minutely").await.len() as i64;
     assert_eq!(
         w.pg.scalar::<i64>("select count(*) from bot_runs").await,
-        runs + all.len() as i64 + 2
+        runs + recurring + 2
     );
 }
 
 #[tokio::test]
-async fn a_held_row_behind_an_overdue_recurring_schedule_does_not_cut_the_catch_up_short() {
+async fn a_held_row_behind_an_overdue_recurring_schedule_is_left_waiting() {
     let Some(w) = world().await else {
         return;
     };
@@ -402,31 +403,9 @@ async fn a_held_row_behind_an_overdue_recurring_schedule_does_not_cut_the_catch_
     let routes = Routes::new(Err(Error::Unavailable));
     let scheduler = scheduler(&w, &routes, 1);
     let mut seen = 0;
-    let mut rests = 0;
-    for tick in 1.. {
-        assert!(
-            tick <= 300,
-            "failed to catch up: {}",
-            occurrences_of(&w, "r-minutely").await.len()
-        );
-        let (_, backlog) = one_tick(&w, &scheduler, &mut seen).await;
-        if !backlog {
-            rests = tick;
-            break;
-        }
-    }
-    assert_eq!(
-        overdue_healthy(&w).await,
-        Vec::<String>::new(),
-        "rested at tick {rests}"
-    );
-    let all = occurrences_of(&w, "r-minutely").await;
-    assert!(
-        all.len() >= 29,
-        "rested at tick {rests} after only {} occurrences",
-        all.len()
-    );
-    assert!(all.windows(2).all(|pair| pair[1] - pair[0] == 60_000));
+    until_rest(&w, &scheduler, &mut seen).await;
+    assert_eq!(overdue_healthy(&w).await, Vec::<String>::new());
+    assert_backlog_merged(&w).await;
     assert!(occurrences_of(&w, "z-held").await.is_empty());
     assert_eq!(
         w.pg.scalar::<String>("select state from bot_user_schedules where id = 'z-held'")
