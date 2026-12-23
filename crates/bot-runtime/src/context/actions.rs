@@ -26,7 +26,9 @@ fn summary(calls: &[PastCall]) -> String {
     for call in calls {
         let outcome = match call.outcome {
             PastOutcome::Done => "done",
-            PastOutcome::Denied => "refused",
+            PastOutcome::Rejected => "rejected by the approver",
+            PastOutcome::Expired => "approval expired",
+            PastOutcome::Denied => "blocked",
             PastOutcome::Unconfirmed => "outcome unknown",
         };
         let text = match &call.receipt {

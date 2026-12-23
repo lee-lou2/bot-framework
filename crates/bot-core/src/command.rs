@@ -236,6 +236,11 @@ pub enum Ending {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PastOutcome {
     Done,
+    /// The approver declined, so nothing ran.
+    Rejected,
+    /// The approval card lapsed unanswered, so nothing ran.
+    Expired,
+    /// Blocked by a rule; nothing ran.
     Denied,
     /// Started without a confirmed result.
     Unconfirmed,

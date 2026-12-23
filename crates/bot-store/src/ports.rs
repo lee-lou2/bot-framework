@@ -23,8 +23,9 @@ use bot_core::{
         RunProgress,
     },
     ledger::{
-        ApprovalState, CallLedger, CallRecord, Decision, FinishCall, OpenApproval, PrivateLedger,
-        PrivateOutcome, PrivatePermit, PrivateRequest, PrivateStart, StartCall, StoredApproval,
+        ApprovalEnd, ApprovalState, CallLedger, CallRecord, Decision, FinishCall, OpenApproval,
+        PrivateLedger, PrivateOutcome, PrivatePermit, PrivateRequest, PrivateStart, StartCall,
+        StoredApproval,
     },
     port::{
         AuditLog, DelegationStore, EffectJournal, EffectPermit, Reply, RunAdmin, RunStore,
@@ -210,6 +211,10 @@ impl CallLedger for Store {
 
     fn lookup(&self, attempt: Attempt, call: CallId) -> Reply<'_, Option<CallRecord>> {
         reply!(async move { self.call_lookup(&attempt, &call).await })
+    }
+
+    fn approval_end(&self, attempt: Attempt, call: CallId) -> Reply<'_, Option<ApprovalEnd>> {
+        reply!(async move { self.call_approval_end(&attempt, &call).await })
     }
 
     fn done_results(&self, attempt: Attempt) -> Reply<'_, Vec<JsonPayload>> {

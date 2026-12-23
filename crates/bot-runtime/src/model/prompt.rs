@@ -1,6 +1,6 @@
 //! Markdown stdin conversation rendering and tool-output clipping for CLI model runners.
 
-use super::{CallEnd, ModelRequest, Role};
+use super::{BLOCKED, CallEnd, ModelRequest, Role, approval_text};
 use serde_json::Value;
 
 pub(crate) const INSTRUCTION: &str =
@@ -122,8 +122,11 @@ pub(crate) fn render_stdin(request: &ModelRequest) -> String {
             for call in &exchange.calls {
                 let result = match &call.end {
                     CallEnd::Done(result) => format!("result: {}", clip(&result.0)),
-                    CallEnd::Failed(code) => format!("failed: {code}"),
-                    CallEnd::Denied => "Not executed: approval denied or blocked.".to_owned(),
+                    CallEnd::Failed(code) => match approval_text(code) {
+                        Some(text) => text.to_owned(),
+                        None => format!("failed: {code}"),
+                    },
+                    CallEnd::Denied => BLOCKED.to_owned(),
                 };
                 out.push_str(&format!(
                     "- `{}` args {} → {result}\n",
@@ -218,7 +221,9 @@ mod tests {
         assert!(doc.contains("- `agenda.list` args {} → result: \"€"));
         assert!(doc.contains("… (truncated "));
         assert!(doc.contains(" chars) …"));
-        assert!(doc.contains("- `agenda.delete` args {\"event\":\"e1\"} → Not executed: approval denied or blocked.\n"));
+        assert!(doc.contains(
+            "- `agenda.delete` args {\"event\":\"e1\"} → Blocked by a rule; not executed.\n"
+        ));
         assert!(!doc.contains(&"€".repeat(MAX_RESULT_CHARS + 1)));
     }
 

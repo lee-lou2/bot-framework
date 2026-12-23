@@ -189,10 +189,7 @@ fn earlier_turns_become_tool_use_and_tool_result_pairs_with_request_local_ids() 
     assert_eq!(results.len(), 2);
     assert_eq!(results[0]["tool_use_id"], "t1c0");
     assert_eq!(results[0]["is_error"], true);
-    assert_eq!(
-        results[0]["content"],
-        "Not approved or blocked; not executed."
-    );
+    assert_eq!(results[0]["content"], "Blocked by a rule; not executed.");
     assert_eq!(results[1]["content"], "unavailable");
     assert_eq!(
         first["content"][1]["name"],

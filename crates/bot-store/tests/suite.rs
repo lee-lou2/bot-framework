@@ -30,6 +30,8 @@ mod api_broker_approval;
 mod api_card_set;
 #[path = "suite/api_status.rs"]
 mod api_status;
+#[path = "suite/approval_end.rs"]
+mod approval_end;
 #[path = "suite/approval_expiry_locks.rs"]
 mod approval_expiry_locks;
 #[path = "suite/audit.rs"]

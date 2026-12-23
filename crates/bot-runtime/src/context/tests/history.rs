@@ -122,6 +122,8 @@ fn tools_behind_earlier_replies_are_listed_right_before_the_question() {
                     Some(r#"{"schedule":"s1"}"#),
                 ),
                 call("mail.send", PastOutcome::Denied, None),
+                call("mail.forward", PastOutcome::Rejected, None),
+                call("mail.share", PastOutcome::Expired, None),
                 call("mail.draft", PastOutcome::Unconfirmed, None),
             ],
             ..replied("Done.")
@@ -140,7 +142,7 @@ fn tools_behind_earlier_replies_are_listed_right_before_the_question() {
     assert_eq!(
         block[2..],
         [
-            r#"- [11-24 11:20] agenda.list done ×2; schedule.create done "{\"schedule\":\"s1\"}"; mail.send refused; mail.draft outcome unknown"#,
+            r#"- [11-24 11:20] agenda.list done ×2; schedule.create done "{\"schedule\":\"s1\"}"; mail.send blocked; mail.forward rejected by the approver; mail.share approval expired; mail.draft outcome unknown"#,
             "[End of reference data]",
         ]
     );

@@ -5,7 +5,7 @@
 
 use crate::{
     audit::{self, Entry, OwnedEntry},
-    calls::{lock_call, risk_from},
+    calls::{fence, lock_call, risk_from},
     codec::*,
     db::{R, Store, Tx, ms_to_time},
 };
@@ -214,7 +214,48 @@ pub(crate) async fn consume(
     Ok(())
 }
 
+/// Why the joined approval left a blocked call unexecuted. A card the system closed, or one still live when the call
+/// was blocked, is neither: a rule blocked it.
+pub(crate) fn approval_end(row: &PgRow) -> Option<ApprovalEnd> {
+    if row.get::<String, _>("state") != "denied" {
+        return None;
+    }
+    let approval: String = row.get::<Option<String>, _>("approval_state")?;
+    match approval.as_str() {
+        "denied" | "revoked" => (row.get::<Option<String>, _>("decided_by")
+            == row.get::<Option<String>, _>("approver"))
+        .then_some(ApprovalEnd::Rejected),
+        "pending" | "approved" | "expired" => (row.get::<Option<i64>, _>("finished_ms")
+            >= row.get::<Option<i64>, _>("expires_ms"))
+        .then_some(ApprovalEnd::Expired),
+        _ => None,
+    }
+}
+
 impl Store {
+    pub(crate) async fn call_approval_end(
+        &self,
+        at: &Attempt,
+        call: &CallId,
+    ) -> R<Option<ApprovalEnd>> {
+        ids_ok(&[&call.0])?;
+        let mut tx = self.pool.begin().await?;
+        self.check_pinned(&mut tx).await?;
+        fence(&mut tx, at).await?;
+        let row = sqlx::query(
+            "select c.state, c.finished_ms, a.state as approval_state, a.approver, a.decided_by, a.expires_ms
+             from bot_calls c join bot_approvals a on a.nonce = c.approval
+             where c.profile = $1 and c.run = $2 and c.call = $3",
+        )
+        .bind(&at.profile.0)
+        .bind(&at.run.0)
+        .bind(&call.0)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(row.as_ref().and_then(approval_end))
+    }
+
     /// Read-only run context for the approver at the current generation, omitting the worker claim token.
     pub(crate) async fn approval_context(
         &self,

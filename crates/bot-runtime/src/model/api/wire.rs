@@ -10,7 +10,8 @@ pub use gemini::valid_model_segment as valid_gemini_model;
 
 use super::{names::NameTable, runner::ApiSettings, transport::Header};
 use crate::model::{
-    CallEnd, ModelError, ModelRequest, ModelStep, Role, ToolSpec, Usage, prompt::clip,
+    BLOCKED, CallEnd, ModelError, ModelRequest, ModelStep, Role, ToolSpec, Usage, approval_text,
+    prompt::clip,
 };
 use bot_core::command::{JsonPayload, TokenUsage};
 use serde_json::{Map, Value, json};
@@ -252,8 +253,11 @@ pub(crate) fn result_text(end: &CallEnd) -> (String, bool) {
         CallEnd::Failed(code) if bot_core::cli::CliRefusal::from_word(code).is_some() => {
             (code.clone(), true)
         }
-        CallEnd::Failed(code) => (format!("failed: {code}"), true),
-        CallEnd::Denied => ("Not approved or blocked; not executed.".to_owned(), true),
+        CallEnd::Failed(code) => match approval_text(code) {
+            Some(text) => (text.to_owned(), true),
+            None => (format!("failed: {code}"), true),
+        },
+        CallEnd::Denied => (BLOCKED.to_owned(), true),
     }
 }
 

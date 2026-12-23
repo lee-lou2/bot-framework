@@ -22,6 +22,18 @@ pub struct DoneCall {
     pub end: CallEnd,
 }
 
+/// What the model is told about a call a rule blocked.
+pub(crate) const BLOCKED: &str = "Blocked by a rule; not executed.";
+
+/// What the model is told when an approval stopped a call (`rejected` or `expired`).
+pub(crate) fn approval_text(code: &str) -> Option<&'static str> {
+    match code {
+        "rejected" => Some("The approver declined; not executed."),
+        "expired" => Some("The approval request expired unanswered; not executed."),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Exchange {
     pub text: String,

@@ -1,5 +1,6 @@
 //! Worker unit test suite covering step checkpointing, resume, delegation, cancellation, and concurrency.
 
+mod approval_end;
 mod delegate_refusal;
 mod delivery;
 mod fake_ledger;
