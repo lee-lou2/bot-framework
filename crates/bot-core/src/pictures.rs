@@ -10,6 +10,9 @@ pub const MAX_BYTES: usize = 700 * 1024;
 pub const MAX_PER_CALL: usize = 4;
 /// Pictures one root run may hand over, its delegated children's included.
 pub const MAX_PER_RUN: usize = 8;
+/// Longest text, in UTF-16 units, that a chat shows as a picture's caption (Telegram's limit is 1,024, with room to
+/// spare); longer text goes in its own reply so each part is sent, and retried, on its own.
+pub const MAX_CAPTION_UTF16: usize = 950;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PictureKind {
@@ -133,11 +136,19 @@ pub fn dropped_line(why: Dropped, count: usize) -> String {
     }
 }
 
-/// Appended to an answer that cannot carry its pictures.
+/// Appended to a CLI or HTTP answer, which cannot carry its pictures.
 pub fn answer_note(count: usize) -> String {
     match count {
         1 => "[1 picture was made; pictures are only sent with chat replies]".to_owned(),
         _ => format!("[{count} pictures were made; pictures are only sent with chat replies]"),
+    }
+}
+
+/// Appended to a reply bound for another destination, whose approval card cannot show pictures.
+pub fn unsent_note(count: usize) -> String {
+    match count {
+        1 => "[1 picture was not sent: pictures cannot go to another destination]".to_owned(),
+        _ => format!("[{count} pictures were not sent: pictures cannot go to another destination]"),
     }
 }
 
@@ -192,6 +203,8 @@ mod tests {
         );
         assert!(answer_note(1).starts_with("[1 picture was made"));
         assert!(answer_note(2).starts_with("[2 pictures were made"));
+        assert!(unsent_note(1).starts_with("[1 picture was not sent"));
+        assert!(unsent_note(3).starts_with("[3 pictures were not sent"));
     }
 
     #[test]

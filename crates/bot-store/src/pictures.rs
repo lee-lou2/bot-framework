@@ -13,7 +13,9 @@ use bot_core::{
     command::JsonPayload,
     id::{Attempt, CallId},
     ledger::CallPhase,
-    pictures::{Held, MAX_PER_RUN, Picture, PictureKind, answer_note, attachment},
+    pictures::{
+        Held, MAX_CAPTION_UTF16, MAX_PER_RUN, Picture, PictureKind, attachment, unsent_note,
+    },
     port::Error,
 };
 use serde_json::{Value, json};
@@ -83,13 +85,21 @@ pub(crate) async fn release(tx: &mut Tx<'_>, run: &RunRow, succeeded: bool) -> R
     Ok(())
 }
 
+fn fits_caption(body: &str) -> bool {
+    serde_json::from_str::<Value>(body).is_ok_and(|v| {
+        v["text"]
+            .as_str()
+            .is_some_and(|text| text.encode_utf16().count() <= MAX_CAPTION_UTF16)
+    })
+}
+
 fn body_of(items: &[Value]) -> R<String> {
     replies::answer(&JsonPayload(json!({ "attachments": items }).to_string()))
 }
 
-/// Puts a finished run's pictures into its reply bodies: a lone picture with nothing else attached shares the text's
-/// body (so a chat can show the text as its caption); otherwise they follow the text in bodies that stay within the
-/// document and answer limits.
+/// Puts a finished run's pictures into its reply bodies: a lone picture with nothing else attached shares the body of a
+/// text short enough to be its caption; otherwise they follow the text in bodies that stay within the document and
+/// answer limits.
 pub(crate) fn attach(bodies: &mut Vec<String>, pictures: &[Picture]) -> R<()> {
     if bodies.is_empty() || pictures.is_empty() {
         return Ok(());
@@ -102,6 +112,7 @@ pub(crate) fn attach(bodies: &mut Vec<String>, pictures: &[Picture]) -> R<()> {
     if let [item] = items.as_slice()
         && let [text] = bodies.as_slice()
         && !has_attachments(text)
+        && fits_caption(text)
     {
         let mut merged: Value = serde_json::from_str(text).map_err(|_| Error::Invalid)?;
         merged["attachments"] = json!([item]);
@@ -137,36 +148,35 @@ pub(crate) fn attach(bodies: &mut Vec<String>, pictures: &[Picture]) -> R<()> {
     Ok(())
 }
 
-/// Appends the line saying `count` pictures exist to the `text` of a result or reply, when it has one.
-pub(crate) fn noted(document: &str, count: usize) -> Option<String> {
+/// Appends `line` to the `text` of a result or reply, when it has one.
+pub(crate) fn noted(document: &str, line: &str) -> Option<String> {
     let mut value: Value = serde_json::from_str(document).ok()?;
     let text = value.get("text")?.as_str()?;
-    let text = format!("{text}\n\n{}", answer_note(count));
+    let text = format!("{text}\n\n{line}");
     value["text"] = Value::String(text);
     Some(value.to_string())
 }
 
-/// `noted` for a reply that the gateway would refuse when its text grew too long: the line then goes in its own reply.
+/// The reply set for another destination, saying that `count` pictures stayed behind. The line joins the first reply
+/// unless that would make its text too long for the gateway, and then goes in a reply of its own.
 pub(crate) fn note_answers(answers: &[JsonPayload], count: usize) -> Vec<JsonPayload> {
+    let line = unsent_note(count);
+    let short_enough = |document: &String| {
+        serde_json::from_str::<Value>(document)
+            .ok()
+            .and_then(|v| v["text"].as_str().map(|text| text.chars().count()))
+            .is_some_and(|chars| chars <= MAX_TEXT_CHARS)
+    };
     let mut answers = answers.to_vec();
-    let fits = answers
+    let joined = answers
         .first()
-        .and_then(|first| noted(&first.0, count))
-        .filter(|noted| {
-            serde_json::from_str::<Value>(noted)
-                .ok()
-                .and_then(|v| {
-                    v["text"]
-                        .as_str()
-                        .map(|t| t.chars().count() <= MAX_TEXT_CHARS)
-                })
-                .unwrap_or(false)
-        });
-    match fits {
+        .and_then(|first| noted(&first.0, &line))
+        .filter(short_enough);
+    match joined {
         Some(first) => answers[0] = JsonPayload(first),
-        None if answers.len() < MAX_ANSWERS => answers.push(JsonPayload(
-            json!({ "text": answer_note(count) }).to_string(),
-        )),
+        None if answers.len() < MAX_ANSWERS => {
+            answers.push(JsonPayload(json!({ "text": line }).to_string()));
+        }
         None => {}
     }
     answers

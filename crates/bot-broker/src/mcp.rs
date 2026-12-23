@@ -247,10 +247,16 @@ pub const PASS_KEY: &str = "bot/pass";
 pub const EXTRA_KEY: &str = "bot/extra";
 
 /// An `image` content item addressed to the person, still base64 and unchecked.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct UserImage {
     pub mime: String,
     pub data: String,
+}
+
+impl std::fmt::Debug for UserImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "UserImage({}, {} chars)", self.mime, self.data.len())
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]

@@ -106,8 +106,9 @@ fn decode(image: &UserImage) -> Result<Picture, Dropped> {
     if data.len() > MAX_BYTES {
         return Err(Dropped::TooLarge);
     }
+    let claimed = PictureKind::from_mime(&image.mime.to_ascii_lowercase());
     let kind = PictureKind::sniff(&data)
-        .filter(|kind| PictureKind::from_mime(&image.mime) == Some(*kind))
+        .filter(|kind| claimed == Some(*kind))
         .ok_or(Dropped::NotPicture)?;
     Ok(Picture { kind, data })
 }

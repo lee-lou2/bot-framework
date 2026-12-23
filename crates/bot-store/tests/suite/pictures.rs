@@ -388,14 +388,14 @@ async fn another_destination_gets_the_text_and_a_line_about_the_pictures() {
         .unwrap();
     assert_eq!(
         draft.answers[0].0,
-        json!({"text": "report\n\n[1 picture was made; pictures are only sent with chat replies]"})
+        json!({"text": "report\n\n[1 picture was not sent: pictures cannot go to another destination]"})
             .to_string()
     );
     assert!(
         draft
             .approval_json()
             .unwrap()
-            .contains("1 picture was made")
+            .contains("1 picture was not sent")
     );
 }
 

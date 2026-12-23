@@ -281,8 +281,10 @@ impl TelegramSender {
                 // The caption was the only copy of the text and nothing has arrived: say it without the file.
                 Step::Done(Delivery::Rejected) if !sent_any && single_caption.is_some() => {
                     let note = self.creds.host().copy.say(FILE_MISSING);
-                    let text = format!("{}\n\n{note}", single_caption.unwrap_or_default());
-                    return self.post_text_chunks(token, target, &text).await;
+                    let text = body.text.as_deref().unwrap_or_default();
+                    return self
+                        .post_text_chunks(token, target, &format!("{text}\n\n{note}"))
+                        .await;
                 }
                 Step::Done(delivery) => return delivery,
             }

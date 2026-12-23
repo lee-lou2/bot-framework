@@ -1,5 +1,4 @@
 use super::*;
-use crate::codec::MAX_DOC_BYTES;
 
 fn png(len: usize) -> Picture {
     let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
@@ -39,12 +38,33 @@ fn a_lone_picture_shares_the_body_of_the_text() {
     attach(&mut bodies, &[png(100)]).unwrap();
     assert_eq!(files(&bodies), [vec!["picture-1.png".to_owned()]]);
     assert_eq!(parsed(&bodies[0])["text"], "here it is");
-    // The largest picture beside the longest text still fits one document.
-    let long = "\u{1}".repeat(MAX_TEXT_CHARS);
-    let mut bodies = vec![text(&long)];
+    // The largest picture beside the longest caption still fits one document.
+    let widest = "\u{1}".repeat(MAX_CAPTION_UTF16);
+    let mut bodies = vec![text(&widest)];
     attach(&mut bodies, &[png(700 * 1024)]).unwrap();
     assert_eq!(bodies.len(), 1);
     assert!(bodies[0].len() <= MAX_DOC_BYTES, "{}", bodies[0].len());
+}
+
+#[test]
+fn a_text_too_long_for_a_caption_is_sent_apart_from_its_picture() {
+    // Counted in UTF-16 units, as a chat counts them.
+    for (long, apart) in [
+        ("x".repeat(MAX_CAPTION_UTF16), false),
+        ("x".repeat(MAX_CAPTION_UTF16 + 1), true),
+        ("\u{1f600}".repeat(MAX_CAPTION_UTF16 / 2), false),
+        ("\u{1f600}".repeat(MAX_CAPTION_UTF16 / 2 + 1), true),
+    ] {
+        let mut bodies = vec![text(&long)];
+        attach(&mut bodies, &[png(100)]).unwrap();
+        assert_eq!(
+            bodies.len(),
+            1 + usize::from(apart),
+            "{}",
+            long.chars().count()
+        );
+        assert_eq!(parsed(&bodies[0])["text"], long);
+    }
 }
 
 #[test]
@@ -105,18 +125,15 @@ fn a_reply_without_a_body_or_picture_is_left_alone() {
 
 #[test]
 fn the_note_joins_a_result_with_text_and_takes_its_own_reply_when_the_text_is_full() {
-    let noted_text = noted(&text("done"), 2).unwrap();
-    assert_eq!(
-        parsed(&noted_text)["text"],
-        format!("done\n\n{}", answer_note(2))
-    );
-    assert_eq!(noted(r#"{"content":[]}"#, 1), None);
+    let noted_text = noted(&text("done"), "[line]").unwrap();
+    assert_eq!(parsed(&noted_text)["text"], "done\n\n[line]");
+    assert_eq!(noted(r#"{"content":[]}"#, "[line]"), None);
 
     let fits = note_answers(&[JsonPayload(text("short"))], 1);
     assert_eq!(fits.len(), 1);
     let full = note_answers(&[JsonPayload(text(&"x".repeat(MAX_TEXT_CHARS)))], 1);
     assert_eq!(full.len(), 2);
-    assert_eq!(parsed(&full[1].0)["text"], answer_note(1));
+    assert_eq!(parsed(&full[1].0)["text"], unsent_note(1));
     let many = vec![JsonPayload(text(&"x".repeat(MAX_TEXT_CHARS))); MAX_ANSWERS];
     assert_eq!(note_answers(&many, 1).len(), MAX_ANSWERS);
 }

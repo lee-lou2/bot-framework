@@ -81,6 +81,12 @@ async fn pictures_for_the_person_leave_the_model_payload_and_keep_their_bytes() 
     for ((kind, _), held) in kinds.iter().zip(pictures) {
         assert_eq!((held.kind, &held.data), (*kind, &picture(*kind, 40)));
     }
+    // MIME types compare without regard to case.
+    let ran = answer_with(
+        json!({ "content": [image_item("IMAGE/PNG", &picture(PictureKind::Png, 20))] }),
+    )
+    .await;
+    assert_eq!(parts(&ran).1, [(PictureKind::Png, 20)]);
     // An audience that names the person among others counts too.
     let mut both = png(20);
     both["annotations"]["audience"] = json!(["assistant", "user"]);

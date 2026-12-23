@@ -9,6 +9,7 @@ use crate::{
 use bot_core::{
     command::{Completion, Finish, RunOutcome},
     id::{Attempt, ClaimEpoch},
+    pictures::answer_note,
     port::Error,
     schedule::quiet_completion,
 };
@@ -385,7 +386,7 @@ impl Store {
         if pictures::pushes(&conv_kind) {
             pictures::attach(&mut answers, &held)?;
         } else if !held.is_empty()
-            && let Some(noted) = pictures::noted(&result, held.len())
+            && let Some(noted) = pictures::noted(&result, &answer_note(held.len()))
         {
             result = noted;
         }
