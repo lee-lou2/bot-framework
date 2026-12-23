@@ -357,27 +357,54 @@ fn cancel_arguments_are_one_clean_id_and_the_hash_follows_the_canonical_form() {
 #[test]
 fn the_list_never_carries_instructions_or_recipients() {
     let at = parse_utc("2030-01-01T12:00:00Z").unwrap();
-    let payload = render_list(&[
-        ScheduleSummary {
-            id: ScheduleId("s1".into()),
-            timing: Timing::At(at),
-            quiet: true,
-        },
-        ScheduleSummary {
-            id: ScheduleId("s2".into()),
-            timing: Timing::Cron {
-                expression: Cron::parse("0 9 * * 1-5").unwrap(),
-                timezone: "Asia/Seoul".into(),
-            },
-            quiet: false,
-        },
-    ])
+    let elsewhere = |id: &str, timing: Timing, quiet: bool| ScheduleSummary {
+        id: ScheduleId(id.into()),
+        timing,
+        quiet,
+        next: Some(at),
+        task: None,
+    };
+    let cron = Timing::Cron {
+        expression: Cron::parse("0 9 * * 1-5").unwrap(),
+        timezone: "Asia/Seoul".into(),
+    };
+    let payload = render_list(
+        &[
+            elsewhere("s1", Timing::At(at), true),
+            elsewhere("s2", cron, false),
+        ],
+        "Asia/Seoul",
+    )
     .unwrap();
+    let next = r#""next":"2030-01-01(Tue) 21:00 (Asia/Seoul)""#;
     assert_eq!(
         payload.0,
-        r#"{"schedules":[{"at":"2030-01-01T12:00:00Z","id":"s1","quiet":true},{"cron":"0 9 * * 1-5","id":"s2","quiet":false,"timezone":"Asia/Seoul"}]}"#
+        format!(
+            r#"{{"schedules":[{{"at":"2030-01-01T12:00:00Z","elsewhere":true,"id":"s1",{next},"quiet":true}},{{"cron":"0 9 * * 1-5","elsewhere":true,"id":"s2",{next},"quiet":false,"timezone":"Asia/Seoul"}}]}}"#
+        )
     );
-    assert_eq!(render_list(&[]).unwrap().0, r#"{"schedules":[]}"#);
+    assert_eq!(render_list(&[], "UTC").unwrap().0, r#"{"schedules":[]}"#);
+}
+
+#[test]
+fn a_visible_instruction_is_cut_to_a_preview_beside_the_next_run_on_the_profile_clock() {
+    let at = parse_utc("2030-01-05T00:30:00Z").unwrap();
+    let payload = render_list(
+        &[ScheduleSummary {
+            id: ScheduleId("s1".into()),
+            timing: Timing::At(at),
+            quiet: false,
+            next: Some(at),
+            task: Some(format!("{}\nend", "가".repeat(130))),
+        }],
+        "Asia/Seoul",
+    )
+    .unwrap();
+    let listed: serde_json::Value = serde_json::from_str(&payload.0).unwrap();
+    let item = &listed["schedules"][0];
+    assert_eq!(item["task"], format!("{}…", "가".repeat(120)));
+    assert_eq!(item["next"], "2030-01-05(Sat) 09:30 (Asia/Seoul)");
+    assert!(item.get("elsewhere").is_none());
 }
 
 #[test]

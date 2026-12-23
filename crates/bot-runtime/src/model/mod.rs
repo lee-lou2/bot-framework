@@ -28,7 +28,9 @@ pub use cli::{CliConfig, CliKind, CliModel};
 pub use codex::CodexRunner;
 pub use demo::DemoModel;
 pub use driver::{Event, Output, Parser, classify, is_transient};
+pub(crate) use exchange::{BLOCKED, approval_text};
 pub use exchange::{CallEnd, DoneCall, Exchange};
+pub use prompt::DEFAULT_RESULT_CHARS;
 pub use relay::{RelayChannel, RelayGrant, TOKEN_ENV};
 #[cfg(test)]
 pub(crate) use sandbox::{FakeSandbox, Script};
@@ -102,6 +104,8 @@ pub struct ToolSpec {
 pub struct Limits {
     pub total: Duration,
     pub idle: Duration,
+    /// Characters of one tool result shown to the model; longer ones lose their middle.
+    pub tool_result_chars: usize,
 }
 
 impl Default for Limits {
@@ -109,6 +113,7 @@ impl Default for Limits {
         Self {
             total: Duration::from_secs(600),
             idle: Duration::from_secs(120),
+            tool_result_chars: prompt::DEFAULT_RESULT_CHARS,
         }
     }
 }

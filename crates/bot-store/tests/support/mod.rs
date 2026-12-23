@@ -13,7 +13,7 @@ pub mod preapproval;
 pub mod private;
 pub mod schedule;
 
-pub use memory::{forget_memory, replace_active, resume_dead, save_memory};
+pub use memory::{forget_memory, replace_active, resume_dead, save_memory, save_memory_as};
 
 use bot_core::{command::*, id::*, ledger::*, state::*};
 use bot_store::{Config, Store};
@@ -541,7 +541,10 @@ pub async fn create(db: &TestDb, run: &RunContext, text: &str) -> MemoryId {
 
 pub async fn texts(db: &TestDb, run: &RunContext, query: &str) -> Vec<String> {
     memories(db)
-        .search(run.attempt.clone(), query.into())
+        .search_hybrid(
+            run.attempt.clone(),
+            bot_core::memory::MemoryQuery::lexical(query),
+        )
         .await
         .unwrap()
         .into_iter()

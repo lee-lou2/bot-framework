@@ -1,11 +1,12 @@
 //! Slack workspace-wide `channels: true` (`all_channels: true`) ingress, precedence, Slack Connect blocking, delivery, and DM card tests.
 use crate::delivery_support::{self, channel, posts, settled};
-use crate::support::{default_secrets, personal, rig_with};
+use crate::support::{default_secrets, personal, rig_with, settle};
 use bot_core::{
     cards::{CardJob, CardKey, CardSource, LABEL_RECIPIENT},
     command::JsonPayload,
     id::{ApprovalId, BindingId, Generation, PrincipalId, ProfileId},
     profile::Adapter,
+    slack::{BotThread, SlackEvent},
 };
 use bot_gateway::{
     host::HostConfig,
@@ -13,7 +14,7 @@ use bot_gateway::{
     testing::{
         cards::MemoryCards,
         ports::outgoing,
-        slack::{Scripted, mention_frame},
+        slack::{FakeSlack, Scripted, mention_frame, post_frame},
         *,
     },
 };
@@ -237,6 +238,24 @@ async fn slack_connect_and_unverified_channels_fail_closed_at_intake() {
         rig.store.accepted().is_empty(),
         "no Slack Connect or unverified channel may be admitted"
     );
+
+    // No answer is no verdict: the event stays unacknowledged until a redelivery finds out.
+    let busy = Scripted::Raw {
+        status: 429,
+        retry_after: Some(1),
+        body: String::new(),
+    };
+    rig.slack.script("conversations.info", busy);
+    let lookups = rig.slack.calls("conversations.info").len();
+    let call = mention_frame("E8", "T1", "C502", "U1", "1700000008.000100", "<@UBOT> hi");
+    rig.slack.push(call.clone()).await;
+    let asked = |s: &FakeSlack| s.calls("conversations.info").len() > lookups;
+    assert!(rig.slack.until(asked).await);
+    settle().await;
+    assert!(!rig.slack.acks().contains(&"E8".into()));
+    rig.slack.push(call).await;
+    assert!(rig.slack.until(|s| s.acks().contains(&"E8".into())).await);
+    assert_eq!(rig.store.accepted().len(), 1);
 }
 
 #[tokio::test]
@@ -421,7 +440,7 @@ async fn progress_stream_closes_and_refuses_updates_if_channel_becomes_externall
 
     let slack = FakeSlack::start().await;
     let store = UxStore::new();
-    let admin = FakeAdmin::new();
+    let admin = FakeAdmin::over(&store);
     let catalog = TestCatalog::new([personal_with_all_channels().build()]);
     let ingress = Arc::new(Ingress::new(
         catalog,
@@ -479,4 +498,73 @@ async fn progress_stream_closes_and_refuses_updates_if_channel_becomes_externall
 
     stop.cancel();
     let _ = serve.await;
+}
+
+#[tokio::test]
+async fn a_follow_up_in_a_thread_the_bot_took_part_in_needs_no_mention_in_any_invited_channel() {
+    let events = [SlackEvent::Mention, SlackEvent::ThreadReply].into();
+    let source = Adapter::SlackChannel {
+        workspace: "home".into(),
+        channel: None,
+        events,
+    };
+    let rig = rig_with(
+        vec![personal().binding("all-ch", source, "main")],
+        default_secrets(),
+        host_all(),
+        |slack| {
+            slack.set_channel("C777", json!({"is_ext_shared": true}));
+        },
+    )
+    .await;
+    assert!(rig.slack.connected().await);
+    for channel in ["C999", "C777"] {
+        rig.threads.seed(&BotThread {
+            profile: ProfileId("personal".into()),
+            binding: BindingId("all-ch".into()),
+            team: "T1".into(),
+            bot: "UBOT".into(),
+            channel: channel.into(),
+            root_ts: "100.000001".into(),
+        });
+    }
+    let reply = |n: usize, channel: &str, root: &str, text: &str| {
+        let ts = format!("100.00001{n}");
+        post_frame(
+            &format!("E{n}"),
+            ("T1", channel),
+            "U1",
+            &ts,
+            Some(root),
+            text,
+        )
+    };
+    for (n, frame) in [
+        reply(0, "C999", "100.000001", "and the refund?"),
+        reply(1, "C999", "100.000002", "a thread without the bot"),
+        reply(2, "C777", "100.000001", "a channel shared outside"),
+        reply(3, "C999", "100.000001", "<@U2> did you see this?"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        rig.slack.push(frame).await;
+        assert!(rig.slack.until(|s| s.acks().len() == n + 1).await);
+    }
+    let accepted = rig.store.accepted();
+    let targets: Vec<&str> = accepted.iter().map(|r| r.target.as_str()).collect();
+    assert_eq!(
+        targets,
+        [
+            "agent main and the refund?",
+            "agent main @U2 did you see this?"
+        ],
+        "the model decides whether a message is for it"
+    );
+    assert!(accepted.iter().all(|r| r.quiet));
+    assert_eq!(accepted[0].conversation, "channel:C999:100.000001");
+    assert!(
+        rig.slack.calls("reactions.add").is_empty(),
+        "nobody asked, so nothing shows that the bot is reading along"
+    );
 }

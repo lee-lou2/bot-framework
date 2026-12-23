@@ -17,7 +17,7 @@ mod create;
 mod delivery;
 mod unsent;
 pub mod utc;
-pub use close::CloseReason;
+pub use close::{CLOSED_NOTICE, CloseReason, FAILED_NOTICE};
 pub use create::{CreateSeal, valid_iana_timezone};
 pub use delivery::{DELIVER_CALL, DELIVER_REVISION, DELIVER_TOOL, DELIVERY_CARD_LABEL};
 pub use unsent::{DeliveryFence, UNROUTED_NOTICE, UnsentReason};
@@ -61,12 +61,19 @@ pub struct ScheduleSpec {
     pub destination: Option<DeliveryTarget>,
 }
 
-/// Intentionally omits instruction text, destination, and origin conversation details.
+/// Characters of an instruction a list or a create receipt shows.
+pub const TASK_PREVIEW_CHARS: usize = 120;
+
+/// Intentionally omits destinations and originating conversations; `task` is the instruction only where the caller may
+/// see it (their DM or CLI, or the conversation that made the schedule).
 #[derive(Clone, Debug)]
 pub struct ScheduleSummary {
     pub id: ScheduleId,
     pub timing: Timing,
     pub quiet: bool,
+    /// When it next runs.
+    pub next: Option<SystemTime>,
+    pub task: Option<String>,
 }
 
 /// Includes the prior cursor and due timestamp so competing schedulers converge on the same occurrence.

@@ -13,6 +13,12 @@ pub enum RunState {
     Cancelled,
 }
 
+impl RunState {
+    pub fn is_final(self) -> bool {
+        matches!(self, Self::Succeeded | Self::Dead | Self::Cancelled)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EffectState {
     Started,
@@ -127,9 +133,15 @@ pub struct IntakeMeta {
     /// Replied-to Telegram message ID (`message.reply_to_message.message_id`, excluding forum creation stubs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to_message_id: Option<String>,
-    /// Self-chosen display name of the Telegram sender: the only unverified field here, for prompts only.
+    /// Self-chosen display name of the sender in a chat: unverified, for prompts only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender_name: Option<String>,
+    /// Name of the chat channel, which members can change: unverified, for prompts only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_name: Option<String>,
+    /// A final answer of exactly `<quiet>` posts nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
     /// Host-authenticated per-request knowledge scope (e.g. signed HTTP JWT `bot_scope` claim), inherited by children.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knowledge_scope: Option<String>,

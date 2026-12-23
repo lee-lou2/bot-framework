@@ -1,6 +1,6 @@
 //! Markdown stdin conversation rendering and tool-output clipping for CLI model runners.
 
-use super::{CallEnd, ModelRequest, Role};
+use super::{BLOCKED, CallEnd, ModelRequest, Role, approval_text};
 use serde_json::Value;
 
 pub(crate) const INSTRUCTION: &str =
@@ -8,7 +8,8 @@ pub(crate) const INSTRUCTION: &str =
 /// Fixed instruction for resumed sessions (original prompt is already in session history).
 pub(crate) const RESUME_INSTRUCTION: &str =
     "Continue the interrupted task and provide the final answer to the user.";
-const MAX_RESULT_CHARS: usize = 8_000;
+/// Used unless the host sets `limits.tool_result_chars`.
+pub const DEFAULT_RESULT_CHARS: usize = 8_000;
 
 /// Clips plain text keeping 60% head and 40% tail so stack traces and summaries survive truncation.
 fn clip_head_tail(text: &str, max_chars: usize) -> String {
@@ -64,9 +65,36 @@ fn largest_string_mut(value: &mut Value) -> Option<(&mut String, usize)> {
     }
 }
 
-/// Truncates tool results to `MAX_RESULT_CHARS` while preserving JSON validity, metadata (`isError`), and tails.
-pub(crate) fn clip(text: &str) -> String {
-    if text.len() <= MAX_RESULT_CHARS || text.chars().count() <= MAX_RESULT_CHARS {
+/// The text of a successful result that carries nothing else.
+fn only_text(payload: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(payload).ok()?;
+    let fields = value.as_object()?;
+    let known = |key: &String| matches!(key.as_str(), "content" | "isError");
+    if !fields.keys().all(known) || fields.get("isError").is_some_and(|flag| flag != false) {
+        return None;
+    }
+    let texts: Option<Vec<&str>> = fields
+        .get("content")?
+        .as_array()?
+        .iter()
+        .map(|item| (item["type"] == "text").then(|| item["text"].as_str())?)
+        .collect();
+    texts
+        .filter(|texts| !texts.is_empty())
+        .map(|texts| texts.join("\n"))
+}
+
+/// A tool result as the model reads it: plain text without its JSON wrapping, whose escapes only cost room.
+pub(crate) fn shown(payload: &str, max_chars: usize) -> String {
+    match only_text(payload) {
+        Some(text) => clip_head_tail(&text, max_chars),
+        None => clip(payload, max_chars),
+    }
+}
+
+/// Truncates tool results to `max_chars` while preserving JSON validity, metadata (`isError`), and tails.
+pub(crate) fn clip(text: &str, max_chars: usize) -> String {
+    if text.len() <= max_chars || text.chars().count() <= max_chars {
         return text.to_owned();
     }
     if text.trim_start().starts_with('{')
@@ -77,10 +105,10 @@ pub(crate) fn clip(text: &str) -> String {
                 break;
             };
             let current = encoded.chars().count();
-            if current <= MAX_RESULT_CHARS {
+            if current <= max_chars {
                 return encoded;
             }
-            let excess = current - MAX_RESULT_CHARS;
+            let excess = current - max_chars;
             let Some((field, field_len)) = largest_string_mut(&mut parsed) else {
                 break;
             };
@@ -94,12 +122,12 @@ pub(crate) fn clip(text: &str) -> String {
             *field = clip_head_tail(field, target);
         }
         if let Ok(encoded) = serde_json::to_string(&parsed)
-            && encoded.chars().count() <= MAX_RESULT_CHARS
+            && encoded.chars().count() <= max_chars
         {
             return encoded;
         }
     }
-    clip_head_tail(text, MAX_RESULT_CHARS)
+    clip_head_tail(text, max_chars)
 }
 
 pub(crate) fn render_stdin(request: &ModelRequest) -> String {
@@ -113,6 +141,7 @@ pub(crate) fn render_stdin(request: &ModelRequest) -> String {
         out.push_str(message.text.trim());
         out.push('\n');
     }
+    let max_chars = request.limits.tool_result_chars;
     if !request.exchanges.is_empty() {
         out.push_str("\n# Completed steps in this request\n");
         for exchange in &request.exchanges {
@@ -121,14 +150,17 @@ pub(crate) fn render_stdin(request: &ModelRequest) -> String {
             }
             for call in &exchange.calls {
                 let result = match &call.end {
-                    CallEnd::Done(result) => format!("result: {}", clip(&result.0)),
-                    CallEnd::Failed(code) => format!("failed: {code}"),
-                    CallEnd::Denied => "Not executed: approval denied or blocked.".to_owned(),
+                    CallEnd::Done(result) => format!("result: {}", shown(&result.0, max_chars)),
+                    CallEnd::Failed(code) => match approval_text(code) {
+                        Some(text) => text.to_owned(),
+                        None => format!("failed: {code}"),
+                    },
+                    CallEnd::Denied => BLOCKED.to_owned(),
                 };
                 out.push_str(&format!(
                     "- `{}` args {} → {result}\n",
                     call.tool.0,
-                    clip(&call.args.0)
+                    clip(&call.args.0, max_chars)
                 ));
             }
         }
@@ -194,7 +226,7 @@ mod tests {
 
     #[test]
     fn renders_calls_and_clips_long_results() {
-        let long = format!("\"{}\"", "€".repeat(MAX_RESULT_CHARS + 10));
+        let long = format!("\"{}\"", "€".repeat(DEFAULT_RESULT_CHARS + 10));
         let exchange = Exchange {
             text: "Checking now".into(),
             calls: vec![
@@ -218,8 +250,10 @@ mod tests {
         assert!(doc.contains("- `agenda.list` args {} → result: \"€"));
         assert!(doc.contains("… (truncated "));
         assert!(doc.contains(" chars) …"));
-        assert!(doc.contains("- `agenda.delete` args {\"event\":\"e1\"} → Not executed: approval denied or blocked.\n"));
-        assert!(!doc.contains(&"€".repeat(MAX_RESULT_CHARS + 1)));
+        assert!(doc.contains(
+            "- `agenda.delete` args {\"event\":\"e1\"} → Blocked by a rule; not executed.\n"
+        ));
+        assert!(!doc.contains(&"€".repeat(DEFAULT_RESULT_CHARS + 1)));
     }
 
     #[test]
@@ -234,9 +268,9 @@ mod tests {
             "structuredContent": {"code": "E_FAIL"}
         })
         .to_string();
-        assert!(payload.len() > MAX_RESULT_CHARS);
-        let clipped = clip(&payload);
-        assert!(clipped.chars().count() <= MAX_RESULT_CHARS);
+        assert!(payload.len() > DEFAULT_RESULT_CHARS);
+        let clipped = clip(&payload, DEFAULT_RESULT_CHARS);
+        assert!(clipped.chars().count() <= DEFAULT_RESULT_CHARS);
         let parsed: serde_json::Value =
             serde_json::from_str(&clipped).expect("clipped MCP payload must remain valid JSON");
         assert_eq!(parsed["isError"], true);
@@ -244,5 +278,27 @@ mod tests {
         let text = parsed["content"][0]["text"].as_str().unwrap();
         assert!(text.contains("HEADER-START"), "{text}");
         assert!(text.contains("KeyError: 'missing_key'"), "{text}");
+    }
+
+    #[test]
+    fn a_plain_text_result_is_shown_without_its_wrapping_and_within_the_hosts_limit() {
+        let of = |value: Value| value.to_string();
+        let text = |text: &str| serde_json::json!({"type": "text", "text": text});
+        let rows = r#"{"rows":[{"name":"A"}]}"#;
+        let plain = of(serde_json::json!({"content": [text(rows), text("two")], "isError": false}));
+        assert_eq!(shown(&plain, 100), format!("{rows}\ntwo"));
+        let long = of(serde_json::json!({"content": [text(&"\"".repeat(300))]}));
+        assert_eq!(shown(&long, 300), "\"".repeat(300), "escapes do not count");
+        let cut = shown(&long, 200);
+        assert!(cut.contains("truncated") && cut.chars().count() <= 200);
+        // An error, structured data, and a tool that answers in its own JSON keep their shape.
+        for kept in [
+            serde_json::json!({"content": [text("boom")], "isError": true}),
+            serde_json::json!({"content": [text("x")], "structuredContent": {"a": 1}}),
+            serde_json::json!({"content": []}),
+            serde_json::json!({"events": []}),
+        ] {
+            assert_eq!(shown(&of(kept.clone()), 300), of(kept));
+        }
     }
 }

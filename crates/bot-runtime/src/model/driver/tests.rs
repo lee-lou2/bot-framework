@@ -68,6 +68,7 @@ fn limits(total_ms: u64, idle_ms: u64) -> Limits {
     Limits {
         total: Duration::from_millis(total_ms),
         idle: Duration::from_millis(idle_ms),
+        ..Default::default()
     }
 }
 

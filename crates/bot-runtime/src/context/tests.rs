@@ -174,7 +174,9 @@ fn build<'a>(
         snapshot,
         run,
         history,
+        history_cut: false,
         memory,
+        preferences: &[],
         now: now(),
     })
     .unwrap()
@@ -184,9 +186,10 @@ const FULL: [&str; 3] = ["run", "calendar.read", "calendar.delete"];
 
 mod builtin;
 mod chat;
-mod group;
 mod history;
+mod preferences;
 mod request;
+mod surroundings;
 
 #[test]
 fn system_has_a_fixed_shape_and_the_conversation_ends_with_the_input() {
@@ -226,8 +229,8 @@ fn tools_are_filtered_by_request_agent_and_policy_scopes() {
     let full = build(&snap, &run_context("main", &FULL, "x"), &[], &[]);
     assert_eq!(
         ids(&full),
-        ["agenda.delete", "agenda.list", "delegate"],
-        "sorted by ID with delegate last"
+        ["agenda.delete", "agenda.list", "request.stop", "delegate"],
+        "skills by ID, then built-ins, delegate last"
     );
     let read = full.tools.iter().find(|t| t.id.0 == "agenda.list").unwrap();
     assert_eq!(
@@ -250,7 +253,7 @@ fn tools_are_filtered_by_request_agent_and_policy_scopes() {
         &[],
         &[],
     );
-    assert_eq!(ids(&reader), ["agenda.list", "delegate"]);
+    assert_eq!(ids(&reader), ["agenda.list", "request.stop", "delegate"]);
 
     let mut narrow = snapshot();
     narrow
@@ -260,13 +263,13 @@ fn tools_are_filtered_by_request_agent_and_policy_scopes() {
         .scopes = scopes(&["run", "calendar.read"]);
     assert_eq!(
         ids(&build(&narrow, &run_context("main", &FULL, "x"), &[], &[])),
-        ["agenda.list", "delegate"]
+        ["agenda.list", "request.stop", "delegate"]
     );
 
     let mut capped = snapshot();
     capped.policy.scopes = scopes(&["run"]);
     let out = build(&capped, &run_context("main", &FULL, "x"), &[], &[]);
-    assert_eq!(ids(&out), ["delegate"]);
+    assert_eq!(ids(&out), ["request.stop", "delegate"]);
     assert!(
         !out.system.contains("## Skills"),
         "skills with no visible tools are omitted from instructions"
@@ -438,7 +441,9 @@ fn bad_runs_are_rejected_and_into_request_wires_every_field() {
         snapshot: &snap,
         run: &run,
         history: &[],
+        history_cut: false,
         memory: &[],
+        preferences: &[],
         now: now(),
     };
     assert_eq!(
@@ -455,7 +460,9 @@ fn bad_runs_are_rejected_and_into_request_wires_every_field() {
         snapshot: &snap,
         run: &run,
         history: &[],
+        history_cut: false,
         memory: &[],
+        preferences: &[],
         now: now(),
     };
     assert_eq!(assemble(&input).unwrap_err(), ContextError::NotAnAgentRun);
@@ -493,7 +500,9 @@ fn static_system_prefix_stays_byte_identical_across_timestamps_and_requests() {
         snapshot: &snap,
         run: &run1,
         history: &[],
+        history_cut: false,
         memory: &[],
+        preferences: &[],
         now: UNIX_EPOCH + std::time::Duration::from_secs(1_795_487_400),
     })
     .unwrap();
@@ -501,7 +510,9 @@ fn static_system_prefix_stays_byte_identical_across_timestamps_and_requests() {
         snapshot: &snap,
         run: &run2,
         history: &[],
+        history_cut: false,
         memory: &[],
+        preferences: &[],
         now: UNIX_EPOCH + std::time::Duration::from_secs(1_795_487_460),
     })
     .unwrap();
@@ -548,7 +559,9 @@ fn current_time_includes_reference_clock_framing_with_and_without_knowledge() {
         snapshot: &snap,
         run: &run,
         history: &[],
+        history_cut: false,
         memory: &[],
+        preferences: &[],
         now: now(),
     };
     let plain = assemble(&input).unwrap();

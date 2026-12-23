@@ -102,6 +102,7 @@ fn loop_limits(base: Limits, snapshot: &Snapshot, agent: &AgentId) -> Limits {
     Limits {
         idle: base.idle.max(tool + Duration::from_secs(60)),
         total: base.total.max(tool + Duration::from_secs(300)),
+        ..base
     }
 }
 
@@ -157,13 +158,16 @@ impl Worker {
             } else {
                 self.deps
                     .runs
-                    .history(attempt.clone(), self.cfg.history_turns)
+                    .history(attempt.clone(), self.cfg.history_turns.saturating_add(1))
                     .await
             }
         };
-        let (history_res, memory_res) =
-            tokio::join!(history_fut, self.recall_memory(attempt, query.clone()));
-        let history = match history_res {
+        let (history_res, memory_res, preferences_res) = tokio::join!(
+            history_fut,
+            self.recall_memory(attempt, query.clone()),
+            self.deps.memory.preferences(attempt.clone())
+        );
+        let mut history = match history_res {
             Ok(turns) => turns,
             Err(Error::Stale | Error::Denied | Error::Missing) => return Flow::Lost,
             Err(_) => return Flow::Fail(Failure::Transient("history_unavailable")),
@@ -173,6 +177,15 @@ impl Worker {
             Err(Error::Stale | Error::Denied | Error::Missing) => return Flow::Lost,
             Err(_) => Vec::new(),
         };
+        let preferences = match preferences_res {
+            Ok(hits) => hits,
+            Err(Error::Stale | Error::Denied | Error::Missing) => return Flow::Lost,
+            Err(_) => Vec::new(),
+        };
+        // One exchange more than shown tells whether older ones exist.
+        let shown = self.cfg.history_turns as usize * 2;
+        let history_cut = history.len() > shown;
+        history.drain(..history.len().saturating_sub(shown));
         let now = SystemTime::now();
         let knowledge_ctx = match &self.knowledge {
             Some(kb) => {
@@ -200,7 +213,9 @@ impl Worker {
                 snapshot: &snapshot,
                 run: ctx,
                 history: &history,
+                history_cut,
                 memory: &memory,
+                preferences: &preferences,
                 now,
             },
             knowledge_ctx.as_ref(),
@@ -241,7 +256,15 @@ impl Worker {
             )
             .await;
         if matches!(flow, Flow::Done(..)) {
-            self.auto_capture_memory(ctx, &snapshot.revision, &query, &memory)
+            // Preferences too, so a restated one supersedes instead of piling up.
+            let mut known = memory;
+            known.extend(
+                preferences
+                    .into_iter()
+                    .filter(|p| !known.iter().any(|m| m.id == p.id))
+                    .collect::<Vec<_>>(),
+            );
+            self.auto_capture_memory(ctx, &snapshot.revision, &query, &known)
                 .await;
         }
         flow

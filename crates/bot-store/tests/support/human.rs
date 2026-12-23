@@ -175,6 +175,7 @@ impl Rig {
             source: Some(source(event, "1.1")),
             chain: Some(chain("confirm")),
             knowledge_scope: None,
+            quiet: false,
         };
         self.accept(request, actor, extras).await.1.unwrap()
     }

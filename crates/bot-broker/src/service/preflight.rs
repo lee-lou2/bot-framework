@@ -32,26 +32,37 @@ pub(crate) fn expected(error: &Error) -> Option<CliRefusal> {
     })
 }
 
-/// Ledger state takes precedence over preflight; `UnknownTool`/`Invalid` must match the pinned revision.
+/// The refusal to record for this slot, or `None` when the ledger or the pinned revision say otherwise. Ledger state
+/// takes precedence over preflight; `UnknownTool`/`Invalid` must match the pinned revision.
 pub(crate) async fn confirm(
     ledger: &dyn CallLedger,
     judge: Option<&dyn Preflight>,
     call: ToolCall,
     expected: CliRefusal,
-) -> Result<bool, Error> {
+) -> Result<Option<CliRefusal>, Error> {
     let known = ledger.lookup(call.attempt.clone(), call.call).await?;
     if !CliRefusal::can_replay(known.as_ref()) {
-        return Ok(false);
+        return Ok(None);
     }
-    match expected {
+    Ok(match expected {
         CliRefusal::UnknownTool | CliRefusal::Invalid => {
-            let Some(judge) = judge else { return Ok(false) };
-            Ok(judge.refusal(call.attempt, call.tool, call.args).await? == Some(expected))
+            let Some(judge) = judge else { return Ok(None) };
+            (judge.refusal(call.attempt, call.tool, call.args).await? == Some(expected))
+                .then_some(expected)
         }
-        CliRefusal::Denied | CliRefusal::Conflict | CliRefusal::Stale | CliRefusal::RateLimited => {
-            Ok(true)
-        }
-    }
+        CliRefusal::Denied => Some(match judge {
+            Some(judge) => judge
+                .denial_reason(call.attempt, call.tool, call.args)
+                .await?
+                .unwrap_or(expected),
+            None => expected,
+        }),
+        CliRefusal::Conflict
+        | CliRefusal::Stale
+        | CliRefusal::RateLimited
+        | CliRefusal::DestinationUnregistered
+        | CliRefusal::DestinationUnsupported => Some(expected),
+    })
 }
 
 pub trait Preflight: Send + Sync {
@@ -62,9 +73,33 @@ pub trait Preflight: Send + Sync {
         tool: ToolId,
         args: JsonPayload,
     ) -> Reply<'_, Option<CliRefusal>>;
+
+    /// A more specific word for a denied call, when the reason is safe to tell the model.
+    fn denial_reason(
+        &self,
+        _: Attempt,
+        _: ToolId,
+        _: JsonPayload,
+    ) -> Reply<'_, Option<CliRefusal>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 impl Preflight for BrokerService {
+    fn denial_reason(
+        &self,
+        attempt: Attempt,
+        tool: ToolId,
+        args: JsonPayload,
+    ) -> Reply<'_, Option<CliRefusal>> {
+        Box::pin(async move {
+            if tool.0 != schedule::CREATE_TOOL {
+                return Ok(None);
+            }
+            self.refused_destination(&attempt, &args).await
+        })
+    }
+
     fn refusal(
         &self,
         attempt: Attempt,

@@ -1,34 +1,45 @@
-//! Slack thread stop handling (agent stop button, stop mentions, confirmation cards) and reaction/message helpers.
+//! Slack stop handling (agent stop button, stop words, confirmation cards) and reaction/message helpers.
 use super::{
-    ActiveRun, EYES, RunUxState, SlackUx,
-    cards::{STOP_ACK, STOP_GONE, STOP_RESUMED, can_stop, stop_card_blocks},
+    ActiveRun, EYES, RunUxState, SlackUx, TrackedRun,
+    cards::{STOP_ACK, STOP_GONE, STOP_RESUMED, stop_card_blocks},
 };
 use crate::{
     identity,
     ingress::Ingress,
     slack::{
         api::{Body, Raw},
+        blocks::markdown_block,
         frame::Button,
         socket::Installation,
     },
+    stop::{NOT_YOURS, can_stop, leftovers, stopped_notice},
 };
 use bot_core::{
-    id::{PrincipalId, ProfileId},
+    id::{PrincipalId, ProfileId, RunId},
     port::Error,
     profile::Snapshot,
+    state::{Conversation, RunState},
 };
 use serde_json::{Value, json};
 use std::sync::Mutex;
 
-/// Outcome of handling a stop mention in a thread.
+/// Outcome of handling a stop word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StopMention {
-    /// No active run in this thread; fall through to normal message intake.
+pub enum StopWord {
+    /// Nothing to stop; fall through to normal message intake.
     Pass,
     /// Stop was handled or definitively ignored (unauthorized or stale); safe to ack.
     Handled,
     /// Transient `Unavailable` error; do not ack so Slack redelivers.
     Retry,
+}
+
+/// Where a notice goes.
+struct Place<'a> {
+    profile: &'a ProfileId,
+    workspace: &'a str,
+    channel: &'a str,
+    thread_ts: &'a str,
 }
 
 /// Clears `stop_in_flight` on drop (including panic/cancellation) to serialize concurrent `admin.cancel` calls.
@@ -40,6 +51,17 @@ impl Drop for InFlightGuard<'_> {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .stop_in_flight = false;
+    }
+}
+
+impl TrackedRun {
+    fn place(&self) -> Place<'_> {
+        Place {
+            profile: &self.profile,
+            workspace: &self.workspace,
+            channel: &self.channel,
+            thread_ts: &self.thread_ts,
+        }
     }
 }
 
@@ -73,7 +95,7 @@ impl SlackUx {
             Err(_) => return true,
         }
         if !can_stop(snapshot, &actor, &active.info.principal) {
-            self.deny_stop(&active, user).await;
+            self.deny_stop(&active.info.place(), user).await;
             return true;
         }
         let (step, doing) = {
@@ -90,6 +112,7 @@ impl SlackUx {
             active.started.elapsed().as_secs(),
             false,
             Some(&active.info.run.0),
+            &self.creds.host().copy,
         );
         match self
             .post_blocks(
@@ -116,42 +139,104 @@ impl SlackUx {
         true
     }
 
-    /// Intercepts a stop mention in a thread with an active run and cancels it directly.
-    pub async fn on_stop_mention(
+    /// Intercepts a stop word and cancels what the actor means by it. Without a mention (`called`) it may be meant for
+    /// somebody else, so it reaches only what is running in that thread.
+    pub async fn on_stop_word(
         &self,
         ingress: &Ingress,
         install: &Installation,
         snapshot: Option<&Snapshot>,
-        channel: &str,
-        thread_ts: &str,
+        conversation: &Conversation,
         user: &str,
-    ) -> StopMention {
-        let Some(active) = self.active_by_thread(channel, thread_ts) else {
-            return StopMention::Pass;
-        };
-        if active.info.profile != install.profile {
-            return StopMention::Pass;
-        }
+        called: bool,
+    ) -> StopWord {
         let Some(actor) = (!user.is_empty())
             .then(|| identity::slack(&install.alias, user))
             .flatten()
         else {
-            return StopMention::Handled;
+            return StopWord::Pass;
         };
         match ingress.verify_active().await {
             Ok(()) => {}
-            Err(Error::Unavailable) => return StopMention::Retry,
-            Err(_) => return StopMention::Handled,
+            Err(Error::Unavailable) => return StopWord::Retry,
+            Err(_) => return StopWord::Handled,
         }
-        if !can_stop(snapshot, &actor, &active.info.principal) {
-            self.deny_stop(&active, user).await;
-            return StopMention::Handled;
+        let home = Place {
+            profile: &install.profile,
+            workspace: &install.alias,
+            channel: &conversation.id,
+            thread_ts: conversation.thread.as_deref().unwrap_or_default(),
+        };
+        let open =
+            self.admin
+                .open_requests(install.profile.clone(), conversation.clone(), actor.clone());
+        let mut open = match open.await {
+            Ok(open) => open,
+            Err(Error::Unavailable) => return StopWord::Retry,
+            Err(_) => return StopWord::Pass,
+        };
+        open.retain(|request| {
+            let active = self.active_by_run(&request.run.0);
+            called || active.is_some_and(|active| active.info.thread_ts == home.thread_ts)
+        });
+        if open.is_empty() {
+            return StopWord::Pass;
         }
-        if self.confirm_stop(&active, actor).await {
-            StopMention::Handled
-        } else {
-            StopMention::Retry
+        open.retain(|request| can_stop(snapshot, &actor, &request.principal));
+        if open.is_empty() {
+            self.deny_stop(&home, user).await;
+            return StopWord::Handled;
         }
+        let (mut settled, mut shown, mut stopped) = (true, false, Vec::new());
+        for request in open {
+            let run = &request.run;
+            if let Some(active) = self.active_by_run(&run.0) {
+                shown |= active.info.thread_ts == home.thread_ts;
+                settled &= self.confirm_stop(&active, actor.clone()).await;
+            } else {
+                settled &= self
+                    .cancel(&install.profile, run, actor.clone())
+                    .await
+                    .is_some();
+            }
+            // It may have finished in the moment before the cancellation.
+            let now = self
+                .runs
+                .progress(install.profile.clone(), run.clone())
+                .await;
+            let state = now.ok().flatten().map(|progress| progress.state);
+            if !matches!(state, Some(RunState::Succeeded | RunState::Dead)) {
+                stopped.push(request);
+            }
+        }
+        if !settled {
+            return StopWord::Retry;
+        }
+        let copy = &self.creds.host().copy;
+        let mut lines = Vec::new();
+        // The card appears where the stopped request runs, which this process may not know or may be another thread.
+        if !shown {
+            lines.push(if stopped.is_empty() {
+                copy.say(STOP_GONE).to_owned()
+            } else {
+                stopped_notice(copy, &stopped)
+            });
+        }
+        lines.extend(leftovers(copy, &stopped));
+        if !lines.is_empty() {
+            let text = lines.join("\n");
+            let blocks = vec![markdown_block(&text)];
+            self.post_blocks(
+                home.profile,
+                home.workspace,
+                home.channel,
+                home.thread_ts,
+                blocks,
+                &text,
+            )
+            .await;
+        }
+        StopWord::Handled
     }
 
     /// Handles the confirmation card's Stop/Continue buttons; returns whether to ack (`false` only on `Unavailable`).
@@ -191,7 +276,7 @@ impl SlackUx {
                     return true;
                 };
                 if !can_stop(snapshot, &actor, &active.info.principal) {
-                    self.deny_stop(active, &button.user).await;
+                    self.deny_stop(&active.info.place(), &button.user).await;
                     return true;
                 }
                 if confirm {
@@ -242,33 +327,38 @@ impl SlackUx {
             )
         };
         let _guard = InFlightGuard(&active.st);
-        let res = self
-            .admin
-            .cancel(
-                active.info.profile.clone(),
-                active.info.run.clone(),
-                actor,
-                "slack_user_stop".into(),
-            )
+        let cancelled = self
+            .cancel(&active.info.profile, &active.info.run, actor)
             .await;
-        match res {
-            Ok(()) => {
-                {
-                    let mut st = active.st.lock().unwrap_or_else(|e| e.into_inner());
-                    st.stop_confirmed = true;
-                    st.stopped_snapshot = Some(snapshot);
-                }
-                drop(_guard);
-                self.settle_stop_notice(active, STOP_ACK).await;
-                true
+        if cancelled == Some(true) {
+            {
+                let mut st = active.st.lock().unwrap_or_else(|e| e.into_inner());
+                st.stop_confirmed = true;
+                st.stopped_snapshot = Some(snapshot);
             }
+            drop(_guard);
+            self.settle_stop_notice(active, STOP_ACK).await;
+        }
+        cancelled.is_some()
+    }
+
+    /// `None` when the store did not answer, and otherwise whether it accepted the cancellation.
+    async fn cancel(&self, profile: &ProfileId, run: &RunId, actor: PrincipalId) -> Option<bool> {
+        let cancel = self.admin.cancel(
+            profile.clone(),
+            run.clone(),
+            actor,
+            "slack_user_stop".into(),
+        );
+        match cancel.await {
+            Ok(()) => Some(true),
             Err(Error::Unavailable) => {
-                tracing::warn!(run = %active.info.run.0, "transient failure cancelling Slack run");
-                false
+                tracing::warn!(run = %run.0, "transient failure cancelling Slack run");
+                None
             }
             Err(error) => {
-                tracing::warn!(?error, run = %active.info.run.0, "failed to cancel Slack run");
-                true
+                tracing::warn!(?error, run = %run.0, "failed to cancel Slack run");
+                Some(false)
             }
         }
     }
@@ -287,24 +377,18 @@ impl SlackUx {
         }
     }
 
-    async fn deny_stop(&self, active: &ActiveRun, user: &str) {
+    async fn deny_stop(&self, place: &Place<'_>, user: &str) {
         if user.is_empty() {
             return;
         }
-        let Some(token) = self
-            .creds
-            .bot_token(&active.info.profile, &active.info.workspace)
-            .await
-        else {
+        let Some(token) = self.creds.bot_token(place.profile, place.workspace).await else {
             return;
         };
-        let text = format!(
-            "Only the original requester (<@{}>) or an admin can stop this task.",
-            active.info.user
-        );
-        let mut body = json!({"channel": active.info.channel, "user": user, "text": text});
-        if !active.info.thread_ts.is_empty() {
-            body["thread_ts"] = json!(active.info.thread_ts);
+        let copy = &self.creds.host().copy;
+        let text = copy.say(NOT_YOURS);
+        let mut body = json!({"channel": place.channel, "user": user, "text": text});
+        if !place.thread_ts.is_empty() {
+            body["thread_ts"] = json!(place.thread_ts);
         }
         let _ = self
             .creds
@@ -330,7 +414,7 @@ impl SlackUx {
             .await;
     }
 
-    async fn unreact(
+    pub(super) async fn unreact(
         &self,
         profile: &ProfileId,
         workspace: &str,
@@ -406,6 +490,7 @@ impl SlackUx {
         let Some(token) = self.creds.bot_token(profile, workspace).await else {
             return;
         };
+        let text = self.creds.host().copy.say(text);
         let body = json!({"channel": channel, "ts": ts, "text": text, "blocks": []});
         let _ = self
             .creds

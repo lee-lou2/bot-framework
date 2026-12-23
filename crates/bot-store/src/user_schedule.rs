@@ -43,6 +43,7 @@ pub(crate) fn dedicated_tool(tool: &str) -> bool {
             | bot_core::builtin::MEMORY_FORGET_TOOL
             | CREATE_TOOL
             | CANCEL_TOOL
+            | bot_core::builtin::STOP_TOOL
             | DELIVER_TOOL
     )
 }
@@ -56,9 +57,9 @@ pub(crate) fn id_in(result: &str) -> Option<String> {
 }
 
 pub(crate) struct Timed {
-    at_ms: Option<i64>,
-    cron: Option<String>,
-    timezone: Option<String>,
+    pub(crate) at_ms: Option<i64>,
+    pub(crate) cron: Option<String>,
+    pub(crate) timezone: Option<String>,
     next_ms: i64,
 }
 
@@ -370,6 +371,8 @@ pub(crate) fn summary_of(row: &PgRow) -> R<ScheduleSummary> {
         id: ScheduleId(row.get("id")),
         timing,
         quiet: row.get("quiet"),
+        next: None,
+        task: None,
     })
 }
 
@@ -415,6 +418,7 @@ impl Store {
             return Err(Error::Denied.into());
         }
         within_limit(&mut tx, &at.profile.0, &origin.principal).await?;
+        let same = crate::user_wake::same_time(&mut tx, &at.profile.0, &origin, &timed).await?;
         let id = insert(
             &mut tx,
             &at.profile.0,
@@ -431,7 +435,11 @@ impl Store {
             },
         )
         .await?;
-        finish_call(&mut tx, &s, &result_of(&id), approval.as_deref()).await?;
+        let mut receipt = json!({ "schedule": id });
+        if !same.is_empty() {
+            receipt["with_same_time"] = Value::Array(same);
+        }
+        finish_call(&mut tx, &s, &receipt.to_string(), approval.as_deref()).await?;
         let kind = if matches!(spec.timing, Timing::At(_)) {
             "at"
         } else {

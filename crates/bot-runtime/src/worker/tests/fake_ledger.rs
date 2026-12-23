@@ -5,8 +5,8 @@ use bot_core::{
     command::JsonPayload,
     id::*,
     ledger::{
-        ApprovalState, CallLedger, CallRecord, Decision, FinishCall, OpenApproval, StartCall,
-        StoredApproval,
+        ApprovalEnd, ApprovalState, CallLedger, CallRecord, Decision, FinishCall, OpenApproval,
+        StartCall, StoredApproval,
     },
     port::{Error, Reply},
     state::RunContext,
@@ -24,6 +24,7 @@ pub(super) struct FakeLedger {
     pub calls: Mutex<BTreeMap<String, CallRecord>>,
     pub active: Mutex<Option<Revision>>,
     pub down: std::sync::atomic::AtomicBool,
+    pub ended: Mutex<Option<ApprovalEnd>>,
 }
 
 fn unused<T: Send + 'static>() -> Reply<'static, T> {
@@ -31,6 +32,10 @@ fn unused<T: Send + 'static>() -> Reply<'static, T> {
 }
 
 impl CallLedger for FakeLedger {
+    fn approval_end(&self, _: Attempt, _: CallId) -> Reply<'_, Option<ApprovalEnd>> {
+        let ended = *lock(&self.ended);
+        Box::pin(async move { Ok(ended) })
+    }
     fn approval_context(&self, _: ApprovalId, _: PrincipalId) -> Reply<'_, RunContext> {
         unused()
     }

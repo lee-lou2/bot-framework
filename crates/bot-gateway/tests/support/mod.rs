@@ -209,3 +209,14 @@ pub async fn startup_failure(rig: &mut Rig) -> SlackError {
 pub async fn settle() {
     tokio::time::sleep(Duration::from_millis(300)).await;
 }
+
+/// Card lines for one quoted value, wrapped the way the broker wraps them.
+pub fn lines_of(content: &str) -> Vec<String> {
+    let quoted: Vec<char> = serde_json::json!(content).to_string().chars().collect();
+    let mut lines: Vec<String> = quoted
+        .chunks(480)
+        .map(|chunk| format!("  {}", chunk.iter().collect::<String>()))
+        .collect();
+    lines[0] = format!("Content: {}", lines[0].trim_start());
+    lines
+}

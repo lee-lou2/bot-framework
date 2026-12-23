@@ -193,8 +193,8 @@ pub trait CallBook: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
-    /// Confirms whether a refusal at a verified CLI call slot is deterministic pre-execution and
-    /// therefore safe to persist as a checkpoint refusal marker.
+    /// The refusal that is deterministic pre-execution at this verified CLI call slot, and therefore
+    /// safe to persist as a checkpoint refusal marker; it may be more specific than the expected one.
     fn confirm(
         &self,
         _: Attempt,
@@ -202,8 +202,8 @@ pub trait CallBook: Send + Sync {
         _: ToolId,
         _: JsonPayload,
         _: bot_core::cli::CliRefusal,
-    ) -> Reply<'_, bool> {
-        Box::pin(async { Ok(false) })
+    ) -> Reply<'_, Option<bot_core::cli::CliRefusal>> {
+        Box::pin(async { Ok(None) })
     }
 }
 

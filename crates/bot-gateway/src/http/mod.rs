@@ -50,7 +50,7 @@ use tokio_util::sync::CancellationToken;
 use wire::bearer;
 use wire::{
     AuthError, accepted, finished, forbidden, is_json, not_found, read_body, rejected,
-    split_endpoint, state_name, stored_mode, terminal, unauthorized, unavailable,
+    split_endpoint, state_name, stored_mode, unauthorized, unavailable,
 };
 
 #[cfg(any(test, feature = "testing"))]
@@ -488,7 +488,7 @@ impl HttpGateway {
         }
         match found {
             Ok(None) => not_found(),
-            Ok(Some(state)) if terminal(state.state) => {
+            Ok(Some(state)) if state.state.is_final() => {
                 finished(&state, id, stored_mode(Some(&state)))
             }
             Ok(Some(state)) => json_response(
@@ -504,7 +504,7 @@ impl HttpGateway {
         let mut delay = Duration::from_millis(20);
         loop {
             match self.store.status(key.clone()).await {
-                Ok(Some(state)) if terminal(state.state) => return Waited::Done(state),
+                Ok(Some(state)) if state.state.is_final() => return Waited::Done(state),
                 Ok(_) => {}
                 Err(_) => return Waited::Unavailable,
             }

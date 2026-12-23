@@ -138,6 +138,7 @@ fn base_request(tools: Vec<ToolSpec>, exchanges: Vec<Exchange>) -> ModelRequest 
         limits: Limits {
             idle: Duration::from_secs(5),
             total: Duration::from_secs(10),
+            ..Default::default()
         },
         cancel,
         builtin: BTreeSet::new(),

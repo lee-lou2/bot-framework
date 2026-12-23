@@ -280,6 +280,10 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
             cleanup: CLEANUP,
             // 3s heartbeat keeps stop-request detection prompt well within the 30s lease.
             heartbeat: std::time::Duration::from_secs(3),
+            limits: bot_runtime::model::Limits {
+                tool_result_chars: deps.host.limits.tool_result_chars,
+                ..Default::default()
+            },
             ..WorkerConfig::default()
         },
     )

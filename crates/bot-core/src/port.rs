@@ -88,20 +88,42 @@ pub trait RunAdmin: Send + Sync {
         actor: PrincipalId,
         reason: String,
     ) -> Reply<'_, ()>;
+    /// What `principal` means by "stop" here: their unfinished requests of this conversation, or when they have none in
+    /// a channel's thread, of that whole channel, or else those of others in this conversation. A request older than an
+    /// answered one of the same person is left out: "stop" may mean what that answer did.
+    fn open_requests(
+        &self,
+        profile: ProfileId,
+        conversation: Conversation,
+        principal: PrincipalId,
+    ) -> Reply<'_, Vec<OpenRequest>>;
+}
+
+/// An unfinished chat request.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OpenRequest {
+    pub run: RunId,
+    pub principal: PrincipalId,
+    pub text: String,
+    /// Tools that already changed something for it. Stopping does not undo them.
+    pub done: Vec<ToolId>,
 }
 
 /// Reads atomically record `private_memory_read` on the request tree before returning data to the model.
 pub trait MemoryStore: Send + Sync {
-    fn search(&self, attempt: Attempt, query: String) -> Reply<'_, Vec<MemoryHit>>;
-    /// Hybrid semantic + lexical lookup with calibrated anti-false-taint gating; defaults to `search`.
+    /// Ranks visible entries by words and, when the query carries one, by embedding with anti-false-taint gating;
+    /// an empty query lists them newest first.
     fn search_hybrid(
         &self,
         attempt: Attempt,
         query: crate::memory::MemoryQuery,
-    ) -> Reply<'_, Vec<MemoryHit>> {
-        self.search(attempt, query.text)
+    ) -> Reply<'_, Vec<MemoryHit>>;
+    /// The requester's own private `core` entries (standing preferences), newest first and capped; empty outside
+    /// their DM or CLI.
+    fn preferences(&self, _attempt: Attempt) -> Reply<'_, Vec<MemoryHit>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
-    /// Fetches one entry under `search` visibility rules, recording `private_memory_read` before returning private content.
+    /// Fetches one entry under `search_hybrid` visibility rules, recording `private_memory_read` before returning private content.
     fn preview(&self, attempt: Attempt, id: MemoryId) -> Reply<'_, MemoryPreview>;
     /// Atomically verifies approval, owner, quota, and idempotency, then persists (or deduplicates/supersedes)
     /// a private memory entry, completes the call, and audits in one commit.

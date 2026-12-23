@@ -328,7 +328,10 @@ async fn expired_or_replaced_owners_cannot_read_or_write_memory() {
     let stale = |r: Result<_, Error>| matches!(r, Err(Error::Stale));
     assert!(stale(
         memories(&db)
-            .search(old.attempt.clone(), "note".into())
+            .search_hybrid(
+                old.attempt.clone(),
+                bot_core::memory::MemoryQuery::lexical("note")
+            )
             .await
             .map(|_| ())
     ));

@@ -1,5 +1,6 @@
 //! `SlackGateway::with_ux` integration tests: revocation, missing user, stale process, transient cancel failure, overlapping runs, and watch timeout.
 use bot_core::{
+    intake::Replies,
     port::Error,
     profile::Adapter,
     state::{Conversation, ConversationKind, RunState},
@@ -13,7 +14,7 @@ use bot_gateway::{
     },
     testing::{
         ports::{MemoryActive, outgoing},
-        slack::{button_frame, mention_frame},
+        slack::{FakeSlack, button_frame, mention_frame},
         *,
     },
 };
@@ -476,6 +477,49 @@ async fn overlapping_runs_in_one_thread_never_close_the_other_runs_stream() {
     let cancels = rig.admin.cancels();
     assert_eq!(cancels.len(), 1);
     assert_eq!(cancels[0].1, run2);
+}
+
+#[tokio::test]
+async fn a_run_is_marked_done_only_when_its_answer_arrived() {
+    let rig = ux_rig(vec![personal_with_admin()], None, None).await;
+    for (id, ts) in [("E1", "10.1"), ("E2", "20.1")] {
+        rig.slack
+            .push(mention_frame(id, "T1", "C1", "U1", ts, "<@UBOT> hello"))
+            .await;
+        assert!(rig.slack.until(|s| s.acks().contains(&id.into())).await);
+    }
+    let accepted = rig.store.inner.accepted();
+    for item in &accepted {
+        rig.store.set_progress(&item.run, RunState::Succeeded);
+        rig.store.set_replies(&item.run, Replies::Sending);
+    }
+    settle().await;
+    rig.store.set_replies(&accepted[0].run, Replies::Settled);
+    rig.store.set_replies(&accepted[1].run, Replies::Lost);
+    let marked = |s: &FakeSlack, ts: &str, name: &str| {
+        s.calls("reactions.add")
+            .iter()
+            .any(|c| c.body["timestamp"] == ts && c.body["name"] == name)
+    };
+    assert!(
+        rig.slack
+            .until(|s| marked(s, "10.1", "white_check_mark") && marked(s, "20.1", "x"))
+            .await
+    );
+    assert!(
+        rig.slack
+            .until(|s| !s.calls("chat.postMessage").is_empty())
+            .await
+    );
+    let notices = rig.slack.calls("chat.postMessage");
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].body["thread_ts"], "20.1");
+    assert!(
+        notices[0].body["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("My answer may not")
+    );
 }
 
 #[tokio::test]

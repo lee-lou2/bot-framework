@@ -160,6 +160,23 @@ async fn no_declared_host_means_no_network_at_all() {
     assert!(capped.sandbox.specs()[0].egress.is_none());
 }
 
+#[tokio::test]
+async fn a_tool_that_names_this_machine_is_refused_before_anything_starts() {
+    for host in ["127.0.0.1:5432", "localhost:8787", "127.1:22"] {
+        let r = plain();
+        let ran = run(
+            &r,
+            job(
+                decl(&[], &["api.example:443", host], false),
+                r#"{"event":"a"}"#,
+            ),
+        )
+        .await;
+        assert!(matches!(ran, Ran::Refused("local_egress")), "{host}");
+        assert!(r.sandbox.specs().is_empty(), "{host}");
+    }
+}
+
 fn plain_server() -> Server {
     Server::new(&[("delete", schema())])
 }

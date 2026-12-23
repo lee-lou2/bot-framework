@@ -46,7 +46,7 @@ async fn a_channel_mention_is_accepted_and_acked_after_the_commit() {
 }
 
 #[tokio::test]
-async fn a_dm_threads_under_the_message_and_redelivery_is_one_request() {
+async fn a_dm_is_one_conversation_outside_threads_and_redelivery_is_one_request() {
     let rig = connected(vec![personal()]).await;
     rig.slack
         .push(dm_frame(
@@ -75,7 +75,7 @@ async fn a_dm_threads_under_the_message_and_redelivery_is_one_request() {
         1,
         "redelivery of the same message must coalesce into one request"
     );
-    assert_eq!(records[0].conversation, "direct:D1:1700000002.000200");
+    assert_eq!(records[0].conversation, "direct:D1:");
     assert_eq!(records[0].target, "agent main question");
     let source = records[0].source.as_ref().expect("DM message source");
     assert_eq!(
@@ -323,8 +323,8 @@ async fn each_profile_gets_its_own_socket_and_routes_only_its_own_bindings() {
         text: "<@UBOT> hi".into(),
         ts: "9.9".into(),
         thread_ts: None,
-        files: vec!["F1".into()],
-        file_refs: Vec::new(),
+        files: Vec::new(),
+        forwarded: Vec::new(),
         event_id: None,
     };
     assert!(

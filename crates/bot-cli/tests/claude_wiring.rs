@@ -1,11 +1,12 @@
-//! Verifies host `serve` wiring for CLI preflight refusal markers (`PlannedCalls::with_preflight`):
-//! calls rejected by tool input validation persist a refusal marker in the run checkpoint.
+//! Verifies host `serve` wiring: calls rejected by tool input validation persist a refusal marker in the run checkpoint
+//! (`PlannedCalls::with_preflight`), and a chat service that is out holds back only itself.
 //!
 //! Run: `BOT_CLAUDE_CANARY=required BOT_TEST_DATABASE_URL=... cargo test -p bot-cli --test claude_wiring`
 mod claude_support;
 mod process_support;
 
 use bot_cli::cli::Role;
+use bot_gateway::testing::slack::{FakeSlack, Scripted};
 use claude_support::*;
 use process_support::*;
 
@@ -90,4 +91,85 @@ policy:
         rig.query("select count(*) from {s}.bot_calls where state = 'started'"),
         "0"
     );
+}
+
+const DESK_AND_SLACK: &str = r#"version: 1
+id: personal
+timezone: UTC
+model: assistant
+roles:
+  owner: [run]
+members:
+  - {identity: "local:owner", roles: [owner]}
+  - {identity: "slack:home/U1", roles: [owner]}
+bindings:
+  - {id: desk, adapter: cli, account: owner, agent: main}
+  - {id: team, adapter: slack, workspace: home, channel: planning, agent: main}
+secrets: []
+policy:
+  scopes: [run]
+  approve: []
+"#;
+
+fn slack_is_out(slack: &FakeSlack, times: usize) {
+    for _ in 0..times {
+        let answer = Scripted::Raw {
+            status: 503,
+            retry_after: None,
+            body: String::new(),
+        };
+        slack.script("auth.test", answer);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_set_needs_slack_but_one_that_already_ran_starts_without_it_and_slack_joins_later() {
+    let (Some(refused), Some(schema)) = (Schema::create(), Schema::create()) else {
+        eprintln!("skipped: BOT_TEST_DATABASE_URL not set");
+        return;
+    };
+    let Some(claude) = claude_bin() else {
+        return;
+    };
+    let slack = FakeSlack::start().await;
+    let roles = [Role::Gateway];
+
+    slack_is_out(&slack, 1);
+    let mut rig = Rig::launch(
+        refused,
+        claude.clone(),
+        DESK_AND_SLACK,
+        &[],
+        &card_gateway(),
+        &roles,
+        slack_key_store(),
+        "",
+        Some(&slack.base),
+    )
+    .await;
+    let why = rig.failure().await;
+    assert!(why.contains("failed to authenticate bot token"), "{why}");
+    assert_eq!(rig.schema.active(), "", "nothing was published");
+
+    let mut rig = Rig::start_slack(
+        schema,
+        claude,
+        DESK_AND_SLACK,
+        &card_gateway(),
+        &roles,
+        &slack.base,
+    )
+    .await;
+    assert!(slack.connected().await, "Slack socket did not connect");
+    slack_is_out(&slack, 3);
+    rig.restart_same(&roles).await;
+    rig.until("the terminal entrance did not open", 30, |rig| {
+        let hello = ["chat", "--no-wait", "--request-id", "r1", "hello"];
+        bot(&refs(&rig.env), &hello).status.success()
+    })
+    .await;
+    assert_eq!(slack.connects(), 1, "Slack is still out");
+    rig.until("Slack did not join", 30, |_| slack.connects() == 2)
+        .await;
+    rig.stop().await;
 }

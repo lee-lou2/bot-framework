@@ -17,7 +17,7 @@ English | [한국어](ko/reliability.md)
 
 **Cron, DST, and `beat` rules:**
 - Cron evaluates in profile local time: DST-skipped minutes are skipped; repeated fall-back minutes fire twice as distinct UTC instants.
-- Missed occurrences during downtime catch up oldest-first in bounded batches.
+- Missed occurrences of profile triggers during downtime catch up oldest-first in bounded batches; chat-created schedules run once, for the latest one.
 - Skipping/coalescing is permitted only for status `beat` triggers, which distinguish one pending occurrence from a signal arriving mid-run so the latest update is never lost.
 
 ## Worker Handover
@@ -44,7 +44,7 @@ Checkpoints hold only conversation records required for restore. Each claim gets
 
 - **Response sealing:** the broker records complete tool-bearing responses to `cli-resp-<id>` (provider use IDs, full tool names, JSON args in order) before sending the final JSON/SSE event to the CLI. Truncated responses, missing IDs, or duplicate use IDs cannot start tools; post-commit disconnect retries reuse the existing record when key and content match.
 - **Turn commit:** `claude-cli` and `codex-cli` aggregate CLI session/rollout records, verify all use IDs, order, names, and args, and write session records (`cli-rec-<seq>`), tool slots (`cli-use-<tool_use_id>`), and the turn group (`cli-group-<turn>`, where `turn` is the first assistant record number) in one transaction (`agy-cli` commits `cli-group-*` and `cli-use-*` directly from the broker). The relay reads the use ID and group under the current claim; first-seen groups verify every slot (for example, MCP `agenda_delete` must match its sealed call plus canonical JSON args). Redelivery resolves to the same `CallId::cli(turn, slot)` (delegation uses this ID as well).
-- **Resume replay:** relay tools absent from the ledger re-check current permissions and approvals at their verified slot; completed calls reuse stored results (preserving MCP `content` and `isError`, wrapping plain JSON in one text block, and using fixed error words for rejection/expiry). Unverifiable VM built-in tool results are never substituted or marked succeeded by the host.
+- **Resume replay:** relay tools absent from the ledger re-check current permissions and approvals at their verified slot; completed calls reuse stored results (preserving MCP `content` and `isError`, wrapping plain JSON in one text block, and using a fixed word for a call that did not run: `rejected` when the approver declined, `expired` when the card lapsed unanswered, `denied` for any other block; direct API workers and the next turn's tool record say the same in words). Unverifiable VM built-in tool results are never substituted or marked succeeded by the host.
 
 ### Pre-Execution Refusal Sealing
 
@@ -56,7 +56,8 @@ Both the VM CLI front (`claude-cli`, `codex-cli`, `agy-cli`) and direct API work
 | Pre-execution verdict | Sealed word shown to model |
 |---|---|
 | Missing tool / invalid input | `unknown_tool` / `invalid` |
-| Missing permission or scope, missing tool credential, disallowed schedule destination | `denied` |
+| Missing permission or scope, missing tool credential | `denied` |
+| Schedule destination not registered / not usable from this conversation or host | `destination_unregistered` / `destination_unsupported` |
 | Call content conflict | `conflict` |
 | Revision mismatch on VM CLI call | `stale` |
 | Rate or concurrency limit reached | `unavailable` |
@@ -169,7 +170,7 @@ After checking current permissions, the broker looks up completed calls via `Cal
 
 ### Private Memory Writes, Embeddings, and Auto-Capture
 
-- **Atomic `memory.save` and `memory.forget`:** Both acquire a per-owner advisory lock and commit memory mutation, optional approval consumption, call completion, and audit in one transaction. `memory.save` enforces the 500 active non-seed owner quota, deduplicates exact and `cos >= 0.94` near-matches, and allows non-destructive `supersedes` strictly on the owner's `private` entries. `memory.forget` wipes `body` and embedding columns when setting `deleted_ms`.
+- **Atomic `memory.save` and `memory.forget`:** Both acquire a per-owner advisory lock and commit memory mutation, optional approval consumption, call completion, and audit in one transaction. `memory.save` enforces the 500 active non-seed owner quota, deduplicates exact and `cos >= 0.94` near-matches, and allows non-destructive `supersedes` strictly on the owner's `private` entries. `memory.forget` (like auto-capture's forget) wipes `body` and embedding columns, when setting `deleted_ms`, on the entry and on every version it replaced or was replaced by.
 - **Lazy embedding backfill & recall resilience:** Before turn-start hybrid recall (run concurrently with conversation history loading), incoming queries are UTF-8-sanitized to `<= 1024` bytes and the worker backfills up to 16 unembedded rows per turn outside DB locks in a single batched `/embeddings` request (falling back sequentially on `400`/`404`/`405`/`422` or mismatched `200` responses), verifying `body_sha256` and active-set fencing on write. Dense hybrid search keeps unembedded or freshly edited rows recallable via per-row lexical fallback; provider outages fall back cleanly to lexical recall, and `Error::Stale` aborts the attempt as `Lost`.
 - **Post-answer `memory_judge` auto-capture:** Runs best-effort strictly after `Flow::Done` (never on failed, cancelled, or approval-parked turns) before `finish` on eligible non-private 1:1 human DM/CLI root `message` runs with double active-revision fencing, local + `contains_secret >= 0.50` filtering, batched save-item embeddings, and key-leak scanning. The store re-verifies active revision, leased attempt, and non-cancel state, and skips when an explicit `memory.save`/`memory.forget` already completed in the same run; transient errors never fail or retry the run.
 
@@ -184,7 +185,7 @@ When `guard.yaml` is compiled for a profile, the worker enforces deterministic L
 
 User schedules persist separately from static profile triggers. The host pins the authenticated human, agent, origin binding/conversation/thread, permission ceiling, and `private` flag (delegations and scheduled runs never escalate to service-account or approver privileges). Each firing checks current member, agent, and binding and admits with `ceiling ∩ current permissions`; policy edits also apply immediately before tool calls and replies. Explicit destinations require approval on creation (recipient + instruction) and separate approval on delivery (recipient + rendered content). Private memory visibility and approval routing follow the origin conversation.
 
-- **Commit & sweep:** create/cancel commit atomically with call completion. The scheduler evaluates one-shot and cron occurrences by DB clock, committing `(profile, schedule_id, scheduled_utc)` run, cursor, and next due time together (cancel-first prevents new occurrences; admit-first stays trackable; concurrent schedulers converge to one run). Late occurrences catch up with static-cron DST and batch rules. Profile reactivation never deletes user schedules.
+- **Commit & sweep:** create/cancel commit atomically with call completion. The scheduler evaluates one-shot and cron occurrences by DB clock, committing `(profile, schedule_id, scheduled_utc)` run, cursor, and next due time together (cancel-first prevents new occurrences; admit-first stays trackable; concurrent schedulers converge to one run). A cron schedule that missed occurrences runs once, for the latest of them, under the static-cron DST rules; a late one-shot still runs. The fired run carries the instant it was due, which the model sees as `scheduled_for` in the request context. Profile reactivation never deletes user schedules.
 - **Limits & `<quiet>`:** max **32** active schedules per `(profile, owner)`; max **8 KiB** UTF-8 instruction; automatic wake depth caps at **48** (delegation cannot reset depth); tool follow-up wakes commit atomically with parent tool receipts (redelivery creates once) and supersede any active wake with the same origin conversation, agent, and instruction. A `quiet: true` schedule succeeding with no attachments and final text equal to `<quiet>` records the result and suppresses reply (normal reports, approvals, failures, and holds follow normal paths).
 - **Creation seal & redelivery:** creation cards and PG verify SHA-256 of canonical JSON (JCS) from `ScheduleSpec::seal_create()` covering raw instruction, `quiet` (default `false`), explicit destination, one-shot UTC milliseconds matching stored precision (e.g., `.250000001Z` → `.250Z`), or 5-field cron + resolved IANA timezone (defaulting to the pinned profile revision's timezone). Redelivery checks completed receipts before future-time checks so matching completed calls return their stored receipt.
 
@@ -251,3 +252,5 @@ The scheduler freezes sweep upper bound `end` on the first page and paginates (`
 | `unrouted` | Explicit destination vanished from the host registry or maps to a different target. |
 
 Only `unrouted` posts to the origin conversation: `"Scheduled message destination is no longer registered; schedule stopped."` Closure, audit, and single notice commit together (deduplicated across competing schedulers and lost replies); transient registry outages keep the cursor and retry.
+
+An occurrence that ends `dead` (for example while no model answers) is told in the origin conversation in the same commit, with the first 120 characters of its task: once, until an occurrence of that schedule ends otherwise.

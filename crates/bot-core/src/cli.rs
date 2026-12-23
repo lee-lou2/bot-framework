@@ -35,6 +35,10 @@ pub enum CliRefusal {
     /// Wire-encoded as `"unavailable"`; never recorded for store outages.
     #[serde(rename = "unavailable")]
     RateLimited,
+    /// A schedule's destination is not a registered one.
+    DestinationUnregistered,
+    /// Explicit destinations cannot be used from this conversation or host.
+    DestinationUnsupported,
 }
 
 impl CliRefusal {
@@ -68,6 +72,8 @@ impl CliRefusal {
             Self::Conflict => "conflict",
             Self::Stale => "stale",
             Self::RateLimited => "unavailable",
+            Self::DestinationUnregistered => "destination_unregistered",
+            Self::DestinationUnsupported => "destination_unsupported",
         }
     }
 
@@ -79,6 +85,8 @@ impl CliRefusal {
             Self::Conflict,
             Self::Stale,
             Self::RateLimited,
+            Self::DestinationUnregistered,
+            Self::DestinationUnsupported,
         ]
         .into_iter()
         .find(|refusal| refusal.word() == word)
@@ -220,6 +228,14 @@ mod tests {
             (CliRefusal::Conflict, "conflict"),
             (CliRefusal::Stale, "stale"),
             (CliRefusal::RateLimited, "unavailable"),
+            (
+                CliRefusal::DestinationUnregistered,
+                "destination_unregistered",
+            ),
+            (
+                CliRefusal::DestinationUnsupported,
+                "destination_unsupported",
+            ),
         ] {
             let stored = serde_json::to_value(refusal).unwrap();
             assert_eq!(stored, json!(word));
@@ -231,7 +247,6 @@ mod tests {
         }
         for invalid in [
             json!("secret_missing"),
-            json!("destination_unsupported"),
             json!("held"),
             json!("rate_limited"),
             json!({"invalid":null}),

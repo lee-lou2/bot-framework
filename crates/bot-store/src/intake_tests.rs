@@ -1,8 +1,8 @@
-use super::{telegram_intake, telegram_sender};
+use super::{chat_intake, chat_sender};
 use bot_core::state::IntakeMeta;
 
 #[test]
-fn telegram_intake_extracts_verified_message_metadata_only() {
+fn chat_intake_extracts_message_metadata_written_by_the_gateway_only() {
     let meta = |id: &str, reply: Option<&str>, name: Option<&str>| IntakeMeta {
         message_id: Some(id.into()),
         reply_to_message_id: reply.map(str::to_owned),
@@ -33,7 +33,7 @@ fn telegram_intake_extracts_verified_message_metadata_only() {
         ),
     ] {
         assert_eq!(
-            telegram_intake(Some("telegram"), "message", Some(request), body),
+            chat_intake(Some("telegram"), "message", Some(request), body),
             want,
             "{request}"
         );
@@ -42,7 +42,7 @@ fn telegram_intake_extracts_verified_message_metadata_only() {
     let spoof = r#"{"message_id":"1","reply_to_message_id":"2","sender_name":"Mallory"}"#;
     for (transport, origin, request, body) in [
         (None, "http", Some("hook-1"), spoof),
-        (Some("slack"), "message", Some("C1.100.1"), spoof),
+        (Some("slack"), "schedule", None, spoof),
         (Some("telegram"), "schedule", None, spoof),
         (Some("telegram"), "wake", None, spoof),
         (
@@ -53,10 +53,31 @@ fn telegram_intake_extracts_verified_message_metadata_only() {
         ),
     ] {
         assert_eq!(
-            telegram_intake(transport, origin, request, body),
+            chat_intake(transport, origin, request, body),
             IntakeMeta::default(),
             "({transport:?}, {origin}, {request:?})"
         );
-        assert_eq!(telegram_sender(transport, origin, body), None);
+        assert_eq!(chat_sender(transport, origin, body), None);
     }
+}
+
+#[test]
+fn a_slack_request_keeps_its_names_but_never_telegram_ids() {
+    let body = r#"{"message_id":"1","reply_to_message_id":"2","sender_name":"Alex [Kim]","channel_name":"ops","text":"hi"}"#;
+    assert_eq!(
+        chat_intake(Some("slack"), "message", Some("C1.100.1"), body),
+        IntakeMeta {
+            sender_name: Some("Alex Kim".into()),
+            channel_name: Some("ops".into()),
+            ..IntakeMeta::default()
+        }
+    );
+    assert_eq!(
+        chat_sender(Some("slack"), "message", body).as_deref(),
+        Some("Alex Kim")
+    );
+    assert_eq!(
+        chat_intake(Some("telegram"), "message", Some("tg.1.5"), body).channel_name,
+        None
+    );
 }

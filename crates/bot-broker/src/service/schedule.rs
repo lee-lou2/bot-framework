@@ -1,4 +1,5 @@
-//! Built-in `schedule.create`, `schedule.list`, and `schedule.cancel` broker handlers.
+//! Built-in `schedule.create`, `schedule.list`, and `schedule.cancel` broker handlers, and `request.stop`, which shares
+//! their owner-only flow and commits through the call ledger.
 //!
 //! Only authenticated human principals may manage schedules, and explicit destinations must match
 //! the profile's host route registry and receive owner approval. Mutating calls commit approval
@@ -13,6 +14,7 @@ use super::{
 };
 use crate::{approver::approver_for, classify::classify, resolve::Resolved};
 use bot_core::{
+    cli::CliRefusal,
     command::{CallResult, JsonPayload, ToolCall},
     id::*,
     ledger::{CallPhase, Outcome, StartCall},
@@ -26,7 +28,9 @@ use bot_core::{
 mod args;
 use args::{Create, Reject, parse_cancel, parse_list, render_list};
 
-pub use bot_core::builtin::{CANCEL_TOOL, CREATE_TOOL, DELIVER_TOOL, LIST_TOOL, REVISION};
+pub use bot_core::builtin::{
+    CANCEL_TOOL, CREATE_TOOL, DELIVER_TOOL, LIST_TOOL, REVISION, STOP_TOOL,
+};
 
 /// Checks whether built-in schedule arguments are deterministically invalid before execution
 /// (including `at` timestamps already in the past, which stay invalid as time advances).
@@ -35,21 +39,24 @@ pub(super) fn judged(
     args: &JsonPayload,
     default_timezone: &str,
     now: std::time::SystemTime,
-) -> Option<bot_core::cli::CliRefusal> {
+) -> Option<CliRefusal> {
     let invalid = match tool {
         CREATE_TOOL => match Create::parse(args, default_timezone) {
             Ok(create) => create.spec(now).is_err(),
             Err(_) => true,
         },
         CANCEL_TOOL => parse_cancel(args).is_err(),
-        LIST_TOOL => parse_list(args).is_err(),
+        LIST_TOOL | STOP_TOOL => parse_list(args).is_err(),
         _ => false,
     };
-    invalid.then_some(bot_core::cli::CliRefusal::Invalid)
+    invalid.then_some(CliRefusal::Invalid)
 }
 
 pub fn is_builtin(tool: &str) -> bool {
-    matches!(tool, CREATE_TOOL | LIST_TOOL | CANCEL_TOOL | DELIVER_TOOL)
+    matches!(
+        tool,
+        CREATE_TOOL | LIST_TOOL | CANCEL_TOOL | DELIVER_TOOL | STOP_TOOL
+    )
 }
 
 pub fn create_tool() -> Tool {
@@ -78,6 +85,7 @@ pub fn mutating_tool(id: &str) -> Option<Tool> {
     match id {
         CREATE_TOOL => Some(create_tool()),
         CANCEL_TOOL => Some(cancel_tool()),
+        STOP_TOOL => Some(bot_core::builtin::STOP.declaration()),
         _ => None,
     }
 }
@@ -92,12 +100,14 @@ enum Plan {
     Create(Box<Create>),
     Cancel(ScheduleId),
     List,
+    Stop,
 }
 
 enum Work {
     Create(ScheduleSpec),
     Cancel(ScheduleId),
     List,
+    Stop,
 }
 
 impl BrokerService {
@@ -157,7 +167,9 @@ impl BrokerService {
         note: &mut Note,
     ) -> Result<CallResult, Error> {
         match req.tool.0.as_str() {
-            LIST_TOOL | CREATE_TOOL | CANCEL_TOOL => self.schedule_call(req, note).await,
+            LIST_TOOL | CREATE_TOOL | CANCEL_TOOL | STOP_TOOL => {
+                self.schedule_call(req, note).await
+            }
             _ => Err(Error::Missing),
         }
     }
@@ -202,6 +214,46 @@ impl BrokerService {
         }
     }
 
+    /// Why an explicit destination of a `schedule.create` by someone who may schedule cannot be used.
+    pub(super) async fn refused_destination(
+        &self,
+        attempt: &Attempt,
+        args: &JsonPayload,
+    ) -> Result<Option<CliRefusal>, Error> {
+        let Ok(gate) = self.gatekeep(attempt, &create_tool()).await? else {
+            return Ok(None);
+        };
+        let Ok(create) = Create::parse(args, &gate.pinned.timezone) else {
+            return Ok(None);
+        };
+        let Some(requested) = create.requested() else {
+            return Ok(None);
+        };
+        let checked = self.canonical_destination(&attempt.profile, &gate.ctx, requested);
+        Ok(checked?.err())
+    }
+
+    /// The registry's form of `requested`, or the refusal that stops it.
+    fn canonical_destination(
+        &self,
+        profile: &ProfileId,
+        ctx: &RunContext,
+        requested: &DeliveryTarget,
+    ) -> Result<Result<DeliveryTarget, CliRefusal>, Error> {
+        if !matches!(
+            ctx.conversation.kind,
+            ConversationKind::Direct | ConversationKind::Channel
+        ) {
+            return Ok(Err(CliRefusal::DestinationUnsupported));
+        }
+        match self.route(profile, requested) {
+            Ok(target) => Ok(Ok(target)),
+            Err(Error::Missing) => Ok(Err(CliRefusal::DestinationUnsupported)),
+            Err(Error::Denied) => Ok(Err(CliRefusal::DestinationUnregistered)),
+            Err(error) => Err(error),
+        }
+    }
+
     async fn resolve_destination(
         &self,
         attempt: &Attempt,
@@ -212,23 +264,10 @@ impl BrokerService {
         let Some(requested) = requested else {
             return Ok(None);
         };
-        if !matches!(
-            ctx.conversation.kind,
-            ConversationKind::Direct | ConversationKind::Channel
-        ) {
-            return self
-                .refuse_schedule(attempt, ctx, tool, "destination_unsupported")
-                .await
-                .map(|_| None);
-        }
-        match self.route(&attempt.profile, requested) {
-            Ok(target) => Ok(Some(target)),
-            Err(Error::Missing) => self
-                .refuse_schedule(attempt, ctx, tool, "destination_unsupported")
-                .await
-                .map(|_| None),
-            Err(Error::Denied) => self
-                .refuse_schedule(attempt, ctx, tool, "destination_unregistered")
+        match self.canonical_destination(&attempt.profile, ctx, requested) {
+            Ok(Ok(target)) => Ok(Some(target)),
+            Ok(Err(refusal)) => self
+                .refuse_schedule(attempt, ctx, tool, refusal.word())
                 .await
                 .map(|_| None),
             Err(Error::Invalid) => {
@@ -262,6 +301,7 @@ impl BrokerService {
         let spec = match tool.0.as_str() {
             CREATE_TOOL => create_tool(),
             CANCEL_TOOL => cancel_tool(),
+            STOP_TOOL => bot_core::builtin::STOP.declaration(),
             _ => list_tool(),
         };
         note.risk = Some(spec.class);
@@ -298,6 +338,7 @@ impl BrokerService {
                 Err(reject) => Err(reject),
             },
             CANCEL_TOOL => parse_cancel(&args).map(|(id, sealed)| (Plan::Cancel(id), sealed, spec)),
+            STOP_TOOL => parse_list(&args).map(|sealed| (Plan::Stop, sealed, spec)),
             _ => parse_list(&args).map(|sealed| (Plan::List, sealed, spec)),
         };
         let (plan, sealed, spec) = match parsed {
@@ -324,6 +365,7 @@ impl BrokerService {
             },
             Plan::Cancel(id) => Work::Cancel(id),
             Plan::List => Work::List,
+            Plan::Stop => Work::Stop,
         };
         let record = self
             .parts
@@ -407,13 +449,19 @@ impl BrokerService {
                 self.schedules.cancel(start, id).await?;
                 self.recorded_receipt(&flow).await?
             }
+            Work::Stop => {
+                self.parts.ledger.stop_requests(start).await?;
+                self.recorded_receipt(&flow).await?
+            }
             Work::List => {
                 self.parts.ledger.start(start).await?;
                 let listed = self
                     .schedules
                     .list(flow.attempt.clone(), flow.snapshot.revision.clone())
                     .await
-                    .and_then(|list| render_list(&list).ok_or(Error::Unavailable));
+                    .and_then(|list| {
+                        render_list(&list, &flow.snapshot.timezone).ok_or(Error::Unavailable)
+                    });
                 match listed {
                     Ok(payload) => {
                         self.finish(&flow, Outcome::Done(payload.clone())).await?;

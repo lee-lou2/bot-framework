@@ -7,13 +7,17 @@ pub(crate) mod blocks;
 pub mod cards;
 mod channel;
 pub mod creds;
+mod deliveries;
 mod events;
 pub mod frame;
 mod handle;
 mod human;
 mod media;
+mod people;
 pub mod send;
 pub mod socket;
+mod surroundings;
+mod text;
 pub mod ux;
 
 use crate::ingress::Ingress;
@@ -55,6 +59,8 @@ pub struct SlackGateway {
     secrets: Arc<dyn SecretStore>,
     creds: Arc<Credentials>,
     api: SlackApi,
+    people: people::People,
+    deliveries: deliveries::Deliveries,
     /// Evidence store for `thread_reply`; when absent, no thread replies are admitted.
     threads: Option<Arc<dyn BotThreads>>,
     ux: Option<Arc<ux::SlackUx>>,
@@ -82,6 +88,8 @@ impl SlackGateway {
             secrets,
             creds,
             api,
+            people: people::People::default(),
+            deliveries: deliveries::Deliveries::default(),
             threads: None,
             ux: None,
             shutdown: CancellationToken::new(),
@@ -94,10 +102,15 @@ impl SlackGateway {
         self
     }
 
+    fn new_ux(&self, runs: Arc<dyn RunStore>, admin: Arc<dyn RunAdmin>) -> ux::SlackUx {
+        ux::SlackUx::new(self.creds.clone(), runs, admin)
+            .with_follow_ups(self.ingress.follow_ups().cloned())
+    }
+
     /// Attaches Slack progress indicators (👀/✅, stream status cards) and thread stop controls (button / "stop").
     #[must_use]
     pub fn with_ux(mut self, runs: Arc<dyn RunStore>, admin: Arc<dyn RunAdmin>) -> Self {
-        self.ux = Some(Arc::new(ux::SlackUx::new(self.creds.clone(), runs, admin)));
+        self.ux = Some(Arc::new(self.new_ux(runs, admin)));
         self
     }
 
@@ -111,7 +124,7 @@ impl SlackGateway {
         watch_limit: Duration,
     ) -> Self {
         self.ux = Some(Arc::new(
-            ux::SlackUx::new(self.creds.clone(), runs, admin)
+            self.new_ux(runs, admin)
                 .with_watch_timing(poll_every, watch_limit),
         ));
         self

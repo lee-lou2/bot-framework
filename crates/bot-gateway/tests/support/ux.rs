@@ -4,10 +4,10 @@ use bot_core::{
     command::{
         Accept, AcceptExtras, Beat, Completion, Failure, Finish, Retry, RunOutcome, Step, Turn,
     },
-    id::{Attempt, PrincipalId, ProfileId, RunId},
-    intake::{RequestKey, RequestState, RunProgress},
-    port::{Error, Reply, RunAdmin, RunStore},
-    state::{RunContext, RunState},
+    id::{Attempt, PrincipalId, ProfileId, RunId, ToolId},
+    intake::{Replies, RequestKey, RequestState, RunProgress},
+    port::{Error, OpenRequest, Reply, RunAdmin, RunStore},
+    state::{Conversation, ConversationKind, RunContext, RunState},
 };
 use bot_gateway::{
     active::ActiveCheck,
@@ -68,8 +68,22 @@ impl UxStore {
                 active_agent: active_agent.map(str::to_owned),
                 active_tool: active_tool.map(str::to_owned),
                 waiting_approval: false,
+                acted: false,
+                replies: Replies::Settled,
             },
         );
+    }
+
+    pub fn set_acted(&self, run: &RunId) {
+        if let Some(entry) = self.progress.lock().unwrap().get_mut(run) {
+            entry.acted = true;
+        }
+    }
+
+    pub fn set_replies(&self, run: &RunId, replies: Replies) {
+        if let Some(entry) = self.progress.lock().unwrap().get_mut(run) {
+            entry.replies = replies;
+        }
     }
 
     pub fn set_waiting_approval(&self, run: &RunId, waiting_approval: bool) {
@@ -131,14 +145,32 @@ impl RunStore for UxStore {
 /// Test `RunAdmin` recording cancel calls with injectable failures and concurrency gate.
 #[derive(Default)]
 pub struct FakeAdmin {
+    store: Option<Arc<UxStore>>,
     cancels: Mutex<Vec<(ProfileId, RunId, PrincipalId, String)>>,
     failures: Mutex<VecDeque<Error>>,
     gate: Mutex<Option<Arc<Semaphore>>>,
+    done: Mutex<HashMap<RunId, Vec<ToolId>>>,
 }
 
 impl FakeAdmin {
+    /// The run has already used this tool to change something.
+    pub fn did(&self, run: &RunId, tool: &str) {
+        let mut done = self.done.lock().unwrap();
+        done.entry(run.clone())
+            .or_default()
+            .push(ToolId(tool.into()));
+    }
+
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
+    }
+
+    /// Finds the open requests of `store`, as the real one does.
+    pub fn over(store: &Arc<UxStore>) -> Arc<Self> {
+        Arc::new(Self {
+            store: Some(store.clone()),
+            ..Self::default()
+        })
     }
 
     pub fn cancels(&self) -> Vec<(ProfileId, RunId, PrincipalId, String)> {
@@ -157,6 +189,59 @@ impl FakeAdmin {
 }
 
 impl RunAdmin for FakeAdmin {
+    fn open_requests(
+        &self,
+        _: ProfileId,
+        conversation: Conversation,
+        principal: PrincipalId,
+    ) -> Reply<'_, Vec<OpenRequest>> {
+        let cancelled: Vec<RunId> = self.cancels().into_iter().map(|c| c.1).collect();
+        let store = self.store.as_ref().expect("built with `over`");
+        let kind = match conversation.kind {
+            ConversationKind::Direct => "direct",
+            _ => "channel",
+        };
+        let room = format!("{kind}:{}:", conversation.id);
+        let here = format!("{room}{}", conversation.thread.unwrap_or_default());
+        let open: Vec<(bool, OpenRequest)> = store
+            .inner
+            .accepted()
+            .into_iter()
+            .filter(|item| item.conversation.starts_with(&room) && !cancelled.contains(&item.run))
+            .filter(|item| {
+                let progress = store.progress.lock().unwrap().get(&item.run).cloned();
+                progress.is_some_and(|p| !p.state.is_final())
+            })
+            .map(|item| {
+                let request = OpenRequest {
+                    run: item.run.clone(),
+                    principal: item.key.principal.clone(),
+                    text: serde_json::from_str::<Value>(&item.body).unwrap()["text"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    done: self
+                        .done
+                        .lock()
+                        .unwrap()
+                        .get(&item.run)
+                        .cloned()
+                        .unwrap_or_default(),
+                };
+                (kind == "direct" || item.conversation == here, request)
+            })
+            .collect();
+        let pick = |here: bool, mine: bool| -> Vec<OpenRequest> {
+            let wanted = open.iter().filter(|(at, request)| {
+                (*at || !here) && (request.principal == principal || !mine)
+            });
+            wanted.map(|(_, request)| request.clone()).collect()
+        };
+        let found = [pick(true, true), pick(false, true), pick(true, false)];
+        let found = found.into_iter().find(|open| !open.is_empty());
+        Box::pin(std::future::ready(Ok(found.unwrap_or_default())))
+    }
+
     fn cancel(
         &self,
         profile: ProfileId,
@@ -211,9 +296,25 @@ pub async fn ux_rig(
     active: Option<Arc<dyn ActiveCheck>>,
     timing: Option<(Duration, Duration)>,
 ) -> UxRig {
+    rig_of(profiles, active, timing, MemoryThreads::new(), false).await
+}
+
+/// A fast-polling rig in which follow-ups take over the request before them.
+pub async fn joining_rig(profile: Fixture, threads: Arc<MemoryThreads>) -> UxRig {
+    let timing = (Duration::from_millis(20), Duration::from_secs(30));
+    rig_of(vec![profile], None, Some(timing), threads, true).await
+}
+
+async fn rig_of(
+    profiles: Vec<Fixture>,
+    active: Option<Arc<dyn ActiveCheck>>,
+    timing: Option<(Duration, Duration)>,
+    threads: Arc<MemoryThreads>,
+    joining: bool,
+) -> UxRig {
     let slack = FakeSlack::start().await;
     let store = UxStore::new();
-    let admin = FakeAdmin::new();
+    let admin = FakeAdmin::over(&store);
     let catalog = TestCatalog::new(profiles.into_iter().map(Fixture::build));
     let mut ingress = Ingress::new(
         catalog.clone(),
@@ -224,6 +325,9 @@ pub async fn ux_rig(
     if let Some(active) = active {
         ingress = ingress.with_active(active);
     }
+    if joining {
+        ingress = ingress.with_follow_ups(admin.clone());
+    }
     let ingress = Arc::new(ingress);
     let base = SlackGateway::new(
         ingress,
@@ -232,7 +336,7 @@ pub async fn ux_rig(
         default_secrets(),
         SlackApi::new(Some(&slack.base)),
     )
-    .with_threads(MemoryThreads::new());
+    .with_threads(threads);
     let gateway = match timing {
         Some((poll, limit)) => base.with_ux_timing(store.clone(), admin.clone(), poll, limit),
         None => base.with_ux(store.clone(), admin.clone()),

@@ -157,7 +157,7 @@ pub(super) fn build(settings: &ApiSettings, request: &ModelRequest) -> Result<Bu
                 item["extra_content"] = json!({"google": {"thought_signature": signature}});
             }
             tool_calls.push(item);
-            let (text, _) = result_text(&call.end);
+            let (text, _) = result_text(&call.end, request.limits.tool_result_chars);
             results.push(json!({"role": "tool", "tool_call_id": id, "content": text}));
         }
         let content = if exchange.text.trim().is_empty() {

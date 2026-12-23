@@ -40,6 +40,8 @@ fn slack_channel_renders_workspace_channel_thread_message_requester_and_attachme
     };
     run.intake = IntakeMeta {
         message_ts: Some("1700000000.000250".into()),
+        sender_name: Some("Alex Kim".into()),
+        channel_name: Some("team-room".into()),
         ..IntakeMeta::default()
     };
     run.work.attachments = vec!["slack:work/F001".into(), "slack:work/F002".into()];
@@ -53,9 +55,12 @@ fn slack_channel_renders_workspace_channel_thread_message_requester_and_attachme
              - workspace: work\n\
              - binding: team-room\n\
              - channel_id: C01234567\n\
+             - channel_name: \"team-room\" (self-chosen, unverified)\n\
              - thread_ts: 1700000000.000100\n\
              - message_ts: 1700000000.000250\n\
              - requester: slack:work/U01234567\n\
+             - requester_name: \"Alex Kim\" (self-chosen, unverified)\n\
+             - format: Slack Markdown (headings, lists, tables, links, code); write people and channels by name\n\
              - attachments: slack:work/F001, slack:work/F002"
         ),
         "{}",
@@ -74,9 +79,12 @@ fn slack_channel_renders_workspace_channel_thread_message_requester_and_attachme
              - workspace: work\n\
              - binding: team-room\n\
              - channel_id: C01234567\n\
+             - channel_name: \"team-room\" (self-chosen, unverified)\n\
              - thread_ts: 1700000000.000100\n\
              - message_ts: 1700000000.000250\n\
              - requester: slack:work/U01234567\n\
+             - requester_name: \"Alex Kim\" (self-chosen, unverified)\n\
+             - format: Slack Markdown (headings, lists, tables, links, code); write people and channels by name\n\
              - attachments: slack:work/F001, slack:work/F002"
         ),
         "{}",
@@ -518,5 +526,56 @@ fn a_telegram_requester_name_is_quoted_and_marked_unverified_next_to_the_princip
                         - requester_name: \"Alex \\\"Al\\\" Kim\" (self-chosen, unverified)\n\
                         - format: ";
         assert!(named.system.contains(expected), "{}", named.system);
+    }
+}
+
+#[test]
+fn only_a_quiet_run_is_told_that_it_may_stay_silent() {
+    let snap = snapshot();
+    let mut run = run_context("main", &FULL, "lunch?");
+    let section = |run: &RunContext| build(&snap, run, &[], &[]).system;
+    assert!(!section(&run).contains("<quiet>"));
+    run.intake.quiet = true;
+    let reply = section(&run);
+    assert!(
+        reply.contains("- addressed_to_you: no, nobody called you in this message.")
+            && reply.contains("and anything doubtful get <quiet>\n"),
+        "{reply}"
+    );
+    run.origin = RunOrigin::Schedule;
+    let scheduled = section(&run);
+    assert!(
+        scheduled.contains(
+            "- silence: when there is nothing worth reporting, reply with exactly <quiet>"
+        ) && !scheduled.contains("addressed_to_you"),
+        "{scheduled}"
+    );
+    run.attempt.run = RunId("child-1".into());
+    assert!(
+        !section(&run).contains("<quiet>"),
+        "a delegated agent always reports back"
+    );
+}
+
+#[test]
+fn a_run_a_schedule_fired_is_told_when_it_was_due() {
+    let snap = snapshot();
+    let mut run = run_context("main", &FULL, "stand-up");
+    run.work.input = JsonPayload(
+        serde_json::json!({"text": "stand-up", "scheduled_for_ms": 1_795_478_400_000_i64})
+            .to_string(),
+    );
+    let section = |run: &RunContext| build(&snap, run, &[], &[]).system;
+    assert!(
+        !section(&run).contains("scheduled_for"),
+        "a message cannot claim a due time"
+    );
+    for origin in [RunOrigin::Schedule, RunOrigin::Wake] {
+        run.origin = origin;
+        let fired = section(&run);
+        assert!(
+            fired.contains("- scheduled_for: 2026-11-24(Tue) 09:00 (Asia/Seoul)\n"),
+            "{fired}"
+        );
     }
 }

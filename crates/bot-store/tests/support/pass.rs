@@ -131,6 +131,7 @@ pub async fn accept_chain_at(
                 source: None,
                 chain: Some(chain),
                 knowledge_scope: None,
+                quiet: false,
             },
         )
         .await

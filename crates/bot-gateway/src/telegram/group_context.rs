@@ -1,7 +1,10 @@
-//! In-memory buffer of recent group messages, so a call such as "what do you think?" brings its surroundings along.
+//! In-memory buffer of recent messages and pictures, so a call such as "what do you think?" brings its surroundings along.
 //!
-//! Filled only for bots with `group_context` set. Messages are untrusted text from anyone in the chat and reach the
-//! database solely inside the payload of a request that called the bot.
+//! Group messages are kept only for bots with `group_context` set. They are untrusted text from anyone in the chat and
+//! reach the database solely inside the payload of a request that called the bot.
+use super::uploads::Upload;
+use crate::chat::newest_within;
+use bot_core::media::MAX_IMAGES_PER_TURN;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, VecDeque},
@@ -9,11 +12,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub(crate) const MAX_MESSAGE_CHARS: usize = 1_000;
 const MAX_AGE_SECS: u64 = 24 * 60 * 60;
 const MAX_ROOMS: usize = 256;
-/// Total JSON size per request; the newest messages win.
-const MAX_CONTEXT_BYTES: usize = 32 * 1024;
+const PICTURE_SECS: u64 = 30 * 60;
 
 /// `(bot_id, chat_id, forum topic)`; topics never see each other's messages.
 pub(crate) type Room = (u64, i64, Option<u64>);
@@ -29,6 +30,8 @@ pub(crate) struct Heard {
 #[derive(Default)]
 pub(crate) struct GroupContext {
     rooms: Mutex<HashMap<Room, VecDeque<Heard>>>,
+    /// When and what was last seen; a follow-up without a picture is usually about the one before it.
+    pictures: Mutex<HashMap<Room, VecDeque<(u64, Upload)>>>,
 }
 
 pub(crate) fn unix_now() -> u64 {
@@ -72,36 +75,50 @@ impl GroupContext {
         }
     }
 
-    /// Unanswered messages around `message_id`, oldest first, within `budget` bytes of JSON.
+    /// Messages around `message_id`, oldest first, within `budget` bytes of JSON.
     pub(crate) fn around(&self, room: Room, message_id: u64, budget: usize) -> Vec<Value> {
         let oldest = unix_now().saturating_sub(MAX_AGE_SECS);
-        let budget = budget.min(MAX_CONTEXT_BYTES);
-        let mut used = 0usize;
-        let mut items: Vec<Value> = self
+        let messages = self
             .rooms()
             .get(&room)
             .into_iter()
             .flatten()
-            .rev()
             .filter(|m| m.message_id != message_id && m.at >= oldest)
             .map(|m| json!({"name": m.name, "at": m.at, "text": m.text}))
-            .take_while(|item| {
-                used += item.to_string().len() + 1;
-                used <= budget
-            })
             .collect();
-        items.reverse();
-        items
+        newest_within(messages, budget)
     }
 
-    /// Forgets a call that was answered and everything before it; the conversation history now holds that exchange.
-    pub(crate) fn answered(&self, room: Room, message_id: u64) {
-        let mut rooms = self.rooms();
-        if let Some(messages) = rooms.get_mut(&room)
-            && let Some(call) = messages.iter().position(|m| m.message_id == message_id)
-        {
-            messages.drain(..=call);
+    pub(crate) fn saw(&self, room: Room, at: u64, uploads: &[Upload]) {
+        let oldest = unix_now().saturating_sub(PICTURE_SECS);
+        let mut pictures = self.pictures.lock().unwrap_or_else(|e| e.into_inner());
+        pictures.retain(|_, seen| {
+            seen.retain(|(at, _)| *at >= oldest);
+            !seen.is_empty()
+        });
+        let shown = uploads.iter().filter(|upload| upload.picture.is_some());
+        for upload in shown {
+            let seen = pictures.entry(room).or_default();
+            if !seen
+                .iter()
+                .any(|(_, known)| known.file_id == upload.file_id)
+            {
+                seen.push_back((at, upload.clone()));
+            }
+            while seen.len() > MAX_IMAGES_PER_TURN {
+                seen.pop_front();
+            }
         }
+    }
+
+    /// Pictures posted in the last half hour, oldest first.
+    pub(crate) fn recent_pictures(&self, room: Room) -> Vec<Upload> {
+        let oldest = unix_now().saturating_sub(PICTURE_SECS);
+        let pictures = self.pictures.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = pictures.get(&room).into_iter().flatten();
+        seen.filter(|(at, _)| *at >= oldest)
+            .map(|(_, upload)| upload.clone())
+            .collect()
     }
 }
 
@@ -141,19 +158,6 @@ mod tests {
         for other in others {
             assert_eq!(texts(&context, other, 9), ["m3"]);
         }
-    }
-
-    #[test]
-    fn answering_forgets_the_call_and_everything_before_it_only() {
-        let context = GroupContext::default();
-        let room: Room = (1, -10, None);
-        for id in 1..=5 {
-            context.hear(room, 10, heard(id, 60 - id));
-        }
-        context.answered(room, 99);
-        assert_eq!(texts(&context, room, 5), ["m1", "m2", "m3", "m4"]);
-        context.answered(room, 3);
-        assert_eq!(texts(&context, room, 5), ["m4"]);
     }
 
     #[test]

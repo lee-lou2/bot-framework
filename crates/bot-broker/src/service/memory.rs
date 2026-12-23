@@ -6,9 +6,13 @@
 //!   computes embeddings after approval passes so unapproved text is never sent upstream early.
 
 mod args;
+mod similar;
 pub(super) use args::judged;
 
-use self::args::{parse_forget, parse_save, parse_search};
+use self::{
+    args::{parse_forget, parse_save, parse_search},
+    similar::saved_date,
+};
 use super::{
     BrokerService,
     call::{Flow, Note},
@@ -202,7 +206,9 @@ impl BrokerService {
             .limiter
             .admit(&flow.attempt.profile, &flow.ctx.principal)
             .map_err(|_| Error::RateLimited)?;
-        let embedding = match &self.embedder {
+        // A listing asks for one extra entry to tell whether more exist.
+        let listing = parsed.query.trim().is_empty();
+        let embedding = match self.embedder.as_ref().filter(|_| !listing) {
             Some(embedder) => match embedder.embed(&flow.attempt.profile, &parsed.query).await {
                 Ok(emb) => emb,
                 Err(Error::Stale) => return Err(Error::Stale),
@@ -225,10 +231,11 @@ impl BrokerService {
             ),
         };
         self.parts.ledger.start(start).await?;
+        let asked = parsed.limit + usize::from(listing);
         let query = MemoryQuery {
-            text: parsed.query,
+            text: if listing { String::new() } else { parsed.query },
             embedding,
-            limit: parsed.limit,
+            limit: u32::try_from(asked).unwrap_or(u32::MAX),
         };
         match self
             .parts
@@ -236,7 +243,10 @@ impl BrokerService {
             .search_hybrid(flow.attempt.clone(), query)
             .await
         {
-            Ok(hits) => {
+            Ok(mut hits) => {
+                let more = listing && hits.len() > parsed.limit;
+                hits.truncate(parsed.limit);
+                let now = self.parts.clock.now();
                 let items: Vec<Value> = hits
                     .into_iter()
                     .map(|h| {
@@ -246,11 +256,16 @@ impl BrokerService {
                                 Visibility::Private => "private",
                                 Visibility::Profile => "profile",
                             },
+                            "saved": saved_date(h.saved, now, &flow.snapshot.timezone),
                             "text": h.text,
                         })
                     })
                     .collect();
-                let payload = JsonPayload(json!({ "hits": items }).to_string());
+                let mut body = json!({ "hits": items });
+                if more {
+                    body["more"] = Value::Bool(true);
+                }
+                let payload = JsonPayload(body.to_string());
                 self.finish(&flow, Outcome::Done(payload.clone())).await?;
                 self.still_current(&flow).await?;
                 Ok(CallResult::Done(payload))
@@ -389,6 +404,7 @@ impl BrokerService {
                 flow.attempt.run.0, flow.attempt.generation.0, flow.call.0
             ),
         };
+        let (text, probe) = (parsed.text.clone(), embedding.clone());
         let saved = self
             .parts
             .memory
@@ -402,11 +418,17 @@ impl BrokerService {
                 },
             )
             .await?;
-        let result = JsonPayload(
-            json!({ "id": saved.id.0, "deduplicated": saved.deduplicated }).to_string(),
-        );
+        // Beside the recorded receipt, so a replay stays as it was and the ledger copies no other note.
+        let mut receipt = json!({ "id": saved.id.0, "deduplicated": saved.deduplicated });
+        let zone = &flow.snapshot.timezone;
+        let similar = self
+            .similar_memories(&flow.attempt, &text, probe, &saved.id, zone)
+            .await;
+        if !similar.is_empty() {
+            receipt["similar"] = Value::Array(similar);
+        }
         self.still_current(&flow).await?;
-        Ok(CallResult::Done(result))
+        Ok(CallResult::Done(JsonPayload(receipt.to_string())))
     }
 
     async fn memory_forget_flow(

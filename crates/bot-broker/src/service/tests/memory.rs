@@ -225,7 +225,8 @@ fn malformed_arguments_are_refused_before_the_memory_is_read() {
 fn a_body_the_card_cannot_show_in_full_is_not_shared() {
     let w = share_world();
     w.memory
-        .add("big", OWNER, Visibility::Private, &"x".repeat(8_000));
+        // Each control character takes six bytes on the card.
+        .add("big", OWNER, Visibility::Private, &"\u{1}".repeat(8_000));
     assert!(matches!(share(&w, "c1", "big"), Err(Error::Denied)));
     assert!(
         w.audit

@@ -3,6 +3,7 @@ use crate::{
     command::JsonPayload,
     id::{AgentId, Revision},
     profile::{Scopes, Tool},
+    scope::RUN_SCOPE,
     state::Risk,
 };
 use serde_json::{Value, json};
@@ -13,7 +14,7 @@ pub const REVISION: &str = "builtin-1";
 /// Maximum lookahead for one-shot `schedule.create` (5 leap years, 1,830 days).
 pub const MAX_SCHEDULE_AHEAD_MS: i64 = 5 * 366 * 24 * 3600 * 1000;
 
-/// Spec shared between model tool listings and broker declarations; each tool requires a scope matching its ID.
+/// Spec shared between model tool listings and broker declarations.
 pub struct ModelTool {
     pub id: &'static str,
     pub class: Risk,
@@ -26,12 +27,21 @@ pub struct ModelTool {
 }
 
 impl ModelTool {
+    /// The scope a caller needs: the tool's own ID, except stopping one's own requests, which `run` covers.
+    pub fn scope(&self) -> &'static str {
+        if self.id == STOP.id {
+            RUN_SCOPE
+        } else {
+            self.id
+        }
+    }
+
     pub fn declaration(&self) -> Tool {
         Tool {
             server: "builtin".into(),
             revision: Revision(REVISION.into()),
             class: self.class,
-            scopes: Scopes::from([self.id.to_owned()]),
+            scopes: Scopes::from([self.scope().to_owned()]),
             input: JsonPayload(self.schema.into()),
             description: None,
             env: Default::default(),
@@ -62,8 +72,8 @@ pub const MEMORY_SEARCH: ModelTool = ModelTool {
     class: Risk::Read,
     external: false,
     super_admin: false,
-    description: "Search visible stored memories (your private notes in DM/CLI plus profile-shared notes) by semantic meaning and keywords. Reading private memory marks the run as private-tainted.",
-    schema: r#"{"additionalProperties":false,"properties":{"limit":{"maximum":20,"minimum":1,"type":"integer"},"query":{"maxLength":1024,"minLength":1,"type":"string"}},"required":["query"],"type":"object"}"#,
+    description: "Search visible stored memories (your private notes in DM/CLI plus profile-shared notes) by meaning and keywords. Leave query out to list them newest first (up to 50) when asked what you remember; `more` means older ones exist. Reading private memory marks the run as private-tainted.",
+    schema: r#"{"additionalProperties":false,"properties":{"limit":{"maximum":50,"minimum":1,"type":"integer"},"query":{"maxLength":1024,"type":"string"}},"type":"object"}"#,
 };
 pub const MEMORY_SEARCH_TOOL: &str = MEMORY_SEARCH.id;
 
@@ -72,7 +82,7 @@ pub const MEMORY_SAVE: ModelTool = ModelTool {
     class: Risk::Write,
     external: false,
     super_admin: false,
-    description: "Save a concise private memory entry in your own 1:1 DM or CLI conversation. Optionally set kind ('fact' or 'core') and supersedes (existing memory ID replaced by this update). Requires owner approval only when policy.approve includes memory.save.",
+    description: "Save a concise private memory entry in your own 1:1 DM or CLI conversation. Optionally set kind ('fact' or 'core') and supersedes (existing memory ID replaced by this update). A `similar` list in the result shows existing notes like this one with their dates: if one is now wrong, forget it with memory.forget (or pass its ID as supersedes when saving). Requires owner approval only when policy.approve includes memory.save.",
     schema: r#"{"additionalProperties":false,"properties":{"kind":{"enum":["fact","core"],"type":"string"},"supersedes":{"maxLength":128,"minLength":1,"type":"string"},"text":{"maxLength":8192,"minLength":1,"type":"string"}},"required":["text"],"type":"object"}"#,
 };
 pub const MEMORY_SAVE_TOOL: &str = MEMORY_SAVE.id;
@@ -92,7 +102,7 @@ pub const CREATE: ModelTool = ModelTool {
     class: Risk::Write,
     external: false,
     super_admin: false,
-    description: "Schedule a follow-up task. Provide the task in instruction and either at (UTC RFC 3339 timestamp) or cron (5-field, optional timezone). Set quiet to omit replies when there is nothing to report. Defaults to the current conversation; for another recipient, specify a registered binding and conversation in destination. The owner confirms the recipient and instruction on creation and approves each delivery draft.",
+    description: "Schedule a follow-up task. Provide the task in instruction and either at (UTC RFC 3339 timestamp) or cron (5-field, optional timezone). Set quiet to omit replies when there is nothing to report. A `with_same_time` list in the result means those schedules are due then too: tell the person. The result comes back to the current conversation without a delivery approval. Only to send it to another recipient, set destination to a registered binding and conversation, in which case the owner confirms the recipient and instruction on creation and approves each delivery draft.",
     schema: r#"{"additionalProperties":false,"properties":{"at":{"type":"string"},"cron":{"type":"string"},"destination":{"additionalProperties":false,"properties":{"binding":{"type":"string"},"conversation":{"additionalProperties":false,"properties":{"id":{"type":"string"},"kind":{"enum":["direct","channel"],"type":"string"},"thread":{"type":["string","null"]}},"required":["kind","id"],"type":"object"}},"required":["binding","conversation"],"type":"object"},"instruction":{"maxLength":8192,"minLength":1,"type":"string"},"quiet":{"type":"boolean"},"timezone":{"type":"string"}},"required":["instruction"],"type":"object"}"#,
 };
 pub const CREATE_TOOL: &str = CREATE.id;
@@ -102,7 +112,7 @@ pub const LIST: ModelTool = ModelTool {
     class: Risk::Read,
     external: false,
     super_admin: false,
-    description: "List your active schedules with each schedule's ID, timing, and quiet setting.",
+    description: "List your active schedules: each one's ID, timing, next run on the profile clock, quiet setting, and the start of its instruction. The instruction is left out (`elsewhere`) unless you are in a DM, the CLI, or the conversation that created it.",
     schema: r#"{"additionalProperties":false,"properties":{},"type":"object"}"#,
 };
 pub const LIST_TOOL: &str = LIST.id;
@@ -116,6 +126,16 @@ pub const CANCEL: ModelTool = ModelTool {
     schema: r#"{"additionalProperties":false,"properties":{"id":{"maxLength":128,"minLength":1,"type":"string"}},"required":["id"],"type":"object"}"#,
 };
 pub const CANCEL_TOOL: &str = CANCEL.id;
+
+pub const STOP: ModelTool = ModelTool {
+    id: "request.stop",
+    class: Risk::Write,
+    external: false,
+    super_admin: false,
+    description: "Stop the requests this person made earlier in this conversation that have not finished: still running, queued, or waiting for an approval, whose card then stops working. Use it when they say to cancel or not to do something you have not finished. It only stops: it runs and approves nothing, and leaves schedules alone (use schedule.cancel). Tell them what `already_done` lists, because that is not undone.",
+    schema: r#"{"additionalProperties":false,"properties":{},"type":"object"}"#,
+};
+pub const STOP_TOOL: &str = STOP.id;
 
 pub const SKILL_INSPECT: ModelTool = ModelTool {
     id: "skill.inspect",
@@ -195,6 +215,7 @@ const MODEL_TOOLS: &[ModelTool] = &[
     CREATE,
     LIST,
     CANCEL,
+    STOP,
     SKILL_INSPECT,
     SKILL_CREATE,
     SKILL_UPDATE,
@@ -211,7 +232,7 @@ pub fn model_tools_for(
 ) -> impl Iterator<Item = &'static ModelTool> {
     MODEL_TOOLS
         .iter()
-        .filter(move |spec| (!spec.super_admin || is_super_admin) && scopes.contains(spec.id))
+        .filter(move |spec| (!spec.super_admin || is_super_admin) && scopes.contains(spec.scope()))
 }
 
 pub fn manage_tool(id: &str) -> Option<&'static ModelTool> {
@@ -278,4 +299,19 @@ pub fn card_body(id: &str) -> CardBody {
 /// Approvals whose rendered card carries private memory text or an outbound draft (visible only to requester == approver).
 pub fn owner_only_card(id: &str) -> bool {
     card_body(id) != CardBody::None || id == MEMORY_SAVE_TOOL
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CREATE;
+
+    #[test]
+    fn schedule_create_ties_delivery_approval_to_a_destination() {
+        let sentence = CREATE
+            .description
+            .split(". ")
+            .find(|sentence| sentence.contains("approves each delivery"))
+            .unwrap();
+        assert!(sentence.contains("destination"), "{sentence}");
+    }
 }

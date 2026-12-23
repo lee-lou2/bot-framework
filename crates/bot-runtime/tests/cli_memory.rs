@@ -171,11 +171,11 @@ async fn recalled_memory_is_marked_reference_in_the_user_message_and_never_in_th
         "{user:?}"
     );
     assert!(
-        user.contains("(profile-shared): \"MEMORY-SHARED-6612"),
+        user.contains("(profile-shared, saved ") && user.contains("): \"MEMORY-SHARED-6612"),
         "{user}"
     );
     assert!(
-        user.contains("(requester-private): \"MEMORY-OWN-7733"),
+        user.contains("(requester-private, saved ") && user.contains("): \"MEMORY-OWN-7733"),
         "{user}"
     );
     assert!(!user.contains(TRUSTED));

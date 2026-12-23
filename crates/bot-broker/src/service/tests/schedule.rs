@@ -81,9 +81,10 @@ fn an_owner_creates_lists_and_cancels_their_own_schedule() {
     let listed = done(w.call("c2", "schedule.list", "{}"));
     assert_eq!(
         listed,
-        format!(r#"{{"schedules":[{{"at":"{AT}","id":"{id}","quiet":false}}]}}"#)
+        format!(
+            r#"{{"schedules":[{{"at":"{AT}","id":"{id}","next":"1970-01-13(Tue) 12:00 (UTC)","quiet":false,"task":"check the mail"}}]}}"#
+        )
     );
-    assert!(!listed.contains("check the mail"));
     assert_eq!(
         done(w.call("c3", "schedule.cancel", &format!(r#"{{"id":"{id}"}}"#))),
         format!(r#"{{"schedule":"{id}"}}"#)

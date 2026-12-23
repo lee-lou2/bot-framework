@@ -201,6 +201,12 @@ impl UserSchedules for MemSchedules {
                     id: e.id.clone(),
                     timing: e.timing.clone(),
                     quiet: e.quiet,
+                    // Visibility and the cron cursor are the store's; this double shows its owner what it holds.
+                    next: match e.timing {
+                        Timing::At(at) => Some(at),
+                        Timing::Cron { .. } => None,
+                    },
+                    task: Some(e.instruction.clone()),
                 })
                 .collect();
             mine.sort_by(|a, b| a.id.cmp(&b.id));

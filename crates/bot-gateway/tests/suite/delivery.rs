@@ -72,7 +72,7 @@ async fn approval_cards_carry_buttons_and_a_card_that_would_be_cut_does_not() {
     assert!(buttons.iter().all(|b| b["value"] == "n-1"));
 
     // Oversized cards omit action buttons and direct approvers to the admin UI.
-    let long = json!({"nonce": "n-2", "title": "Large change", "lines": vec!["€".repeat(500); 7]});
+    let long = json!({"nonce": "n-2", "title": "Large change", "lines": crate::support::lines_of(&"\n".repeat(14_000))});
     to_channel(&rig, 2, json!({"approval": long}));
     rig.deliverer.tick().await.unwrap();
     let second = &posts(&rig)[1].body;

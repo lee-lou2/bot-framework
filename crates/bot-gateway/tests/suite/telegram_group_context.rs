@@ -1,7 +1,5 @@
 //! Telegram group context tests: which surrounding messages travel with a request that calls the bot, and when they stop.
-use crate::support::telegram::{
-    BOT_ID, FakeTelegram, TelegramRig, USER_ID, dm_message, group_message,
-};
+use crate::support::telegram::{BOT_ID, TelegramRig, USER_ID, dm_message, group_message};
 use bot_core::{port::Error, state::RunState};
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -33,7 +31,7 @@ fn bodies(rig: &TelegramRig) -> Vec<Value> {
 
 /// `name: text` of every surrounding message sent along with the request.
 fn context(body: &Value) -> Vec<String> {
-    let items = body["group_context"].as_array().cloned();
+    let items = body["surroundings"].as_array().cloned();
     items
         .unwrap_or_default()
         .iter()
@@ -75,10 +73,10 @@ async fn a_call_brings_the_surrounding_messages_oldest_first_and_only_when_enabl
         [
             "Alex: the new layout looks heavy",
             "Sam: agreed",
-            "Sam: [Attachment: photo]"
+            "Sam: [Attachment: photo · ref telegram:ops/PHOTO_1]"
         ]
     );
-    let sent_at = body["group_context"][0]["at"].as_u64().unwrap();
+    let sent_at = body["surroundings"][0]["at"].as_u64().unwrap();
     assert!(now() - sent_at >= 100, "Telegram's own send time");
     assert_eq!(body["text"], "what do you think?");
     let accepted = rig.store.inner.accepted();
@@ -87,51 +85,35 @@ async fn a_call_brings_the_surrounding_messages_oldest_first_and_only_when_enabl
 
     let mut off = TelegramRig::start(json!({})).await;
     off.receive(chatter()).await;
-    assert!(bodies(&off)[0].get("group_context").is_none());
+    assert!(bodies(&off)[0].get("surroundings").is_none());
 }
 
 #[tokio::test]
-async fn context_restarts_after_an_answer_but_survives_a_failed_run() {
+async fn what_was_said_before_an_answer_can_still_be_asked_about() {
     let mut rig = TelegramRig::start(json!({"group_context": 50})).await;
     rig.receive(vec![
-        said(10, STRANGER, "Sam", 50, "ship on Friday?"),
-        said(11, USER_ID, "Alex", 40, "@ops_bot is that safe?"),
+        said(10, STRANGER, "Sam", 50, "closing day is January 15"),
+        said(11, USER_ID, "Alex", 40, "@ops_bot what does plan A cost?"),
     ])
     .await;
     let first = rig.store.inner.accepted()[0].run.clone();
-    rig.store.set_progress(&first, RunState::Dead);
-    assert!(rig.tg.until(|tg| !tg.calls("sendMessage").is_empty()).await);
-
-    // Nobody answered, so the retry still sees the discussion and the failed question.
-    rig.receive(vec![
-        said(12, STRANGER, "Sam", 30, "it broke"),
-        said(13, USER_ID, "Alex", 20, "@ops_bot try again"),
-    ])
+    rig.store.set_progress(&first, RunState::Succeeded);
+    rig.receive(vec![said(
+        12,
+        USER_ID,
+        "Alex",
+        0,
+        "@ops_bot when was closing day again?",
+    )])
     .await;
     assert_eq!(
         context(&bodies(&rig)[1]),
         [
-            "Sam: ship on Friday?",
-            "Alex: @ops_bot is that safe?",
-            "Sam: it broke"
-        ]
+            "Sam: closing day is January 15",
+            "Alex: what does plan A cost?"
+        ],
+        "a call is kept the way the bot received it, so history can recognise it"
     );
-
-    // Messages that arrive while the bot is working belong to the next call.
-    rig.receive(vec![said(14, STRANGER, "Sam", 10, "still waiting")])
-        .await;
-    let second = rig.store.inner.accepted()[1].run.clone();
-    rig.store.set_progress(&second, RunState::Succeeded);
-    let done = |tg: &FakeTelegram| {
-        let reactions = tg.bodies("setMessageReaction");
-        reactions.iter().any(|body| {
-            body["message_id"] == 13 && body["reaction"][0]["emoji"].as_str() == Some("👍")
-        })
-    };
-    assert!(rig.tg.until(done).await);
-    rig.receive(vec![said(15, USER_ID, "Alex", 0, "@ops_bot and now?")])
-        .await;
-    assert_eq!(context(&bodies(&rig)[2]), ["Sam: still waiting"]);
 }
 
 #[tokio::test]
@@ -201,5 +183,5 @@ async fn direct_messages_never_carry_group_context() {
         accepted[0].conversation,
         format!("direct:{BOT_ID}/{USER_ID}:")
     );
-    assert!(bodies(&rig)[0].get("group_context").is_none());
+    assert!(bodies(&rig)[0].get("surroundings").is_none());
 }

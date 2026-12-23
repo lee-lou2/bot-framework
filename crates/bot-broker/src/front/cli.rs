@@ -250,7 +250,7 @@ impl CallBook for PlannedCalls {
         tool: ToolId,
         args: JsonPayload,
         expected: CliRefusal,
-    ) -> Reply<'_, bool> {
+    ) -> Reply<'_, Option<CliRefusal>> {
         Box::pin(async move {
             let call = ToolCall {
                 attempt,

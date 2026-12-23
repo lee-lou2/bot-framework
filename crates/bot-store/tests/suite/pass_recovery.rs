@@ -252,6 +252,7 @@ async fn a_reaction_chain_that_passes_everywhere_calls_the_default_agent_once_ev
             source: Some(source.clone()),
             chain: Some(built.clone()),
             knowledge_scope: None,
+            quiet: false,
         };
         (command, extras)
     };

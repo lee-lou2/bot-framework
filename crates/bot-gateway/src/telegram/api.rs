@@ -11,6 +11,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 const POLL_OVERHEAD: Duration = Duration::from_secs(15);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_RESPONSE: usize = 4 << 20;
 const DEFAULT_RETRY: Duration = Duration::from_secs(30);
 const MAX_ERROR_CHARS: usize = 80;
@@ -123,6 +124,16 @@ pub fn classify(status: u16, retry_after: Option<&str>, body: &[u8], token: &str
         }
         _ => Raw::Unknown,
     }
+}
+
+/// `file_path` comes from Telegram, yet it ends up next to the token in a URL.
+fn is_file_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 300
+        && !path.contains("..")
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.'))
 }
 
 fn sanitize_filename(name: &str) -> String {
@@ -339,6 +350,40 @@ impl TelegramApi {
             "reaction": reaction,
         });
         self.call_json("setMessageReaction", token, &body).await
+    }
+
+    /// Downloads a file by ID, or `None` when it is gone, larger than `max_bytes`, or not served in time.
+    pub async fn download(&self, token: &str, file_id: &str, max_bytes: usize) -> Option<Vec<u8>> {
+        let asked = serde_json::json!({"file_id": file_id});
+        let Raw::Ok(file) = self.call_json("getFile", token, &asked).await else {
+            return None;
+        };
+        let path = file["file_path"]
+            .as_str()
+            .filter(|path| is_file_path(path))?;
+        let url = format!("{}file/bot{token}/{path}", self.base);
+        let mut response = self
+            .http
+            .get(url)
+            .timeout(DOWNLOAD_TIMEOUT)
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success()
+            || response
+                .content_length()
+                .is_some_and(|n| n > max_bytes as u64)
+        {
+            return None;
+        }
+        let mut out = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if out.len() + chunk.len() > max_bytes {
+                return None;
+            }
+            out.extend_from_slice(&chunk);
+        }
+        Some(out)
     }
 
     pub async fn get_me(&self, token: &str) -> Option<BotInfo> {

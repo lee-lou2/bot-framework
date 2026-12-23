@@ -72,7 +72,17 @@ pub async fn save_memory(
     text: &str,
     supersedes: Option<MemoryId>,
 ) -> Result<MemorySaved, Error> {
-    let (_, sha) = save_seal(text, MemoryKind::Fact, supersedes.as_ref()).ok_or(Error::Invalid)?;
+    save_memory_as(db, attempt, text, MemoryKind::Fact, supersedes).await
+}
+
+pub async fn save_memory_as(
+    db: &TestDb,
+    attempt: &Attempt,
+    text: &str,
+    kind: MemoryKind,
+    supersedes: Option<MemoryId>,
+) -> Result<MemorySaved, Error> {
+    let (_, sha) = save_seal(text, kind, supersedes.as_ref()).ok_or(Error::Invalid)?;
     let call_id = CallId(format!("mem-save-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
     calls(db)
         .begin(
@@ -88,7 +98,7 @@ pub async fn save_memory(
             mem_start(attempt, call_id, checked),
             MemorySave {
                 text: text.into(),
-                kind: MemoryKind::Fact,
+                kind,
                 supersedes,
                 embedding: None,
             },

@@ -1,9 +1,11 @@
-//! Telegram update parsing for group mentions, sender names, quoted replies, forum topics, and inbound attachments.
+//! Telegram update parsing for group mentions, sender names, quoted replies, and forum topics.
+use super::uploads::uploads;
+use crate::chat::one_line;
 use bot_core::identity::display_name;
 use serde_json::Value;
 
-const MAX_QUOTE_CHARS: usize = 1200;
-const MAX_FILE_ID_LEN: usize = 200;
+/// A whole Telegram message, so an answer to a long card keeps the end of it.
+const MAX_QUOTE_CHARS: usize = 4_096;
 
 /// Extracts a positive integer ID from a Telegram JSON field.
 pub(crate) fn positive_u64(value: &Value) -> Option<u64> {
@@ -178,35 +180,6 @@ fn is_forum_service_reply(reply: &Value) -> bool {
         && reply["caption"].as_str().is_none()
 }
 
-/// Flattens untrusted text to one control-free line of at most `max_chars` characters.
-pub(crate) fn scrub_snippet(raw: &str, max_chars: usize) -> String {
-    let mut out = String::new();
-    let mut prev_ws = false;
-    let mut count = 0usize;
-    for ch in raw.trim().chars() {
-        let mapped = if ch.is_control() || matches!(ch, '\u{85}' | '\u{2028}' | '\u{2029}') {
-            ' '
-        } else {
-            ch
-        };
-        if mapped.is_whitespace() {
-            if prev_ws {
-                continue;
-            }
-            prev_ws = true;
-        } else {
-            prev_ws = false;
-        }
-        if count >= max_chars {
-            out.push('…');
-            break;
-        }
-        out.push(mapped);
-        count += 1;
-    }
-    out.trim().to_owned()
-}
-
 /// Formats untrusted quoted context when the user replied to an earlier message (ignoring forum creation stubs).
 pub(crate) fn reply_context_prefix(message: &Value, bot_id: u64) -> Option<String> {
     let reply = message.get("reply_to_message")?;
@@ -226,100 +199,14 @@ pub(crate) fn reply_context_prefix(message: &Value, bot_id: u64) -> Option<Strin
         .and_then(|q| q["text"].as_str())
         .or_else(|| reply["text"].as_str())
         .or_else(|| reply["caption"].as_str())
-        .map(|s| scrub_snippet(s, MAX_QUOTE_CHARS))
+        .map(|s| one_line(s, MAX_QUOTE_CHARS))
         .filter(|s| !s.is_empty());
     let content = match quoted {
         Some(text) => text,
-        None if has_media(reply) => "[attachment]".to_owned(),
+        None if !uploads(reply).is_empty() => "a file".to_owned(),
         None => return None,
     };
     Some(format!("[Replying to {speaker}: \"{content}\"]"))
-}
-
-fn valid_file_id(raw: &str) -> bool {
-    !raw.is_empty()
-        && raw.len() <= MAX_FILE_ID_LEN
-        && raw
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-}
-
-fn has_media(message: &Value) -> bool {
-    [
-        "document",
-        "photo",
-        "audio",
-        "voice",
-        "video",
-        "animation",
-        "video_note",
-        "sticker",
-    ]
-    .iter()
-    .any(|field| message.get(*field).is_some_and(|v| !v.is_null()))
-}
-
-pub(crate) struct InboundAttachments {
-    pub refs: Vec<String>,
-    pub summary: Option<String>,
-}
-
-/// Extracts host-scoped attachment refs (`telegram:<alias>/<file_id>`) and a safe placeholder summary for captionless uploads.
-pub(crate) fn extract_attachments(
-    message: &Value,
-    alias: &str,
-    limit: usize,
-) -> InboundAttachments {
-    let mut refs = Vec::new();
-    let mut labels = Vec::new();
-    let mut push = |file_id: Option<&str>, label: String| {
-        if refs.len() >= limit {
-            return;
-        }
-        if let Some(id) = file_id.filter(|s| valid_file_id(s)) {
-            refs.push(format!("telegram:{alias}/{id}"));
-            labels.push(label);
-        }
-    };
-    if let Some(doc) = message.get("document") {
-        let name = doc["file_name"]
-            .as_str()
-            .map(|s| scrub_snippet(s, 80))
-            .filter(|s| !s.is_empty());
-        let label = match name {
-            Some(name) => format!("document {name}"),
-            None => "document".to_owned(),
-        };
-        push(doc["file_id"].as_str(), label);
-    }
-    if let Some(photos) = message.get("photo").and_then(Value::as_array) {
-        let best = photos
-            .iter()
-            .max_by_key(|p| {
-                (
-                    p["file_size"].as_u64().unwrap_or(0),
-                    p["width"].as_u64().unwrap_or(0) * p["height"].as_u64().unwrap_or(0),
-                )
-            })
-            .or_else(|| photos.last());
-        if let Some(photo) = best {
-            push(photo["file_id"].as_str(), "photo".to_owned());
-        }
-    }
-    for (field, label) in [
-        ("audio", "audio"),
-        ("voice", "voice"),
-        ("video", "video"),
-        ("animation", "animation"),
-        ("video_note", "video_note"),
-        ("sticker", "sticker"),
-    ] {
-        if let Some(media) = message.get(field) {
-            push(media["file_id"].as_str(), label.to_owned());
-        }
-    }
-    let summary = (!labels.is_empty()).then(|| format!("[Attachment: {}]", labels.join(", ")));
-    InboundAttachments { refs, summary }
 }
 
 #[cfg(test)]
@@ -427,25 +314,5 @@ mod tests {
         ] {
             assert_eq!(reply_to_message_id(&invalid), None, "{invalid}");
         }
-    }
-
-    #[test]
-    fn extracts_largest_photo_and_document_refs() {
-        let msg = json!({
-            "document": {"file_id": "BQACAgIAAxkBA123", "file_name": "report.pdf"},
-            "photo": [
-                {"file_id": "small_1", "width": 90, "height": 90, "file_size": 1000},
-                {"file_id": "large_2", "width": 1280, "height": 720, "file_size": 85000}
-            ]
-        });
-        let got = extract_attachments(&msg, "ops", 8);
-        assert_eq!(
-            got.refs,
-            ["telegram:ops/BQACAgIAAxkBA123", "telegram:ops/large_2"]
-        );
-        assert_eq!(
-            got.summary.as_deref(),
-            Some("[Attachment: document report.pdf, photo]")
-        );
     }
 }

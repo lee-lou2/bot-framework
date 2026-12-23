@@ -1,12 +1,29 @@
 //! Strict parser and size enforcement for outbox reply payloads (`text`, `attachments`, `approval`).
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use bot_core::command::JsonPayload;
+use bot_core::{
+    cards::{DM_SENT_NOTICE, DM_UNAVAILABLE_NOTICE, DM_UNCONFIRMED_NOTICE},
+    command::JsonPayload,
+    schedule::{CLOSED_NOTICE, FAILED_NOTICE, UNROUTED_NOTICE},
+};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 
 pub const TEXT_LIMIT: usize = 12_000;
 pub const ATTACHMENT_COUNT: usize = 8;
 pub const ATTACHMENT_BYTES: usize = 8 * 1024 * 1024;
-pub const CARD_LINES: usize = 20;
+pub const CARD_LINES: usize = bot_core::cards::MAX_LINES;
+/// Shown instead of a card that would have to be cut.
+pub(crate) const TOO_LONG_NOTICE: &str =
+    "Approval required. Content is too long to display here — review and approve in the admin UI.";
+/// What the store itself posts.
+const NOTICES: [&str; 6] = [
+    DM_SENT_NOTICE,
+    DM_UNAVAILABLE_NOTICE,
+    DM_UNCONFIRMED_NOTICE,
+    CLOSED_NOTICE,
+    UNROUTED_NOTICE,
+    FAILED_NOTICE,
+];
 const LINE_CHARS: usize = 500;
 const TITLE_CHARS: usize = 150;
 const NONCE_BYTES: usize = 200;
@@ -120,6 +137,22 @@ fn parse_attachment(value: &Value) -> Result<Attachment, &'static str> {
 }
 
 impl ReplyBody {
+    /// The host's wording for a fixed notice, which is the first line of a body without files or a card; anything else
+    /// stays as it is.
+    pub(crate) fn reworded<'a>(&'a self, say: impl Fn(&'a str) -> &'a str) -> Cow<'a, Self> {
+        let plain = self.approval.is_none() && self.attachments.is_empty();
+        let text = self.text.as_deref().filter(|_| plain).unwrap_or_default();
+        let notice = text.lines().next().unwrap_or_default();
+        let own = say(notice);
+        if own == notice || !NOTICES.contains(&notice) {
+            return Cow::Borrowed(self);
+        }
+        Cow::Owned(Self {
+            text: Some(format!("{own}{}", &text[notice.len()..])),
+            ..Self::default()
+        })
+    }
+
     pub fn parse(payload: &JsonPayload) -> Result<Self, &'static str> {
         let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&payload.0) else {
             return Err("reply body must be a JSON object");
@@ -170,6 +203,32 @@ mod tests {
 
     fn parse(value: Value) -> Result<ReplyBody, &'static str> {
         ReplyBody::parse(&JsonPayload(value.to_string()))
+    }
+
+    #[test]
+    fn a_fixed_first_line_is_reworded_and_what_follows_stays() {
+        fn say(text: &str) -> &str {
+            if NOTICES.contains(&text) {
+                "Oops:"
+            } else {
+                text
+            }
+        }
+        let body = |text: &str| ReplyBody {
+            text: Some(text.to_owned()),
+            ..ReplyBody::default()
+        };
+        for (text, shown) in [
+            (
+                format!("{FAILED_NOTICE}\nwater the plants"),
+                "Oops:\nwater the plants",
+            ),
+            (DM_SENT_NOTICE.to_owned(), "Oops:"),
+            ("hello\nthere".to_owned(), "hello\nthere"),
+        ] {
+            let body = body(&text);
+            assert_eq!(body.reworded(say).text.as_deref(), Some(shown));
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Sequential single-stream progress handoff tests for overlapping Slack runs in one thread.
 use bot_core::{
-    id::RunId,
+    id::{BindingId, RunId},
     state::{Conversation, ConversationKind, RunState},
 };
 use bot_gateway::{
@@ -8,7 +8,7 @@ use bot_gateway::{
     reply::ReplyBody,
     testing::{
         ports::outgoing,
-        slack::{Scripted, mention_frame},
+        slack::{FakeSlack, Scripted, dm_frame, mention_frame},
     },
 };
 use serde_json::json;
@@ -538,4 +538,62 @@ async fn append_stream_rate_limit_keeps_stream_while_closed_error_deletes_and_re
         start2.body["chunks"][0]["title"],
         "Running tool: notion.get"
     );
+}
+
+#[tokio::test]
+async fn a_slow_direct_request_shows_a_message_that_goes_away_before_the_answer() {
+    let rig = ux_rig(
+        vec![personal()],
+        None,
+        Some((Duration::from_millis(20), Duration::from_secs(30))),
+    )
+    .await;
+    rig.slack
+        .push(dm_frame("E1", "T1", "D1", "U1", "10.1", "hello"))
+        .await;
+    assert!(
+        rig.slack
+            .until(|s| !s.calls("chat.postMessage").is_empty())
+            .await
+    );
+    let progress = rig.slack.calls("chat.postMessage").remove(0);
+    assert_eq!(progress.body["text"], "⏳ Drafting reply");
+    assert!(progress.body.get("thread_ts").is_none());
+    let run = rig.store.inner.accepted()[0].run.clone();
+    rig.store
+        .set_progress_detail(&run, RunState::Leased, None, Some("agenda.list"));
+    assert!(
+        rig.slack
+            .until(|s| !s.calls("chat.update").is_empty())
+            .await
+    );
+    let update = rig.slack.calls("chat.update").remove(0);
+    assert_eq!(update.body["ts"], progress.reply["ts"]);
+    assert_eq!(update.body["text"], "⏳ Running tool: agenda.list");
+
+    let (mut item, body) = thread_reply(&run, 1, "unused", "done");
+    (item.binding, item.destination) = (
+        BindingId("direct".into()),
+        Conversation {
+            kind: ConversationKind::Direct,
+            id: "D1".into(),
+            thread: None,
+        },
+    );
+    let busy = Scripted::Raw {
+        status: 429,
+        retry_after: Some(1),
+        body: String::new(),
+    };
+    rig.slack.script("chat.delete", busy);
+    let (sender, profile) = (rig.gateway.sender(), personal().build());
+    sender.send(&profile, &item, &body).await;
+    rig.store.set_progress(&run, RunState::Succeeded);
+    settle().await;
+    let calls = rig.slack.all_calls();
+    let of = |method: &str| calls.iter().rposition(|c| c.method == method).unwrap();
+    assert!(of("chat.delete") < of("chat.postMessage"));
+    assert_eq!(rig.slack.calls("chat.postMessage").len(), 2);
+    let again = |s: &FakeSlack| s.calls("chat.delete").len() == 2;
+    assert!(rig.slack.until(again).await, "Slack was busy at first");
 }

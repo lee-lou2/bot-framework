@@ -68,13 +68,13 @@ async fn the_whole_card_goes_to_the_owners_dm_once_and_the_receipt_is_what_slack
     assert_eq!(blocks[0]["text"]["text"], "Scheduled delivery approval");
     assert_eq!(
         blocks[1]["text"]["text"],
-        "Recipient: Team channel\nInstruction: Notify when data arrives"
+        "Recipient: Team channel\n\nInstruction: Notify when data arrives"
     );
     let buttons = blocks.last().unwrap()["elements"].as_array().unwrap();
     assert!(buttons.iter().all(|b| b["value"] == "n-1"));
     assert_eq!(
         posted[0].body["text"],
-        "Scheduled delivery approval\nRecipient: Team channel\nInstruction: Notify when data arrives"
+        "Scheduled delivery approval\nRecipient: Team channel\n\nInstruction: Notify when data arrives"
     );
     let answered = posted[0].posted().unwrap();
     assert_eq!(
@@ -121,7 +121,7 @@ async fn a_card_that_does_not_fit_is_never_replaced_by_a_notice_or_a_cut_card() 
     let long = Card {
         nonce: "n-2".into(),
         title: "Large change".into(),
-        lines: vec!["€".repeat(500); 7],
+        lines: vec!["€".repeat(500); 80],
     };
     assert_eq!(
         post(&rig, &owner("slack:home/U1"), &long).await,

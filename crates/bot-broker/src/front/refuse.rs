@@ -30,8 +30,8 @@ pub(super) async fn word(
         .confirm(attempt.clone(), call.clone(), tool, args, refusal)
         .await
     {
-        Ok(true) => seal(shared, session, call, refusal).await,
-        Ok(false) => error_word(error),
+        Ok(Some(refusal)) => seal(shared, session, call, refusal).await,
+        Ok(None) => error_word(error),
         Err(failure) => error_word(&failure),
     }
 }

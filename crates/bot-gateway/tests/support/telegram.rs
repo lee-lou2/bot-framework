@@ -1,10 +1,10 @@
 //! Shared Telegram test harness: fake Bot API server with injectable failures, group/DM profile, and a fast-polling gateway rig.
-use super::ux::UxStore;
+use super::ux::{FakeAdmin, UxStore};
 use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::post,
+    routing::{get, post},
 };
 use bot_core::profile::{Adapter, Snapshot};
 use bot_gateway::{
@@ -19,7 +19,7 @@ use bot_gateway::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -29,6 +29,8 @@ use tokio_util::sync::CancellationToken;
 pub const BOT_ID: u64 = 200_300_400;
 pub const BOT_TOKEN: &str = "200300400:SYNTHETIC_GROUP_TOKEN_SECRET";
 pub const USER_ID: u64 = 77_000_001;
+/// A member without the owner role.
+pub const COLLEAGUE_ID: u64 = 77_000_002;
 pub const GROUP_ID: i64 = -100_555_666;
 
 #[derive(Clone, Debug)]
@@ -42,6 +44,7 @@ struct FakeState {
     calls: Mutex<Vec<RecordedCall>>,
     updates: Mutex<VecDeque<Value>>,
     failures: Mutex<VecDeque<(String, StatusCode, Value)>>,
+    files: Mutex<HashMap<String, Vec<u8>>>,
     next_msg_id: Mutex<u64>,
 }
 
@@ -56,10 +59,12 @@ impl FakeTelegram {
             calls: Mutex::new(Vec::new()),
             updates: Mutex::new(VecDeque::new()),
             failures: Mutex::new(VecDeque::new()),
+            files: Mutex::default(),
             next_msg_id: Mutex::new(100),
         });
         let app = Router::new()
             .route("/{bot}/{method}", post(handle))
+            .route("/file/{bot}/files/{id}", get(download))
             .with_state(state.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -68,6 +73,14 @@ impl FakeTelegram {
             base: format!("http://{addr}/"),
             state,
         }
+    }
+
+    pub fn serve_file(&self, file_id: &str, bytes: Vec<u8>) {
+        self.state
+            .files
+            .lock()
+            .unwrap()
+            .insert(file_id.to_owned(), bytes);
     }
 
     pub fn push_updates(&self, body: Value) {
@@ -119,6 +132,14 @@ fn multipart_field<'a>(body: &'a str, name: &str) -> Option<&'a str> {
     Some(&body[start..start + end])
 }
 
+async fn download(
+    State(state): State<Arc<FakeState>>,
+    Path((_bot, id)): Path<(String, String)>,
+) -> Result<Vec<u8>, StatusCode> {
+    let files = state.files.lock().unwrap();
+    files.get(&id).cloned().ok_or(StatusCode::NOT_FOUND)
+}
+
 async fn handle(
     State(state): State<Arc<FakeState>>,
     Path((_bot, method)): Path<(String, String)>,
@@ -146,6 +167,14 @@ async fn handle(
                 json!({"ok": true, "result": {"id": BOT_ID, "is_bot": true, "username": "ops_bot"}}),
             ),
         ),
+        "getFile" => {
+            let id = body_json.as_ref().and_then(|v| v["file_id"].as_str());
+            let path = format!("files/{}", id.unwrap_or_default());
+            (
+                StatusCode::OK,
+                Json(json!({"ok": true, "result": {"file_path": path}})),
+            )
+        }
         "getUpdates" => {
             let next = state.updates.lock().unwrap().pop_front();
             (
@@ -196,6 +225,7 @@ fn host_with_limits(extra: Value, limits: Value) -> Arc<HostConfig> {
         HostConfig::from_value(json!({
             "telegram": {"bots": {"ops": bot}},
             "limits": limits,
+            "stop_words": ["halt now"],
             "admin_url": "http://127.0.0.1:8787/ui"
         }))
         .unwrap(),
@@ -207,7 +237,9 @@ pub fn group_and_dm_profile(include_dm: bool) -> Arc<Snapshot> {
         .role("owner", &["run"])
         .policy_scopes(&["run"])
         .agent_scopes("main", &["run"])
+        .role("member", &["run"])
         .member(&format!("telegram:{USER_ID}"), &["owner"])
+        .member(&format!("telegram:{COLLEAGUE_ID}"), &["member"])
         .binding(
             "tg-groups",
             Adapter::TelegramGroups { bot: "ops".into() },
@@ -223,6 +255,7 @@ pub fn group_and_dm_profile(include_dm: bool) -> Arc<Snapshot> {
 pub struct TelegramRig {
     pub tg: FakeTelegram,
     pub store: Arc<UxStore>,
+    pub admin: Arc<FakeAdmin>,
     pub gateway: Arc<TelegramGateway>,
     pub install: Installation,
     pub stop: CancellationToken,
@@ -237,6 +270,7 @@ impl TelegramRig {
     pub async fn start_with_limits(extra: Value, limits: Value) -> Self {
         let tg = FakeTelegram::start().await;
         let store = UxStore::new();
+        let admin = FakeAdmin::over(&store);
         let ingress = Arc::new(Ingress::new(
             TestCatalog::new(vec![group_and_dm_profile(true)]),
             host_with_limits(extra, limits),
@@ -253,6 +287,7 @@ impl TelegramRig {
             )
             .with_ux_timing(
                 store.clone(),
+                admin.clone(),
                 Duration::from_millis(20),
                 Duration::from_millis(20),
                 Duration::from_secs(5),
@@ -263,6 +298,7 @@ impl TelegramRig {
         Self {
             tg,
             store,
+            admin,
             gateway,
             install,
             stop: CancellationToken::new(),

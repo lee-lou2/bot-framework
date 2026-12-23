@@ -16,11 +16,14 @@ use bot_core::{
     id::{BindingId, ScheduleId},
     port::Error,
     schedule::{
-        DeliveryTarget, ScheduleSpec, ScheduleSummary, Timing,
+        DeliveryTarget, ScheduleSpec, ScheduleSummary, TASK_PREVIEW_CHARS, Timing,
         utc::{format_utc, parse_utc},
     },
     state::{Conversation, ConversationKind},
+    text::preview,
 };
+use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
 use serde_json::{Map, Value};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -201,14 +204,29 @@ pub(super) fn parse_list(args: &JsonPayload) -> Result<Sealed, Reject> {
     }
 }
 
-/// Renders `{"schedules":[...]}` omitting instructions, destinations, and originating conversations.
-pub(super) fn render_list(list: &[ScheduleSummary]) -> Option<JsonPayload> {
+/// `2030-01-05(Sat) 09:30 (Asia/Seoul)`: the next run on the profile's clock.
+fn local(at: SystemTime, zone: &str) -> String {
+    let tz: Tz = zone.parse().unwrap_or(chrono_tz::UTC);
+    let at = DateTime::<Utc>::from(at).with_timezone(&tz);
+    format!("{} ({})", at.format("%Y-%m-%d(%a) %H:%M"), tz.name())
+}
+
+/// Renders `{"schedules":[...]}` without destinations or originating conversations; an instruction appears only where
+/// the store let the caller see it, and `elsewhere` stands for it otherwise.
+pub(super) fn render_list(list: &[ScheduleSummary], zone: &str) -> Option<JsonPayload> {
     let items: Vec<Value> = list
         .iter()
         .map(|item| {
             let mut entry = Map::new();
             entry.insert("id".into(), item.id.0.clone().into());
             entry.insert("quiet".into(), item.quiet.into());
+            if let Some(next) = item.next {
+                entry.insert("next".into(), local(next, zone).into());
+            }
+            match &item.task {
+                Some(task) => entry.insert("task".into(), preview(task, TASK_PREVIEW_CHARS).into()),
+                None => entry.insert("elsewhere".into(), true.into()),
+            };
             match &item.timing {
                 Timing::At(at) => {
                     entry.insert("at".into(), format_utc(*at).into());

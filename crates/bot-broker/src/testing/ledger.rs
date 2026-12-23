@@ -231,6 +231,10 @@ impl MemLedger {
 }
 
 impl CallLedger for MemLedger {
+    fn stop_requests(&self, start: StartCall) -> Reply<'_, ()> {
+        let done = self.complete_builtin(start, "request.stop", r#"{"requests":[],"stopped":0}"#);
+        Box::pin(async move { done.map(|_| ()) })
+    }
     fn context(&self, attempt: Attempt) -> Reply<'_, RunContext> {
         let down = self.context_down.load(Ordering::SeqCst);
         let delay = *self.context_delay.lock().unwrap_or_else(|e| e.into_inner());

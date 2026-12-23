@@ -22,18 +22,19 @@ use std::{
 };
 use tokio::sync::watch;
 
+mod actions;
 mod chat;
 pub use chat::is_chat;
 mod deferred;
-mod group;
 mod history;
 mod input;
 pub(crate) use input::current_input;
 pub use input::{explicit_user_text, query_text, raw_user_text};
 mod memory;
-pub use memory::REFERENCE_HEADER;
 pub(crate) use memory::is_reference;
+pub use memory::{PREFERENCES_HEADER, REFERENCE_HEADER};
 mod request;
+mod surroundings;
 
 pub const MAX_KNOWLEDGE_DOCS: usize = 8;
 pub const MAX_KNOWLEDGE_BYTES: usize = 32 * 1024;
@@ -49,8 +50,12 @@ pub struct ContextInput<'a> {
     pub run: &'a RunContext,
     /// Previous turns in the same conversation (oldest first).
     pub history: &'a [Turn],
+    /// The conversation holds turns older than `history`.
+    pub history_cut: bool,
     /// Visibility-filtered memory hits from the store.
     pub memory: &'a [MemoryHit],
+    /// The requester's own private `core` entries, only in their DM or CLI.
+    pub preferences: &'a [MemoryHit],
     pub now: SystemTime,
 }
 
@@ -193,6 +198,17 @@ fn local_time(at: SystemTime, zone: &str) -> DateTime<Tz> {
 
 pub(crate) fn local_date(now: SystemTime, zone: &str) -> String {
     local_time(now, zone).format("%Y-%m-%d").to_string()
+}
+
+/// `11-24` for this year, `2025-12-29` otherwise, on the profile's clock.
+fn saved_date(at: SystemTime, now: SystemTime, zone: &str) -> String {
+    let at = local_time(at, zone);
+    let format = if at.year() == local_time(now, zone).year() {
+        "%m-%d"
+    } else {
+        "%Y-%m-%d"
+    };
+    at.format(format).to_string()
 }
 
 fn clock(now: SystemTime, zone: &str) -> String {
@@ -433,6 +449,11 @@ pub fn assemble_with_knowledge(
     if effective.contains(bot_core::builtin::MEMORY_SAVE_TOOL) {
         sections.push(memory::TOOL_GUIDANCE.to_owned());
     }
+    let saved = |at| saved_date(at, input.now, &snapshot.timezone);
+    let preferences = memory::preferences(input.preferences, &saved);
+    if preferences.is_some() {
+        sections.push(memory::PREFERENCES_NOTICE.to_owned());
+    }
     if let Some(kctx) = knowledge_ctx {
         if let Some(guide) = kctx
             .guide
@@ -461,18 +482,19 @@ pub fn assemble_with_knowledge(
         "## Current Time\n{}\n(Server reference clock for tools and schedules; if the user explicitly states a scenario time or elapsed duration, answer from the user's timeline without contradicting or exposing the raw server clock.)",
         clock(input.now, &snapshot.timezone)
     ));
-    let (past, labelled) = match &chat {
-        // API root runs ignore server history; each request is closed over the caller's turns.
-        Some(_) => (Vec::new(), false),
-        None => history::messages(input.history, input.now, &snapshot.timezone),
+    // API root runs ignore server history; each request is closed over the caller's turns.
+    let turns = if chat.is_some() {
+        &[][..]
+    } else {
+        input.history
     };
-    if labelled {
-        sections.push(history::NOTICE.to_owned());
-    }
-    // Keep recalled memory and group chatter out of system instructions; place bodies in untrusted user blocks below.
+    let past = history::recent(turns, input.history_cut, input.now, &snapshot.timezone);
+    sections.extend(past.notice());
+    // Keep recalled memory, chat messages, and tool results out of system instructions; place bodies in untrusted user blocks below.
     let references = [
-        memory::reference(input.memory),
-        group::reference(snapshot, run, input.now),
+        memory::reference(input.memory, input.preferences, &saved),
+        actions::reference(turns, input.now, &snapshot.timezone),
+        surroundings::reference(snapshot, run, turns, input.now),
     ];
     if references.iter().any(Option::is_some) {
         sections.push(memory::SYSTEM_NOTICE.to_owned());
@@ -489,7 +511,7 @@ pub fn assemble_with_knowledge(
             }]
         }
         None => {
-            let mut conversation = past;
+            let mut conversation = past.messages;
             conversation.push(Message {
                 role: Role::User,
                 speaker: Some(run.principal.clone()),
@@ -499,7 +521,8 @@ pub fn assemble_with_knowledge(
             conversation
         }
     };
-    for reference in references {
+    // Last, so the preferences sit right before the question.
+    for reference in references.into_iter().chain([preferences]) {
         memory::place(&mut conversation, reference);
     }
     let mut trusted_knowledge: Vec<String> = docs.iter().map(|d| d.text.clone()).collect();

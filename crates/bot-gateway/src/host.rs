@@ -1,5 +1,5 @@
 //! Host registry `gateway` section parsing and validation without echoing secret values.
-use crate::{identity::is_alias, limits::Limits};
+use crate::{copy::Copy, identity::is_alias, limits::Limits};
 use bot_core::id::SecretName;
 use serde::Deserialize;
 use std::{collections::BTreeMap, fmt, net::SocketAddr};
@@ -26,6 +26,12 @@ pub struct HostConfig {
     pub limits: LimitsHost,
     /// Optional authenticated Admin UI URL linked when an approval card cannot fit in Slack.
     pub admin_url: Option<String>,
+    /// Chat words that stop a running task besides the built-in English ones, such as the team's own language.
+    #[serde(default)]
+    pub stop_words: Vec<String>,
+    /// The host's own wording for fixed chat texts, keyed by the English text.
+    #[serde(default)]
+    pub copy: Copy,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -79,6 +85,11 @@ pub struct SlackWorkspace {
     /// Explicit opt-in enabling 1:1 DM bindings (`dm: true`) for this workspace.
     #[serde(default)]
     pub dm: bool,
+    /// Earlier messages of the thread or channel (`0..=50`, `0` = off) read and sent along as untrusted context on a call.
+    #[serde(default)]
+    pub context_messages: usize,
+    /// Optional single-line copy replacing the default notice sent when a run started by a message dies.
+    pub failure_notice: Option<String>,
     #[serde(default)]
     receive: Receive,
 }
@@ -141,7 +152,8 @@ pub struct LimitsHost {
     pub per_principal_per_min: Option<u32>,
 }
 
-const MAX_GROUP_CONTEXT: usize = 50;
+const MAX_CONTEXT_MESSAGES: usize = 50;
+const MAX_STOP_WORDS: usize = 20;
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8788";
 pub const DEFAULT_SYNC_WAIT_MS: u64 = 10_000;
 
@@ -268,6 +280,12 @@ impl HostConfig {
                 }
                 Receive::Socket => {}
             }
+            if ws.context_messages > MAX_CONTEXT_MESSAGES {
+                return Err(bad(&path, "context_messages must be between 0 and 50"));
+            }
+            if let Some(notice) = &ws.failure_notice {
+                single_line(&format!("{path}.failure_notice"), notice, 300)?;
+            }
             for (channel_alias, id) in &ws.channels {
                 let channel_path = format!("{path}.channels.{channel_alias}");
                 if !is_alias(channel_alias) || !is_slack_id(id) {
@@ -283,6 +301,15 @@ impl HostConfig {
         }
         if let Some(notice) = &self.slack.dm_sent_notice {
             single_line("slack.dm_sent_notice", notice, 200)?;
+        }
+        if self.stop_words.len() > MAX_STOP_WORDS {
+            return Err(bad("stop_words", "at most 20 words are allowed"));
+        }
+        for word in &self.stop_words {
+            single_line("stop_words", word, 30)?;
+            if !word.chars().any(char::is_alphanumeric) {
+                return Err(bad("stop_words", "each entry needs a letter or digit"));
+            }
         }
         if let Some(prefix) = &self.slack.note_prefix {
             let first = prefix.chars().next();
@@ -320,10 +347,11 @@ impl HostConfig {
             if let Some(notice) = &bot.failure_notice {
                 single_line(&format!("{path}.failure_notice"), notice, 300)?;
             }
-            if bot.group_context > MAX_GROUP_CONTEXT {
+            if bot.group_context > MAX_CONTEXT_MESSAGES {
                 return Err(bad(&path, "group_context must be between 0 and 50"));
             }
         }
+        self.copy.validate().map_err(|why| bad("copy", &why))?;
         if let Some(url) = &self.admin_url
             && (!(url.starts_with("https://") || url.starts_with("http://"))
                 || url.len() > 200

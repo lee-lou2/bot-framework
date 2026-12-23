@@ -363,6 +363,11 @@ fn rejects_tool_declarations() {
             "bad-egress",
         ),
         (
+            "this machine as an egress host",
+            &[(TOOLS, "calendar.example:443", "127.0.0.1:5432")],
+            "local-egress",
+        ),
+        (
             "destination path missing from input",
             &[(
                 TOOLS,

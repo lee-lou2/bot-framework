@@ -241,6 +241,8 @@ pub struct Accepted {
     pub source: Option<SlackSource>,
     pub chain: Option<PassChain>,
     pub knowledge_scope: Option<String>,
+    pub attachments: Vec<String>,
+    pub quiet: bool,
 }
 
 #[derive(Default)]
@@ -345,6 +347,8 @@ impl RunStore for MemoryStore {
             source: extras.source,
             chain: extras.chain,
             knowledge_scope: extras.knowledge_scope,
+            attachments: command.event.attachments.clone(),
+            quiet: extras.quiet,
         };
         let mut inner = self.inner.lock().unwrap();
         let result = if let Some(error) = inner.fail_next.take() {

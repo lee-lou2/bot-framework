@@ -25,6 +25,8 @@ mod delivery_retry;
 mod delivery_route;
 #[path = "suite/delivery_slack.rs"]
 mod delivery_slack;
+#[path = "suite/follow_up.rs"]
+mod follow_up;
 #[path = "suite/http.rs"]
 mod http;
 #[path = "suite/http_active.rs"]
@@ -57,6 +59,8 @@ mod slack;
 mod slack_approval;
 #[path = "suite/slack_channels.rs"]
 mod slack_channels;
+#[path = "suite/slack_context.rs"]
+mod slack_context;
 #[path = "suite/slack_events.rs"]
 mod slack_events;
 #[path = "suite/slack_evidence_seam.rs"]
@@ -73,6 +77,8 @@ mod slack_ux_stream;
 mod telegram;
 #[path = "suite/telegram_ext.rs"]
 mod telegram_ext;
+#[path = "suite/telegram_files.rs"]
+mod telegram_files;
 #[path = "suite/telegram_group_context.rs"]
 mod telegram_group_context;
 #[path = "suite/telegram_ux.rs"]

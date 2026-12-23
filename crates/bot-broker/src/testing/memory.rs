@@ -103,10 +103,6 @@ impl MemMemory {
 }
 
 impl MemoryStore for MemMemory {
-    fn search(&self, attempt: Attempt, query: String) -> Reply<'_, Vec<MemoryHit>> {
-        self.search_hybrid(attempt, MemoryQuery::lexical(query))
-    }
-
     fn search_hybrid(&self, attempt: Attempt, query: MemoryQuery) -> Reply<'_, Vec<MemoryHit>> {
         Box::pin(async move {
             let ctx = self.ledger.context(attempt).await?;
@@ -127,6 +123,7 @@ impl MemoryStore for MemMemory {
                     id: id.clone(),
                     visibility: e.visibility,
                     text: e.text.clone(),
+                    saved: std::time::UNIX_EPOCH,
                 })
                 .collect();
             hits.sort_by(|a, b| a.id.0.cmp(&b.id.0));

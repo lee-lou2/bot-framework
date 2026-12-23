@@ -2,7 +2,10 @@
 use crate::support::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use bot_core::media::extract_webhook_images;
-use bot_gateway::{host::HostConfig, testing::slack::Scripted};
+use bot_gateway::{
+    host::HostConfig,
+    testing::slack::{Scripted, mention_frame},
+};
 use serde_json::{Value, json};
 
 const PNG_1X1_B64: &str =
@@ -108,7 +111,7 @@ async fn direct_and_image_only_slack_messages_attach_validated_inline_images() {
 }
 
 #[tokio::test]
-async fn thread_mention_pulls_unmentioned_prior_thread_images_up_to_previous_bot_reply() {
+async fn a_request_in_a_thread_brings_the_images_posted_there_before_and_after_the_bots_reply() {
     let rig = rig_with(
         vec![personal()],
         default_secrets(),
@@ -174,8 +177,8 @@ async fn thread_mention_pulls_unmentioned_prior_thread_images_up_to_previous_bot
     let (_, images) = extract_webhook_images(&body).unwrap();
     assert_eq!(
         images.len(),
-        1,
-        "only images after the bot's last reply should attach"
+        2,
+        "a follow-up may still be about the first one"
     );
     assert_eq!(images[0].data, PNG_1X1_B64);
 }
@@ -266,7 +269,17 @@ async fn tall_image_falls_back_to_thumbnail_and_bad_or_oversized_body_degrades_g
     let body1: Value = serde_json::from_str(&accepted[1].body).unwrap();
     let (_, imgs1) = extract_webhook_images(&body1).unwrap();
     assert!(imgs1.is_empty());
-    assert_eq!(body1["text"], "still admit text");
+    let text = body1["text"].as_str().unwrap();
+    assert!(text.starts_with("still admit text\n[Attachment: image/png · ref slack:home/FEVIL]"));
+    assert!(
+        text.contains("[2 of these images could not be shown to you;"),
+        "{text}"
+    );
+    let first = body0["text"].as_str().unwrap();
+    assert!(
+        first.contains("ref slack:home/FTALL · shown as image 1 (reduced; small print"),
+        "{first}"
+    );
 }
 
 #[tokio::test]
@@ -274,14 +287,15 @@ async fn tight_body_limit_omits_image_instead_of_rejecting_and_non_members_make_
     let rig = rig_with(
         vec![personal()],
         default_secrets(),
-        host_with_body_bytes(160),
+        host_with_body_bytes(2_048),
         |_| {},
     )
     .await;
     assert!(rig.slack.connected().await);
-    let url = rig.slack.serve_file("small.png", "image/png", png_1x1());
+    let large = [png_1x1(), vec![0; 3_000]].concat();
+    let url = rig.slack.serve_file("large.png", "image/png", large);
 
-    // Member message whose image pushes body past tight 160-byte limit still admits text cleanly.
+    // An image that does not fit the request body is left out, and the text says so.
     rig.slack
         .push(json!({
             "type": "events_api",
@@ -325,7 +339,12 @@ async fn tight_body_limit_omits_image_instead_of_rejecting_and_non_members_make_
 
     assert_eq!(rig.store.accepted().len(), 1);
     let body: Value = serde_json::from_str(&rig.store.accepted()[0].body).unwrap();
-    assert_eq!(body["text"], "hello");
+    let text = body["text"].as_str().unwrap();
+    assert!(text.starts_with("hello\n[Attachment: "), "{text}");
+    assert!(
+        text.contains("[1 of these images could not be shown"),
+        "{text}"
+    );
     assert!(body.get("images").is_none());
     assert!(
         rig.slack.calls("conversations.replies").is_empty(),
@@ -438,4 +457,25 @@ async fn paginated_thread_id_only_stub_and_unreadable_dimensions_are_handled_saf
     }
     assert_eq!(rig.slack.calls("conversations.replies").len(), 2);
     assert_eq!(rig.slack.calls("files.info").len(), 1);
+}
+
+#[tokio::test]
+async fn the_whole_body_limit_is_for_pictures_when_no_surroundings_are_asked_for() {
+    let rig = rig_with(
+        vec![personal()],
+        default_secrets(),
+        host_with_body_bytes(64 * 1024),
+        |_| {},
+    )
+    .await;
+    assert!(rig.slack.connected().await);
+    let picture = [png_1x1(), vec![0; 34_000]].concat();
+    let url = rig.slack.serve_file("a.png", "image/png", picture);
+    let files = json!([{"id": "F1", "mimetype": "image/png", "url_private": url}]);
+    let mut call = mention_frame("E1", "T1", "C1", "U1", "500.1", "<@UBOT> what is this?");
+    call["payload"]["event"]["files"] = files;
+    rig.slack.push(call).await;
+    assert!(rig.slack.until(|s| s.acks().len() == 1).await);
+    let body: Value = serde_json::from_str(&rig.store.accepted()[0].body).unwrap();
+    assert_eq!(body["images"].as_array().unwrap().len(), 1);
 }

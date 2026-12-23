@@ -235,7 +235,7 @@ impl CallBook for Flaky {
         tool: ToolId,
         args: JsonPayload,
         expected: CliRefusal,
-    ) -> Reply<'_, bool> {
+    ) -> Reply<'_, Option<CliRefusal>> {
         self.inner.confirm(attempt, call, tool, args, expected)
     }
 }

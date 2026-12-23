@@ -8,7 +8,7 @@ use crate::{
 use bot_core::{
     command::{Accept, AcceptExtras, HttpRoute},
     id::*,
-    intake::{PushTransportId, RequestKey, RequestState},
+    intake::{PushTransportId, Replies, RequestKey, RequestState},
     port::Error,
     profile::ResponseMode,
     state::{ConversationKind, RunOrigin},
@@ -234,6 +234,13 @@ impl Store {
         crate::active::guard_active(&mut tx, profile, &a.revision).await?;
         let origin = RunOrigin::from_ingress(&e.conversation.kind, &e.principal);
         insert_run(&mut tx, &a, &c, &run, origin, None, None).await?;
+        if extras.quiet {
+            sqlx::query("update bot_runs set quiet = true where profile = $1 and id = $2")
+                .bind(profile)
+                .bind(&run)
+                .execute(&mut *tx)
+                .await?;
+        }
         if let Some(chain) = chain {
             crate::pass::store_chain(&mut tx, &a, &run, chain).await?;
         }
@@ -319,12 +326,7 @@ impl Store {
         };
         let state = state_from(&text(root, "state"))?;
         let cancel_requested: bool = root.get("cancel_requested");
-        let terminal = matches!(
-            state,
-            bot_core::state::RunState::Succeeded
-                | bot_core::state::RunState::Dead
-                | bot_core::state::RunState::Cancelled
-        );
+        let terminal = state.is_final();
         let mut active_agent = None;
         let mut active_tool = None;
         let mut waiting_approval =
@@ -365,6 +367,31 @@ impl Store {
                 }
             }
         }
+        let acted: bool = sqlx::query_scalar(
+            "select exists (select 1 from bot_calls c join bot_runs r on r.profile = c.profile and r.id = c.run
+             where c.profile = $1 and r.root = $2 and c.state <> 'open' and c.risk is distinct from 'read')",
+        )
+        .bind(&profile.0)
+        .bind(&run.0)
+        .fetch_one(&mut *tx)
+        .await?;
+        let mut replies = Replies::Settled;
+        if terminal {
+            let outbox = sqlx::query(
+                "select coalesce(bool_or(state in ('pending', 'sending')), false) as sending,
+                        coalesce(bool_or(state in ('rejected', 'held')), false) as lost
+                 from bot_outbox where profile = $1 and run = $2",
+            )
+            .bind(&profile.0)
+            .bind(&run.0)
+            .fetch_one(&mut *tx)
+            .await?;
+            if outbox.get("sending") {
+                replies = Replies::Sending;
+            } else if outbox.get("lost") {
+                replies = Replies::Lost;
+            }
+        }
         tx.rollback().await?;
         Ok(Some(bot_core::intake::RunProgress {
             state,
@@ -372,6 +399,8 @@ impl Store {
             active_agent,
             active_tool,
             waiting_approval,
+            acted,
+            replies,
         }))
     }
 }

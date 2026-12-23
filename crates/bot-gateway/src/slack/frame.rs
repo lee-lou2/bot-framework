@@ -2,12 +2,14 @@
 //!
 //! Trusts only the envelope `team_id` / `team.id` (never inner organization fields), rejects malformed timestamps
 //! or emoji names, and filters app/bot messages on DM/mention paths to prevent reply loops.
+use super::text::forwarded;
 use serde_json::Value;
 
 /// Lightweight Slack file metadata extracted from events or `conversations.replies`.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct FileRef {
     pub id: String,
+    pub name: Option<String>,
     pub mimetype: Option<String>,
     pub filetype: Option<String>,
     pub size: Option<u64>,
@@ -20,6 +22,16 @@ pub struct FileRef {
     pub thumbs: Vec<String>,
 }
 
+/// Another message forwarded into a post (Slack's "Share message").
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Forwarded {
+    pub author: Option<String>,
+    pub author_name: Option<String>,
+    pub channel: Option<String>,
+    pub text: String,
+    pub files: Vec<FileRef>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Message {
     pub team: String,
@@ -29,8 +41,8 @@ pub struct Message {
     pub text: String,
     pub ts: String,
     pub thread_ts: Option<String>,
-    pub files: Vec<String>,
-    pub file_refs: Vec<FileRef>,
+    pub files: Vec<FileRef>,
+    pub forwarded: Vec<Forwarded>,
     pub event_id: Option<String>,
 }
 
@@ -44,8 +56,8 @@ pub struct Post {
     pub text: String,
     pub ts: String,
     pub thread_ts: Option<String>,
-    pub files: Vec<String>,
-    pub file_refs: Vec<FileRef>,
+    pub files: Vec<FileRef>,
+    pub forwarded: Vec<Forwarded>,
     pub event_id: Option<String>,
 }
 
@@ -180,8 +192,6 @@ pub fn parse_event(payload: &Value) -> Frame {
             false
         }
     };
-    let file_refs = parse_file_refs(event);
-    let files = file_refs.iter().map(|f| f.id.clone()).collect();
     Frame::Message(Message {
         team,
         channel,
@@ -190,8 +200,8 @@ pub fn parse_event(payload: &Value) -> Frame {
         text: event["text"].as_str().unwrap_or_default().to_owned(),
         ts,
         thread_ts,
-        files,
-        file_refs,
+        files: parse_file_refs(event),
+        forwarded: forwarded(event),
         event_id: text(&payload["event_id"]),
     })
 }
@@ -204,6 +214,7 @@ pub(super) fn parse_file_ref(file: &Value) -> Option<FileRef> {
         .collect();
     Some(FileRef {
         id,
+        name: text(&file["name"]).or_else(|| text(&file["title"])),
         mimetype: text(&file["mimetype"]),
         filetype: text(&file["filetype"]),
         size: file["size"].as_u64(),
@@ -258,8 +269,6 @@ fn parse_post(payload: &Value) -> Frame {
     }
     let user = text(&event["user"]);
     let app = from_app(event);
-    let file_refs = parse_file_refs(event);
-    let files = file_refs.iter().map(|f| f.id.clone()).collect();
     Frame::Post(Post {
         team,
         channel,
@@ -268,8 +277,8 @@ fn parse_post(payload: &Value) -> Frame {
         text: event["text"].as_str().unwrap_or_default().to_owned(),
         ts,
         thread_ts,
-        files,
-        file_refs,
+        files: parse_file_refs(event),
+        forwarded: forwarded(event),
         event_id: text(&payload["event_id"]),
     })
 }

@@ -12,7 +12,7 @@ use crate::{
     guard::{CompiledNeedle, blocks_output_compiled, compile_credentials, push_credential_forms},
     json::parse,
     mcp::{self, McpError, Session, remote::Remote, wire::RemoteWire},
-    ports::{Ran, ToolJob, ToolRunner},
+    ports::{Ran, ToolJob, ToolRunner, UNREADABLE},
     proxy::{Connector, LOCAL_HOST, LocalService, Proxy, Resolver},
     resolve::HostPort,
     sandbox::{Limits, Process, ProxyEndpoint, Sandbox, SandboxSpec},
@@ -274,6 +274,10 @@ impl McpRunner {
         }
         let via_proxy = tool.effects && self.deps.sandbox.effects_via_proxy();
         let policy = EgressPolicy::new(&job.tool.egress, egress_cap.as_deref());
+        let local = |item: &HostPort| bot_core::profile::names_this_machine(&item.host);
+        if policy.allowed().iter().any(local) {
+            return Ran::Refused("local_egress");
+        }
         let (mut proxy, mut endpoint, mut host_env) = (None, None, Vec::new());
         let mut hosts: Vec<String> = policy
             .allowed()
@@ -455,7 +459,7 @@ impl McpRunner {
             Err(McpError::Timeout) => Ran::Unknown("timeout"),
             Err(McpError::Closed) => Ran::Unknown("closed"),
             Err(McpError::Io) => Ran::Unknown("io"),
-            Err(_) => Ran::Unknown("protocol"),
+            Err(_) => Ran::Unknown(UNREADABLE),
         }
     }
 

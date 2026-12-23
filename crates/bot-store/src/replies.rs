@@ -1,13 +1,15 @@
 //! Outbox reply payload validation (`text`, `attachments`, and broker-created `approval` cards).
 
 use crate::{codec::*, db::R};
-use bot_core::command::JsonPayload;
+use bot_core::{
+    cards::{MAX_LINE_BYTES, MAX_LINES},
+    command::JsonPayload,
+};
 use serde_json::{Map, Value};
 
 const MAX_TEXT_CHARS: usize = 12_000;
 const MAX_ATTACHMENTS: usize = 8;
 const MAX_ATTACHMENT_BYTES: usize = 8 << 20;
-const MAX_CARD_LINES: usize = 20;
 
 fn decoded_len(data: &str) -> Option<usize> {
     let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '-' | '_');
@@ -100,10 +102,10 @@ pub(crate) fn card(payload: &JsonPayload, nonce: &str) -> R<String> {
         .get("lines")
         .and_then(Value::as_array)
         .is_some_and(|lines| {
-            lines.len() <= MAX_CARD_LINES
+            lines.len() <= MAX_LINES
                 && lines
                     .iter()
-                    .all(|l| l.as_str().is_some_and(|s| s.len() <= 500))
+                    .all(|l| l.as_str().is_some_and(|s| s.len() <= MAX_LINE_BYTES))
         });
     let title_ok = card
         .get("title")

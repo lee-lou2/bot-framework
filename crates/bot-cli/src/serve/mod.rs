@@ -187,10 +187,22 @@ pub struct Overrides {
     pub store_config: Option<Config>,
 }
 
+#[cfg(any(test, feature = "testing"))]
+impl Overrides {
+    /// Points a `--features testing` binary at local fake chat servers for end-to-end runs.
+    fn from_env() -> Self {
+        Self {
+            slack_base: std::env::var("BOT_TEST_SLACK_BASE").ok(),
+            telegram_base: std::env::var("BOT_TEST_TELEGRAM_BASE").ok(),
+            ..Self::default()
+        }
+    }
+}
+
 pub async fn run(settings: &Settings, roles: &[Role], explicit: bool) -> Result<(), String> {
     #[cfg(any(test, feature = "testing"))]
     {
-        run_inner(settings, roles, explicit, Overrides::default()).await
+        run_inner(settings, roles, explicit, Overrides::from_env()).await
     }
     #[cfg(not(any(test, feature = "testing")))]
     {
@@ -339,6 +351,7 @@ async fn run_inner(
             #[cfg(any(test, feature = "testing"))]
             telegram_base: overrides.telegram_base.clone(),
             active: active.clone(),
+            joining: plan == activation::Activation::Join,
         };
         Some(gateway::prepare(&deps).await?)
     } else {

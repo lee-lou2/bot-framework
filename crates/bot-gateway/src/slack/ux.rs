@@ -7,18 +7,21 @@ mod cards;
 mod stop;
 mod stream;
 
-pub use cards::{STOP_CONFIRM, STOP_CONTINUE, is_stop_phrase};
-pub use stop::StopMention;
+pub use cards::{STOP_CONFIRM, STOP_CONTINUE};
+pub use stop::StopWord;
 
-use super::creds::Credentials;
+use super::{channel::check_channel_passive, creds::Credentials};
+use crate::{bounded::Bounded, ingress::FollowUps};
 use bot_core::{
     id::{PrincipalId, ProfileId, RunId},
+    intake::Replies,
     port::{RunAdmin, RunStore},
     state::RunState,
 };
 use cards::{STOP_ACK, STOP_FINISHED, describe_progress, stop_card_blocks};
+use serde_json::json;
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -32,8 +35,16 @@ pub(super) const EYES: &str = "eyes";
 const DONE: &str = "white_check_mark";
 const FAIL: &str = "x";
 
+/// Default copy when a run dies; `slack.workspaces.<alias>.failure_notice` replaces it.
+const FAILURE_NOTICE: &str = "Sorry, I couldn't finish that request. Please try again.";
+/// A reply that was refused, or that may not have arrived.
+pub(crate) const LOST_NOTICE: &str =
+    "My answer may not have been posted. Please ask again if you can't see it.";
+
 const POLL_EVERY: Duration = Duration::from_millis(750);
 const WATCH_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// A 1:1 conversation shows its progress as a message, which notifies, so only slow requests get one.
+const PLAIN_AFTER: Duration = Duration::from_secs(20);
 const MAX_SEEN_RUNS: usize = 2048;
 
 pub struct TrackedRun {
@@ -41,12 +52,15 @@ pub struct TrackedRun {
     pub workspace: String,
     pub team: String,
     pub channel: String,
+    /// Thread that receives the reply; empty for a 1:1 conversation outside any thread.
     pub thread_ts: String,
     pub msg_ts: String,
     pub user: String,
     pub principal: PrincipalId,
     pub run: RunId,
     pub catch_all: bool,
+    /// Nobody called the bot, so nothing shows that it is reading along; a stop word still reaches the run.
+    pub silent: bool,
 }
 
 pub(super) struct RunUxState {
@@ -67,27 +81,6 @@ pub(super) struct ActiveRun {
 }
 
 #[derive(Default)]
-struct SeenRuns {
-    set: HashSet<RunId>,
-    order: VecDeque<RunId>,
-}
-
-impl SeenRuns {
-    fn claim(&mut self, run: RunId) -> bool {
-        if !self.set.insert(run.clone()) {
-            return false;
-        }
-        self.order.push_back(run);
-        while self.order.len() > MAX_SEEN_RUNS {
-            if let Some(old) = self.order.pop_front() {
-                self.set.remove(&old);
-            }
-        }
-        true
-    }
-}
-
-#[derive(Default)]
 struct ActiveTable {
     // Keyed by RunId so overlapping runs in the same thread do not overwrite each other.
     by_run: HashMap<RunId, Arc<ActiveRun>>,
@@ -102,11 +95,13 @@ pub struct SlackUx {
     pub(super) creds: Arc<Credentials>,
     runs: Arc<dyn RunStore>,
     pub(super) admin: Arc<dyn RunAdmin>,
+    follow_ups: Option<Arc<FollowUps>>,
     poll_every: Duration,
     watch_limit: Duration,
+    plain_after: Duration,
     next_seq: AtomicU64,
     // Deduplicates duplicate events for the same run (e.g. app_mention + message.channels).
-    seen: Mutex<SeenRuns>,
+    seen: Mutex<Bounded<RunId>>,
     active: Mutex<ActiveTable>,
     streams: Mutex<HashMap<ThreadKey, StreamSlot>>,
 }
@@ -117,13 +112,21 @@ impl SlackUx {
             creds,
             runs,
             admin,
+            follow_ups: None,
             poll_every: POLL_EVERY,
             watch_limit: WATCH_LIMIT,
+            plain_after: PLAIN_AFTER,
             next_seq: AtomicU64::new(1),
-            seen: Mutex::new(SeenRuns::default()),
+            seen: Mutex::new(Bounded::new(MAX_SEEN_RUNS)),
             active: Mutex::new(ActiveTable::default()),
             streams: Mutex::new(HashMap::new()),
         }
+    }
+
+    #[must_use]
+    pub(super) fn with_follow_ups(mut self, follow_ups: Option<Arc<FollowUps>>) -> Self {
+        self.follow_ups = follow_ups;
+        self
     }
 
     /// Test-only: overrides the progress poll interval and watch deadline.
@@ -132,6 +135,7 @@ impl SlackUx {
     pub(crate) fn with_watch_timing(mut self, poll_every: Duration, watch_limit: Duration) -> Self {
         self.poll_every = poll_every;
         self.watch_limit = watch_limit;
+        self.plain_after = poll_every;
         self
     }
 
@@ -195,17 +199,24 @@ impl SlackUx {
         }
     }
 
+    /// Runs still active in a thread, newest first.
+    pub(super) fn active_in_thread(&self, channel: &str, thread_ts: &str) -> Vec<Arc<ActiveRun>> {
+        let table = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        let stack = table.by_thread.get(&Self::key(channel, thread_ts));
+        stack
+            .into_iter()
+            .flatten()
+            .rev()
+            .filter_map(|id| table.by_run.get(id).cloned())
+            .collect()
+    }
+
     pub(super) fn active_by_thread(
         &self,
         channel: &str,
         thread_ts: &str,
     ) -> Option<Arc<ActiveRun>> {
-        let table = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        let stack = table.by_thread.get(&Self::key(channel, thread_ts))?;
-        stack
-            .iter()
-            .rev()
-            .find_map(|id| table.by_run.get(id).cloned())
+        self.active_in_thread(channel, thread_ts).into_iter().next()
     }
 
     pub(super) fn active_by_run(&self, run_id: &str) -> Option<Arc<ActiveRun>> {
@@ -222,7 +233,7 @@ impl SlackUx {
     pub fn track(self: &Arc<Self>, info: TrackedRun, stop: CancellationToken) -> bool {
         {
             let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-            if !seen.claim(info.run.clone()) {
+            if !seen.insert(info.run.clone()) {
                 return false;
             }
         }
@@ -233,7 +244,7 @@ impl SlackUx {
             started: Instant::now(),
             st: Mutex::new(RunUxState {
                 step: 0,
-                doing: "Waiting in queue".into(),
+                doing: self.creds.host().copy.say("Waiting in queue").to_owned(),
                 stop_asked: false,
                 stop_in_flight: false,
                 stop_confirmed: false,
@@ -262,26 +273,30 @@ impl SlackUx {
             .runs
             .progress(info.profile.clone(), info.run.clone())
             .await
-            && matches!(
-                progress.state,
-                RunState::Succeeded | RunState::Dead | RunState::Cancelled
-            )
+            && progress.is_over()
         {
             self.remove_active(info);
             self.retire_run(&info.channel, &info.thread_ts, &info.run, false)
                 .await;
+            // Too late for progress feedback, but a run that died this fast has told the user nothing yet.
+            if progress.state == RunState::Dead {
+                self.tell_failure(info).await;
+            }
             return;
         }
-        self.react(
-            &info.profile,
-            &info.workspace,
-            &info.channel,
-            &info.msg_ts,
-            EYES,
-        )
-        .await;
+        if !info.silent {
+            self.react(
+                &info.profile,
+                &info.workspace,
+                &info.channel,
+                &info.msg_ts,
+                EYES,
+            )
+            .await;
+        }
 
         let mut final_state: Option<RunState> = None;
+        let mut lost = false;
         let deadline = tokio::time::Instant::now() + self.watch_limit;
         let mut first = true;
         while tokio::time::Instant::now() < deadline {
@@ -306,20 +321,23 @@ impl SlackUx {
                 continue;
             };
             let elapsed_s = active.started.elapsed().as_secs();
-            let (step, card_text, doing) = describe_progress(&progress, elapsed_s);
+            let copy = &self.creds.host().copy;
+            let (step, shown, doing) = describe_progress(&progress, elapsed_s, copy);
             {
                 let mut st = active.st.lock().unwrap_or_else(|e| e.into_inner());
                 st.step = step;
-                st.doing = doing;
+                st.doing.clone_from(&doing);
             }
-            if matches!(
-                progress.state,
-                RunState::Succeeded | RunState::Dead | RunState::Cancelled
-            ) {
+            if progress.is_over() {
                 final_state = Some(progress.state);
+                lost = progress.replies == Replies::Lost;
                 break;
             }
-            self.update_status(active.seq, info, card_text.as_deref())
+            let shown = shown
+                && !info.silent
+                && !self.taken_over(&info.run)
+                && (!info.thread_ts.is_empty() || active.started.elapsed() >= self.plain_after);
+            self.update_status(active.seq, info, shown.then_some(doing.as_str()))
                 .await;
         }
 
@@ -334,6 +352,7 @@ impl SlackUx {
         .await;
 
         match final_state {
+            Some(RunState::Succeeded) if info.silent => {}
             Some(RunState::Succeeded) => {
                 self.settle_stop_notice(&active, STOP_FINISHED).await;
                 self.finish_reaction(
@@ -341,7 +360,21 @@ impl SlackUx {
                     &info.workspace,
                     &info.channel,
                     &info.msg_ts,
-                    DONE,
+                    if lost { FAIL } else { DONE },
+                )
+                .await;
+                if lost {
+                    self.post_notice(info, self.creds.host().copy.say(LOST_NOTICE))
+                        .await;
+                }
+            }
+            Some(RunState::Cancelled) if self.taken_over(&info.run) => {
+                self.unreact(
+                    &info.profile,
+                    &info.workspace,
+                    &info.channel,
+                    &info.msg_ts,
+                    EYES,
                 )
                 .await;
             }
@@ -357,7 +390,8 @@ impl SlackUx {
                         )
                     })
                 };
-                let (blocks, fallback) = stop_card_blocks(step, &doing, elapsed_s, true, None);
+                let (blocks, fallback) =
+                    stop_card_blocks(step, &doing, elapsed_s, true, None, &self.creds.host().copy);
                 self.post_blocks(
                     &info.profile,
                     &info.workspace,
@@ -378,35 +412,60 @@ impl SlackUx {
             }
             Some(RunState::Dead) => {
                 self.settle_stop_notice(&active, STOP_FINISHED).await;
-                self.finish_reaction(
-                    &info.profile,
-                    &info.workspace,
-                    &info.channel,
-                    &info.msg_ts,
-                    FAIL,
-                )
-                .await;
+                self.tell_failure(info).await;
             }
             // Watch deadline or graceful shutdown: run may still be active, so do not react with :x:.
             None | Some(_) => {}
         }
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+    /// A follow-up answers for this run, so nothing more shows for it.
+    fn taken_over(&self, run: &RunId) -> bool {
+        let follow_ups = self.follow_ups.as_ref();
+        follow_ups.is_some_and(|follow_ups| follow_ups.took(run))
+    }
 
-    #[test]
-    fn seen_runs_deduplicates_duplicate_events_and_bounds_size() {
-        let mut seen = SeenRuns::default();
-        assert!(seen.claim(RunId("r1".into())));
-        assert!(!seen.claim(RunId("r1".into())));
-        assert!(seen.claim(RunId("r2".into())));
-        for i in 0..MAX_SEEN_RUNS {
-            assert!(seen.claim(RunId(format!("fill-{i}"))));
+    /// Tells the requester that their run died, where they asked. Whoever did not call the bot gets only the mark.
+    async fn tell_failure(&self, info: &TrackedRun) {
+        self.finish_reaction(
+            &info.profile,
+            &info.workspace,
+            &info.channel,
+            &info.msg_ts,
+            FAIL,
+        )
+        .await;
+        if info.silent {
+            return;
         }
-        assert!(seen.set.len() <= MAX_SEEN_RUNS);
-        assert!(seen.claim(RunId("r1".into())));
+        let workspace = self.creds.host().slack.workspaces.get(&info.workspace);
+        let text = workspace
+            .and_then(|ws| ws.failure_notice.as_deref())
+            .unwrap_or(FAILURE_NOTICE);
+        self.post_notice(info, text).await;
+    }
+
+    async fn post_notice(&self, info: &TrackedRun, text: &str) {
+        if info.catch_all {
+            let token = self.creds.bot_token(&info.profile, &info.workspace).await;
+            let Some(token) = token else { return };
+            if !check_channel_passive(&self.creds, &token, &info.channel, &info.team).await {
+                return;
+            }
+        }
+        let blocks = vec![json!({"type": "markdown", "text": text})];
+        let posted = self
+            .post_blocks(
+                &info.profile,
+                &info.workspace,
+                &info.channel,
+                &info.thread_ts,
+                blocks,
+                text,
+            )
+            .await;
+        if posted.is_none() {
+            tracing::warn!(profile = %info.profile.0, run = %info.run.0, "failed to deliver Slack notice");
+        }
     }
 }

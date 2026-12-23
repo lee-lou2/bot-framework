@@ -2,20 +2,28 @@
 //!
 //! Raising the ceiling does not raise undeclared tools above the 60s default; non-default values
 //! fold into the activation fingerprint so lowering or raising the ceiling fences stale workers.
+//! `tool_result_chars` grants nothing, so it stays out of the fingerprint.
 
 use bot_core::profile::{DEFAULT_TOOL_CALL_SECS, MAX_TOOL_CALL_SECS};
+use bot_runtime::model::DEFAULT_RESULT_CHARS;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::ops::RangeInclusive;
+
+const RESULT_CHARS: RangeInclusive<u64> = 1_000..=100_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HostLimits {
     pub tool_call_max_secs: u32,
+    /// Characters of one tool result shown to the model.
+    pub tool_result_chars: usize,
 }
 
 impl Default for HostLimits {
     fn default() -> Self {
         Self {
             tool_call_max_secs: DEFAULT_TOOL_CALL_SECS,
+            tool_result_chars: DEFAULT_RESULT_CHARS,
         }
     }
 }
@@ -37,6 +45,15 @@ pub fn parse(value: &Value) -> Result<HostLimits, String> {
                             "limits.tool_call_max_secs: must be an integer between 1 and {MAX_TOOL_CALL_SECS} seconds"
                         )
                     })?;
+            }
+            "tool_result_chars" => {
+                limits.tool_result_chars = value
+                    .as_u64()
+                    .filter(|chars| RESULT_CHARS.contains(chars))
+                    .and_then(|chars| usize::try_from(chars).ok())
+                    .ok_or(
+                        "limits.tool_result_chars: must be an integer between 1000 and 100000",
+                    )?;
             }
             other => return Err(format!("limits.{other}: unknown key")),
         }
@@ -71,6 +88,17 @@ mod tests {
                 .tool_call_max_secs,
             900
         );
+    }
+
+    #[test]
+    fn the_result_limit_is_bounded_and_grants_nothing() {
+        let wide = parse(&json!({"tool_result_chars": 20_000})).unwrap();
+        assert_eq!(wide.tool_result_chars, 20_000);
+        assert_eq!(bind([7; 32], &wide), [7; 32]);
+        for bad in [json!(999), json!(100_001), json!("20000"), json!(1.5)] {
+            let error = parse(&json!({"tool_result_chars": bad})).unwrap_err();
+            assert!(error.starts_with("limits.tool_result_chars"), "{error}");
+        }
     }
 
     #[test]
@@ -110,6 +138,7 @@ mod tests {
                 base,
                 &HostLimits {
                     tool_call_max_secs: secs,
+                    ..HostLimits::default()
                 },
             )
         };
@@ -134,7 +163,8 @@ mod tests {
             bind(
                 [8u8; 32],
                 &HostLimits {
-                    tool_call_max_secs: 300
+                    tool_call_max_secs: 300,
+                    ..HostLimits::default()
                 }
             ),
             at(300)

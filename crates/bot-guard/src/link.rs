@@ -7,7 +7,18 @@ use std::sync::OnceLock;
 
 fn url_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r#"https?://[^\s<>'"]+"#).expect("url regex"))
+    RE.get_or_init(|| Regex::new(r#"(?i)(?:https?://|\bwww\.)[^\s<>'"]+"#).expect("url regex"))
+}
+
+/// One spelling per address: lowercase scheme and host, and `https://` in front of a bare `www.`.
+pub(crate) fn canonical(url: &str) -> String {
+    let (scheme, rest) = match url.split_once("://") {
+        Some((scheme, rest)) => (scheme.to_ascii_lowercase(), rest),
+        None => ("https".to_owned(), url),
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (host, path) = rest.split_at(end);
+    format!("{scheme}://{}{path}", host.to_ascii_lowercase())
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -38,9 +49,11 @@ pub fn scan_links(
     }
     let mut out = Vec::new();
     for m in url_re().find_iter(&norm.clean) {
-        let cleaned = m
+        let trimmed = m
             .as_str()
             .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']']);
+        let cleaned = canonical(trimmed);
+        let cleaned = cleaned.as_str();
         if cfg.forbid_all_links {
             out.push(Violation {
                 code: "forbidden_link".to_owned(),
@@ -101,4 +114,43 @@ fn extract_host(url: &str) -> Option<String> {
 
 fn host_preview(url: &str) -> String {
     extract_host(url).unwrap_or_else(|| "url".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letter_case_and_a_missing_scheme_do_not_get_a_link_past_the_guard() {
+        let mut corpus = TrustedCorpus::default();
+        corpus.add_trusted_tool_result(
+            "See https://Shop.example.net/Item?id=1 and www.docs.example/a",
+        );
+        let cfg = LinkConfig {
+            allowed_host_suffixes: vec!["example.com".into()],
+            allow_grounded_urls: true,
+            forbid_all_links: false,
+        };
+        let codes = |text: &str| -> Vec<String> {
+            let found = scan_links(&NormalizedText::from_raw(text), &corpus, &cfg);
+            found.into_iter().map(|v| v.code).collect()
+        };
+        for text in [
+            "HTTPS://evil.example.org/collect?d=1",
+            "Http://evil.example.org",
+            "www.evil.example.org/x",
+            "WWW.evil.example.org",
+        ] {
+            assert_eq!(codes(text), ["unapproved_link"], "{text}");
+        }
+        for text in [
+            "HTTPS://Help.Example.com/faq",
+            "www.example.com",
+            "HTTPS://shop.example.net/Item?id=1",
+            "https://www.docs.example/a",
+            "awww.that is fine",
+        ] {
+            assert!(codes(text).is_empty(), "{text}");
+        }
+    }
 }

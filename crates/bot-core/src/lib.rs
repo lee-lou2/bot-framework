@@ -7,9 +7,9 @@
 //! | Data vocabulary | `id`, `command`, `state`, `profile`, `identity`, `grant`, `pass`, `mcp`, `install`, `attachments`, `media`, `builtin`, `memory` |
 //! | Port traits | `port` (core), `auth` (`AuthResolver`, `CredentialStore`), `active`, `ledger`, `intake`, `schedule`, `manage`, `admin`, `trace`, `issue`, `sandbox` (model VM), `memory` (`Embedder`, `MemoryJudge`), `knowledge` (`KnowledgePort`), `guard` (`GuardPort`) |
 //! | Adapter contracts | `slack`, `cards` (owner-DM approval cards), `api` (OpenAI-compatible ingress), `cli` (VM model CLI invocation, not CLI ingress) |
-//! | Bit-exact algorithms | `cron`, `canon` (RFC 8785), `json` (strict parser), `math` (scaled-decimal arithmetic), `scope`, `random`, `redact` |
+//! | Bit-exact algorithms | `cron`, `canon` (RFC 8785), `json` (strict parser), `math` (scaled-decimal arithmetic), `scope`, `random`, `redact`, `text` |
 //!
-//! `tool_env` is private; `forbidden_env_name` is re-exported from `profile`.
+//! `tool_env` is private; its functions are re-exported from `profile`.
 //! See `docs/glossary.md` for overloaded terms (e.g., `port::Reply<'a, T>` is an async return alias, not a chat reply).
 pub mod active;
 pub mod admin;
@@ -47,5 +47,6 @@ pub mod schedule;
 pub mod scope;
 pub mod slack;
 pub mod state;
+pub mod text;
 mod tool_env;
 pub mod trace;

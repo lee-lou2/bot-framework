@@ -43,6 +43,9 @@ pub struct ToolJob {
     pub owner: String,
 }
 
+/// `Ran::Unknown` reason for an answer that is not a readable JSON-RPC frame.
+pub const UNREADABLE: &str = "protocol";
+
 #[derive(Clone, Debug)]
 pub enum Ran {
     Done(JsonPayload),
