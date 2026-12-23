@@ -145,11 +145,9 @@ fn joining_the_same_set_fills_in_the_current_bundles_an_older_version_never_stor
         active,
         "joining the same set must not replace activation"
     );
-    assert_eq!(
-        c.q("select count(*) from {s}.bot_profile_bundles"),
-        "1",
-        "joining must backfill the current bundle"
-    );
+    wait_until("joining did not backfill the current bundle", || {
+        c.q("select count(*) from {s}.bot_profile_bundles") == "1"
+    });
 }
 
 fn front_matter_profiles(c: &Cluster, tag: &str, changed: bool) -> PathBuf {

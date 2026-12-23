@@ -351,6 +351,7 @@ async fn run_inner(
             #[cfg(any(test, feature = "testing"))]
             telegram_base: overrides.telegram_base.clone(),
             active: active.clone(),
+            joining: plan == activation::Activation::Join,
         };
         Some(gateway::prepare(&deps).await?)
     } else {

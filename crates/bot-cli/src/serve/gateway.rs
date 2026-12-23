@@ -1,6 +1,7 @@
 //! Gateway role wiring: prepares CLI, HTTP/OpenAI, Slack, and Telegram listeners before activation, then opens ingress.
 // Two-phase startup (`prepare` then `open`) ensures listener/credential/Slack validation failures leave
-// the published active revision untouched.
+// the published active revision untouched. A set that already ran starts even when Slack or Telegram does not answer:
+// that service joins once it does, and the others are not held back.
 use super::{runner, watched::Watched};
 use crate::{
     host::HostFile,
@@ -36,7 +37,7 @@ use bot_gateway::{
 };
 use bot_profile::{Registry, SchemaValidator};
 use bot_store::Store;
-use std::sync::Arc;
+use std::{fmt::Display, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, net::UnixListener, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
@@ -56,6 +57,8 @@ pub struct Deps {
     #[cfg(any(test, feature = "testing"))]
     pub telegram_base: Option<String>,
     pub active: Arc<dyn ActiveCheck>,
+    /// This exact set is already the published one.
+    pub joining: bool,
 }
 
 struct UnwiredPrivate;
@@ -124,6 +127,37 @@ struct Held {
 impl PrivateIntake for Held {
     fn receive(&self, call: PrivateCall) -> Reply<'_, PrivateDecision> {
         self.gate.receive(call)
+    }
+}
+
+fn accept_plan<T, E: Display>(plan: Result<T, E>, joining: bool) -> Result<(), String> {
+    match plan {
+        Err(error) if !joining => Err(error.to_string()),
+        _ => Ok(()),
+    }
+}
+
+const RETRY_FIRST: Duration = Duration::from_secs(2);
+const RETRY_MAX: Duration = Duration::from_secs(60);
+
+/// Growing pauses between attempts to reach a chat service.
+struct Retry(Duration);
+
+impl Retry {
+    /// Says why the service is out and waits; false when `stop` came first.
+    async fn pause(&mut self, service: &str, error: String, stop: &CancellationToken) -> bool {
+        let wait = self.0;
+        tracing::error!(
+            service,
+            error,
+            retry_secs = wait.as_secs(),
+            "chat service is not ready — the others keep running"
+        );
+        self.0 = (wait * 2).min(RETRY_MAX);
+        tokio::select! {
+            () = stop.cancelled() => false,
+            () = tokio::time::sleep(wait) => true,
+        }
     }
 }
 
@@ -210,7 +244,7 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
                 deps.store.clone() as Arc<dyn RunAdmin>,
             ),
         );
-        gateway.plan().await.map_err(|e| e.to_string())?;
+        accept_plan(gateway.plan().await, deps.joining)?;
         Some(gateway)
     } else {
         None
@@ -233,7 +267,7 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
                 deps.store.clone() as Arc<dyn RunAdmin>,
             ),
         );
-        gateway.plan().await.map_err(|e| e.to_string())?;
+        accept_plan(gateway.plan().await, deps.joining)?;
         Some(gateway)
     } else {
         None
@@ -355,7 +389,15 @@ impl Prepared {
             );
             tasks.spawn({
                 let stop = stop.clone();
-                async move { gateway.serve(stop).await.map_err(|e| e.to_string()) }
+                async move {
+                    let mut retry = Retry(RETRY_FIRST);
+                    while let Err(error) = gateway.plan().await {
+                        if !retry.pause("slack", error.to_string(), &stop).await {
+                            return Ok(());
+                        }
+                    }
+                    gateway.serve(stop).await.map_err(|e| e.to_string())
+                }
             });
             tasks.spawn({
                 let stop = stop.clone();
@@ -377,7 +419,15 @@ impl Prepared {
                 TelegramCardDeliverer::new(store as Arc<dyn CardOutbox>, ingress, gateway.sender());
             tasks.spawn({
                 let stop = stop.clone();
-                async move { gateway.serve(stop).await.map_err(|e| e.to_string()) }
+                async move {
+                    let mut retry = Retry(RETRY_FIRST);
+                    while let Err(error) = gateway.plan().await {
+                        if !retry.pause("telegram", error.to_string(), &stop).await {
+                            return Ok(());
+                        }
+                    }
+                    gateway.serve(stop).await.map_err(|e| e.to_string())
+                }
             });
             tasks.spawn({
                 let stop = stop.clone();

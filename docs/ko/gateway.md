@@ -173,7 +173,7 @@ v2.0은 Slack 이벤트와 버튼 클릭을 오직 [Socket Mode](https://docs.sl
 
 ### 접수, 승인, 전달
 
-- **인증된 설치**: `(profile, workspace alias)`당 Socket Mode 세션 하나를 유지합니다. hello 시 `app_id`를, `auth.test`로 `team_id`를 검증합니다. 이벤트는 해당 프로필 내부로만 라우팅되며(다른 프로필로 폴백 없음), 시작 시 두 프로필 간 `app_token` 중복 사용을 거부합니다.
+- **인증된 설치**: `(profile, workspace alias)`당 Socket Mode 세션 하나를 유지합니다. hello 시 `app_id`를, `auth.test`로 `team_id`를 검증합니다. 이벤트는 해당 프로필 내부로만 라우팅되며(다른 프로필로 폴백 없음), 시작 시 두 프로필 간 `app_token` 중복 사용을 거부합니다. 새로 만들거나 바꾼 활성 집합은 Slack과 Telegram이 토큰을 받아 줄 때만 시작합니다. 이미 실행한 적 있는 집합은 응답하지 않는 쪽을 빼고 시작하며, 그쪽은 나중에 합류합니다(2초 뒤 다시 시도하고 최대 60초 간격까지 늘림).
 - **이벤트 접수**: 채널 바인딩은 `events`로 수신 이벤트를 선택하며(기본 `app_mention`만), `thread_reply`와 `reaction`은 각각 트리거 `on.event` 값 `thread-reply`와 `reaction`에 매칭됩니다([프로필 명세](profile-spec.md)). 워크스페이스 전체 `channels: true` 바인딩은 `host.json`에 `all_channels: true`가 설정된 경우 초대된 모든 공개(`C...`)·비공개(`G...`) 채널의 멘션(`events: [mention, thread_reply]`이면 봇이 참여한 스레드의 답글도)을 수락합니다. 같은 프로필의 명시적 `channel` 바인딩이 항상 우선하며, `channels: true`를 사용하는 워크스페이스의 채널 바인딩은 여러 프로필에 나눠 둘 수 없습니다. DM은 사람 `message` 이벤트(수정, 삭제, 봇 제외)를 수락합니다. 1:1 대화는 한 대화로 보고 최상위에 답하며, 스레드 안의 답글만 그 스레드에 남습니다. 요청 ID `<channel>.<ts>`는 이벤트 유형과 재전달 간 중복을 제거하며, 영속 커밋 뒤에만 ack합니다. 수정, 삭제, 봇/앱 메시지, 자기 리액션, 다른 팀, (`channels: true`가 없는 경우의) 미등록 채널, 잘못된 `ts`는 무시합니다.
 - **요청에 담기는 글**: `<@U…>`, `<#C…>`, 링크 표기는 읽을 수 있는 이름과 주소로 바꾸고, 전달된 메시지와 붙여 넣은 블록은 글 안에 인용합니다. 글 없이 봇만 부르거나 파일·전달 메시지만 보내도 요청입니다. 파일마다 `[Attachment: 이름 · 종류 · 크기 · ref slack:<workspace>/<file-id>]`(모델이 직접 보는 그림이면 `shown as image N` 추가)를 붙여 도구가 참조로 열 수 있게 합니다.
 - **주변 대화(`context_messages`)**: 스레드의 최근 메시지, 스레드 밖이면 채널이나 1:1 대화의 최근 메시지를 요청 본문의 `surroundings`(`name`, `at`, `text`)에 넣고, 모델에는 요청 바로 앞에 비신뢰 참고 블록 하나로 보여 줍니다. 대화 기록에 이미 있는 것은 뺍니다.
