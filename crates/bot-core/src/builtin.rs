@@ -92,7 +92,7 @@ pub const CREATE: ModelTool = ModelTool {
     class: Risk::Write,
     external: false,
     super_admin: false,
-    description: "Schedule a follow-up task. Provide the task in instruction and either at (UTC RFC 3339 timestamp) or cron (5-field, optional timezone). Set quiet to omit replies when there is nothing to report. Defaults to the current conversation; for another recipient, specify a registered binding and conversation in destination. The owner confirms the recipient and instruction on creation and approves each delivery draft.",
+    description: "Schedule a follow-up task. Provide the task in instruction and either at (UTC RFC 3339 timestamp) or cron (5-field, optional timezone). Set quiet to omit replies when there is nothing to report. The result comes back to the current conversation without a delivery approval. Only to send it to another recipient, set destination to a registered binding and conversation, in which case the owner confirms the recipient and instruction on creation and approves each delivery draft.",
     schema: r#"{"additionalProperties":false,"properties":{"at":{"type":"string"},"cron":{"type":"string"},"destination":{"additionalProperties":false,"properties":{"binding":{"type":"string"},"conversation":{"additionalProperties":false,"properties":{"id":{"type":"string"},"kind":{"enum":["direct","channel"],"type":"string"},"thread":{"type":["string","null"]}},"required":["kind","id"],"type":"object"}},"required":["binding","conversation"],"type":"object"},"instruction":{"maxLength":8192,"minLength":1,"type":"string"},"quiet":{"type":"boolean"},"timezone":{"type":"string"}},"required":["instruction"],"type":"object"}"#,
 };
 pub const CREATE_TOOL: &str = CREATE.id;
@@ -278,4 +278,19 @@ pub fn card_body(id: &str) -> CardBody {
 /// Approvals whose rendered card carries private memory text or an outbound draft (visible only to requester == approver).
 pub fn owner_only_card(id: &str) -> bool {
     card_body(id) != CardBody::None || id == MEMORY_SAVE_TOOL
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CREATE;
+
+    #[test]
+    fn schedule_create_ties_delivery_approval_to_a_destination() {
+        let sentence = CREATE
+            .description
+            .split(". ")
+            .find(|sentence| sentence.contains("approves each delivery"))
+            .unwrap();
+        assert!(sentence.contains("destination"), "{sentence}");
+    }
 }
