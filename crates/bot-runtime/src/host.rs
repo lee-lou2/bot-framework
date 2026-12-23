@@ -101,7 +101,7 @@ impl Default for WorkerConfig {
             heartbeat_misses: 3,
             limits: crate::model::Limits::default(),
             max_turns: 24,
-            history_turns: 20,
+            history_turns: 40,
             grace: Duration::from_secs(20),
             cleanup: Duration::from_secs(10),
         }

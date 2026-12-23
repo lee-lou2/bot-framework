@@ -194,6 +194,18 @@ fn truncate_content(content: &str, max_chars: usize, max_bytes: usize) -> (Strin
     (out, true)
 }
 
+/// Spreadsheet apps read a CSV without this mark in the local code page and garble its letters.
+fn byte_order_mark(name: &str, content: &str) -> &'static str {
+    let sheet = name
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("csv") || ext.eq_ignore_ascii_case("tsv"));
+    if sheet && !content.is_ascii() && !content.starts_with('\u{feff}') {
+        "\u{feff}"
+    } else {
+        ""
+    }
+}
+
 /// Packs attachments into gateway `{"attachments":[...]}` payloads within store size/count limits.
 /// Fixes `type` to `text/plain` so scheduled delivery approval cards can decode them.
 pub fn pack_answers(files: &[TextAttachment], max_answers: usize) -> (Vec<JsonPayload>, bool) {
@@ -213,7 +225,7 @@ pub fn pack_answers(files: &[TextAttachment], max_answers: usize) -> (Vec<JsonPa
         let item = json!({
             "name": file.name,
             "type": "text/plain",
-            "data": STANDARD.encode(content.as_bytes()),
+            "data": STANDARD.encode([byte_order_mark(&file.name, &content), &content].concat()),
         });
         let item_bytes = item.to_string().len() + usize::from(!batch.is_empty());
         if !batch.is_empty()
@@ -399,6 +411,23 @@ mod tests {
         assert!(approved.contains("\"name\":\"attachment.md\""));
         assert!(approved.contains("\"text\":\"## Details\\n- 1 row\""));
         assert!(approved.contains("\"name\":\"query.sql\""));
+    }
+
+    #[test]
+    fn only_a_sheet_with_other_than_ascii_letters_gets_a_byte_order_mark() {
+        let marked = |name: &str, content: &str| {
+            let (packed, _) = pack_answers(&[file(name, content)], 1);
+            let body: Value = serde_json::from_str(&packed[0].0).unwrap();
+            let data = body["attachments"][0]["data"].as_str().unwrap();
+            STANDARD
+                .decode(data)
+                .unwrap()
+                .starts_with("\u{feff}".as_bytes())
+        };
+        assert!(marked("a.csv", "naïve,1"));
+        assert!(marked("a.TSV", "naïve\t1"));
+        assert!(!marked("a.csv", "plain,1"));
+        assert!(!marked("a.md", "naïve"));
     }
 
     #[test]
