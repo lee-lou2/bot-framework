@@ -1,7 +1,7 @@
 //! Main `Broker::call` flow: declaration merge, secret admission, authorization, and call spans.
 //!
 //! Follows the call sequence in `service.rs`, delegating approval gating to `gate`,
-//! execution/recovery to `exec`, and built-in tools to `share`, `memory`, `schedule`, and `manage`.
+//! execution/recovery to `exec`, and built-in tools to `share`, `memory`, `schedule`, `manage`, and `access`.
 
 use super::{
     BrokerService,
@@ -127,6 +127,8 @@ impl BrokerService {
 
     pub(super) async fn call_flow(&self, req: ToolCall) -> Result<CallResult, Error> {
         let started = now_nano();
+        // A revoke applies to this call, also when another process made it.
+        let _ = self.parts.catalog.refresh().await;
         let mut note = Note::default();
         let (attempt, call, tool) = (req.attempt.clone(), req.call.clone(), req.tool.clone());
         let result = self.call_inner(req, &mut note).await;
@@ -189,6 +191,9 @@ impl BrokerService {
         }
         if super::schedule::is_builtin(&req.tool.0) {
             return self.schedule_flow(req, note).await;
+        }
+        if bot_core::builtin::access_tool(&req.tool.0).is_some() {
+            return self.access_flow(req, note).await;
         }
         if bot_core::builtin::manage_tool(&req.tool.0).is_some() {
             return self.manage_flow(req, note).await;

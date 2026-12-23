@@ -19,6 +19,8 @@ const CARD_NAME_NOTE: &str = "Name note";
 const CARD_CHANGE: &str = "Change";
 const CARD_ROLE: &str = "Role";
 const CARD_ACCESS: &str = "Access: ";
+/// Features whose standing changes without being asked for: a role does it, or rows left from before.
+const CARD_ALSO: &str = "Also: ";
 const UNVERIFIED: &str = "chosen by them, not verified";
 
 /// What someone asks for, as the tools and the command line take it.
@@ -305,22 +307,36 @@ fn header(book: &Book, principal: &PrincipalId, name: Option<&String>) -> BTreeM
     card
 }
 
+/// Every feature asked for, plus every other one whose standing `edit` changes.
 fn access_lines(
     card: &mut BTreeMap<String, String>,
-    declared: &Snapshot,
+    book: &Book,
     current: &Snapshot,
     principal: &PrincipalId,
-    features: &BTreeMap<String, Level>,
+    edit: &Edit,
+    asked: &BTreeMap<String, Level>,
 ) {
-    let held = held_scopes(current, principal);
-    for (id, level) in features {
-        if let Some(feature) = declared.features.get(id) {
-            let before = feature.standing(&held);
-            card.insert(
+    let declared = &*book.declared;
+    let mut rows = book.rows.clone();
+    rows.apply(principal, edit);
+    let after = overlay(declared, &rows).unwrap_or_else(|| declared.clone());
+    let (held, then) = (
+        held_scopes(current, principal),
+        held_scopes(&after, principal),
+    );
+    for (id, feature) in &declared.features {
+        let before = feature.standing(&held);
+        match asked.get(id) {
+            Some(level) => card.insert(
                 format!("{CARD_ACCESS}{}", feature.title),
                 format!("{before} → {}", level.as_str()),
-            );
-        }
+            ),
+            None if before != feature.standing(&then) => card.insert(
+                format!("{CARD_ALSO}{}", feature.title),
+                format!("{before} → {}", feature.standing(&then)),
+            ),
+            None => None,
+        };
     }
 }
 
@@ -393,8 +409,6 @@ pub fn grant(book: &Book, ask: &Ask) -> Result<Plan, Refusal> {
     if let Some(role) = &role {
         card.insert(CARD_ROLE.to_owned(), role.clone());
     }
-    access_lines(&mut card, declared, &current, &principal, &ask.features);
-
     let roles = match (&role, blocked) {
         (Some(role), _) => Some(BTreeSet::from([role.clone()])),
         (None, true) if listed => None,
@@ -405,14 +419,16 @@ pub fn grant(book: &Book, ask: &Ask) -> Result<Plan, Refusal> {
         name: name.clone(),
         roles,
     });
+    let edit = Edit::Set {
+        person,
+        levels: ask.features.clone(),
+    };
+    access_lines(&mut card, book, &current, &principal, &edit, &ask.features);
     Ok(Plan {
         principal,
         name,
         card,
-        edit: Edit::Set {
-            person,
-            levels: ask.features.clone(),
-        },
+        edit,
     })
 }
 
@@ -458,12 +474,12 @@ pub fn revoke(book: &Book, ask: &Ask) -> Result<Plan, Refusal> {
         {
             return Err(Refusal::Unchanged);
         }
-        access_lines(&mut card, declared, &current, &principal, &ask.features);
         Edit::Set {
             person: None,
             levels: ask.features.clone(),
         }
     };
+    access_lines(&mut card, book, &current, &principal, &edit, &ask.features);
     Ok(Plan {
         principal,
         name,

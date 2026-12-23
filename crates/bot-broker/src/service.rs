@@ -6,6 +6,7 @@
 //! Approval consumption and `start` commit in one ledger transaction; the runner is invoked only after `start` commits.
 //! Pending approvals return `Awaiting` without executing; resumed runs re-evaluate current policy and consume the approval on the same call ID.
 
+mod access;
 mod authority;
 mod call;
 mod decide;
@@ -33,6 +34,7 @@ use crate::{
     sys::{Clock, Entropy},
 };
 use bot_core::{
+    access::AccessBook,
     command::*,
     id::*,
     knowledge::KnowledgePort,
@@ -90,6 +92,8 @@ pub struct BrokerService {
     embedder: Option<Arc<dyn Embedder>>,
     /// Optional declarative knowledge port for built-in `knowledge.search` and `knowledge.read`.
     knowledge: Option<Arc<dyn KnowledgePort>>,
+    /// Access rows for `access.*`; when absent, those tools return `Unavailable`.
+    access: Option<Arc<dyn AccessBook>>,
 }
 
 impl BrokerService {
@@ -105,7 +109,13 @@ impl BrokerService {
             manager: None,
             embedder: None,
             knowledge: None,
+            access: None,
         }
+    }
+
+    pub fn with_access(mut self, access: Arc<dyn AccessBook>) -> Self {
+        self.access = Some(access);
+        self
     }
 
     pub fn with_knowledge(mut self, knowledge: Arc<dyn KnowledgePort>) -> Self {

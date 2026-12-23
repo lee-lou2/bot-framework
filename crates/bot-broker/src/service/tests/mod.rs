@@ -1,5 +1,6 @@
 //! Acceptance tests verifying broker authorization, approval, and recovery invariants.
 
+mod access;
 mod approvals;
 mod authority;
 mod basics;

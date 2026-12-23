@@ -1,6 +1,6 @@
 use crate::support::*;
 use bot_core::{
-    access::{AccessStore, Action, Change, Edit, Level, Person},
+    access::{AccessStore, Action, Change, Edit, Level, Person, Rows},
     id::*,
     port::{AuditLog, Error},
 };
@@ -278,4 +278,53 @@ async fn knocks_keep_the_latest_hundred_for_thirty_days() {
     let seen = db.store.recent_knocks(&profile()).await.unwrap();
     assert_eq!(seen[0].principal, who("telegram:1"));
     assert!(seen.iter().all(|k| k.principal != who("telegram:1001")));
+}
+
+/// Approval cards are worked out with `Rows::apply`, so it must write what the database writes.
+#[tokio::test]
+async fn the_database_applies_edits_the_way_rows_apply_does() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let edits = [
+        (
+            "telegram:2",
+            set(Some("Two"), None, &[("browser", Level::Read)]),
+        ),
+        (
+            "telegram:2",
+            Edit::Set {
+                person: None,
+                levels: levels(&[("site", Level::Write)]),
+            },
+        ),
+        ("telegram:9", set(None, Some(&["guest"]), &[])),
+        ("telegram:2", Edit::Block { name: None }),
+        ("telegram:2", set(None, None, &[("browser", Level::None)])),
+        (
+            "telegram:8",
+            Edit::Block {
+                name: Some("Eight".into()),
+            },
+        ),
+        ("telegram:9", Edit::Remove),
+        (
+            "telegram:9",
+            Edit::Set {
+                person: None,
+                levels: BTreeMap::new(),
+            },
+        ),
+    ];
+    let mut expected = Rows::default();
+    for (at, (principal, edit)) in edits.into_iter().enumerate() {
+        expected.apply(&who(principal), &edit);
+        expected.version += 1;
+        db.store
+            .change_access(change(at as u64, principal, Action::Grant, edit))
+            .await
+            .unwrap();
+        let stored = db.store.access_rows(&profile()).await.unwrap();
+        assert_eq!(stored, expected, "after change {at}");
+    }
 }

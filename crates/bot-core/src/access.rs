@@ -126,6 +126,36 @@ pub struct Rows {
     pub levels: BTreeMap<PrincipalId, BTreeMap<String, Level>>,
 }
 
+impl Rows {
+    /// What `edit` leaves behind, exactly as the store writes it.
+    pub fn apply(&mut self, principal: &PrincipalId, edit: &Edit) {
+        match edit {
+            Edit::Set { person, levels } => {
+                if let Some(person) = person {
+                    self.people.insert(principal.clone(), person.clone());
+                }
+                if !levels.is_empty() {
+                    let kept = self.levels.entry(principal.clone()).or_default();
+                    kept.extend(levels.iter().map(|(f, l)| (f.clone(), *l)));
+                }
+            }
+            Edit::Block { name } => {
+                let kept = self.people.get(principal).and_then(|p| p.name.clone());
+                let blocked = Person {
+                    name: name.clone().or(kept),
+                    roles: Some(BTreeSet::new()),
+                };
+                self.people.insert(principal.clone(), blocked);
+                self.levels.remove(principal);
+            }
+            Edit::Remove => {
+                self.people.remove(principal);
+                self.levels.remove(principal);
+            }
+        }
+    }
+}
+
 /// Whether the database may manage `principal`: a person who is not a super admin of the profile.
 pub fn manageable(snapshot: &Snapshot, principal: &PrincipalId) -> bool {
     principal.is_human() && !snapshot.is_super_admin(principal)

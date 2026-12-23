@@ -357,6 +357,11 @@ pub trait ProfileCatalog: Send + Sync {
     }
     /// Returns the exact pinned revision (including restored bundles) without altering `active`/`current`.
     fn lookup(&self, profile: &ProfileId, revision: &Revision) -> Option<Arc<Snapshot>>;
+    /// Brings runtime data laid over the snapshots up to date before an authorization decision.
+    /// A failed read keeps what was last read.
+    fn refresh(&self) -> crate::port::Reply<'_, ()> {
+        Box::pin(std::future::ready(Ok(())))
+    }
 }
 
 /// Publishes active profile sets with CAS; rejects replacement if `expected` no longer matches.

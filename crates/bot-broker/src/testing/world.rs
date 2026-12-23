@@ -149,6 +149,18 @@ impl SnapshotBuilder {
         self
     }
 
+    pub fn feature(mut self, id: &str, title: &str, read: &[&str], write: &[&str]) -> Self {
+        self.snapshot.features.insert(
+            id.into(),
+            bot_core::access::Feature {
+                title: title.into(),
+                read: set(read),
+                write: set(write),
+            },
+        );
+        self
+    }
+
     pub fn super_admin(mut self, identity: &str) -> Self {
         self.snapshot
             .super_admins

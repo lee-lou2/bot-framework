@@ -145,7 +145,9 @@ impl Preflight for BrokerService {
                     self.parts.clock.now(),
                 ));
             }
-            if let Some(spec) = bot_core::builtin::manage_tool(&tool.0) {
+            let builtin = bot_core::builtin::manage_tool(&tool.0)
+                .or_else(|| bot_core::builtin::access_tool(&tool.0));
+            if let Some(spec) = builtin {
                 let decl = spec.declaration();
                 return match self.parts.sealer.seal(&decl, &args) {
                     Ok(_) => Ok(None),

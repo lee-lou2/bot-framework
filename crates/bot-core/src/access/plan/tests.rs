@@ -392,3 +392,43 @@ fn a_card_from_another_tool_is_not_read_as_access() {
     ]);
     assert!(Ask::from_card(&declared, &bad).is_none());
 }
+
+#[test]
+fn a_card_also_lists_what_changes_without_being_asked_for() {
+    // A level left over from before would reach the new person, so the card must say so.
+    let leftover = Rows {
+        levels: [(who("telegram:9"), levels(&[("site", Level::Write)]))].into(),
+        ..Rows::default()
+    };
+    let book = book(leftover, Vec::new());
+    let plan = grant(&book, &with("telegram:9", Some("member"), &[])).unwrap();
+    assert_eq!(
+        plan.card,
+        card(&[
+            ("Person", "telegram:9"),
+            ("Change", "adds a new person"),
+            ("Role", "member"),
+            ("Also: Browser", "none → read"),
+            ("Also: Chat", "none → write"),
+            ("Also: Website", "none → write"),
+        ])
+    );
+    round_trips(&book, true, &plan);
+
+    // A role change that drops a feature shows that too.
+    let plan = grant(&empty(), &with("telegram:2", Some("guest"), &[])).unwrap();
+    assert_eq!(
+        plan.card.get("Also: Browser").map(String::as_str),
+        Some("read → none")
+    );
+    assert_eq!(
+        plan.card.get("Also: Chat").map(String::as_str),
+        Some("write → none")
+    );
+    assert_eq!(plan.card.get("Also: Website"), None);
+    let plan = revoke(&empty(), &ask("telegram:2")).unwrap();
+    assert_eq!(
+        plan.card.get("Also: Browser").map(String::as_str),
+        Some("read → none")
+    );
+}
