@@ -11,7 +11,7 @@ use super::{
 use crate::{
     card::view,
     delivery::{Delivery, Sender},
-    reply::{Attachment, Card, ReplyBody, TOO_LONG_NOTICE},
+    reply::{Attachment, Card, FILE_MISSING, ReplyBody, TOO_LONG_NOTICE},
 };
 use bot_core::{
     id::ProfileId,
@@ -277,6 +277,12 @@ impl TelegramSender {
                 Step::Sent(receipt) => {
                     sent_any = true;
                     last_receipt = Some(receipt);
+                }
+                // The caption was the only copy of the text and nothing has arrived: say it without the file.
+                Step::Done(Delivery::Rejected) if !sent_any && single_caption.is_some() => {
+                    let note = self.creds.host().copy.say(FILE_MISSING);
+                    let text = format!("{}\n\n{note}", single_caption.unwrap_or_default());
+                    return self.post_text_chunks(token, target, &text).await;
                 }
                 Step::Done(delivery) => return delivery,
             }

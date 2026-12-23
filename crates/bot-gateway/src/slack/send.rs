@@ -181,33 +181,6 @@ fn receipt_of(channel: &str, value: &Value) -> Option<String> {
     confirms_post(channel, value).map(|(channel, ts)| format!("{channel}:{ts}"))
 }
 
-fn upload_slot(value: &Value) -> Option<(String, String)> {
-    let url = value["upload_url"].as_str().filter(|url| !url.is_empty())?;
-    let id = value["file_id"].as_str().filter(|id| !id.is_empty())?;
-    Some((url.to_owned(), id.to_owned()))
-}
-
-/// Confirms upload completion only if the returned file IDs exactly match the unique requested IDs.
-fn files_receipt(channel: &str, value: &Value, requested: &[&str]) -> Option<String> {
-    if !unique_ids(requested) {
-        return None;
-    }
-    let mut returned = value["files"]
-        .as_array()?
-        .iter()
-        .map(|file| file["id"].as_str())
-        .collect::<Option<Vec<&str>>>()?;
-    returned.sort_unstable();
-    let mut wanted = requested.to_vec();
-    wanted.sort_unstable();
-    (returned == wanted).then(|| format!("{channel}:{}", requested.join(",")))
-}
-
-fn unique_ids(ids: &[&str]) -> bool {
-    let mut seen = std::collections::BTreeSet::new();
-    ids.iter().all(|id| !id.is_empty() && seen.insert(*id))
-}
-
 impl SlackSender {
     fn display_body<'a>(&'a self, body: &'a ReplyBody) -> Cow<'a, ReplyBody> {
         let host = self.creds.host();
@@ -331,69 +304,6 @@ impl SlackSender {
         match &host.admin_url {
             Some(url) => format!("{text} {url}"),
             None => text.to_owned(),
-        }
-    }
-
-    /// Three-step external upload; only `files.completeUploadExternal` publishes to the channel.
-    async fn upload(
-        &self,
-        token: &str,
-        channel: &str,
-        thread: Option<&str>,
-        body: &ReplyBody,
-    ) -> Delivery {
-        let mut files: Vec<Value> = Vec::new();
-        for attachment in &body.attachments {
-            let form = vec![
-                ("filename", attachment.name.clone()),
-                ("length", attachment.data.len().to_string()),
-            ];
-            let slot = self
-                .creds
-                .call("files.getUploadURLExternal", token, Body::Form(form))
-                .await;
-            let (url, id) = match slot {
-                Raw::Ok(value) => match upload_slot(&value) {
-                    Some(slot) => slot,
-                    None => return Delivery::Rejected,
-                },
-                raw => match step(raw, |_| None) {
-                    Step::Done(Delivery::Sent { .. }) | Step::Format => return Delivery::Rejected,
-                    Step::Done(other) => return other,
-                },
-            };
-            if files.iter().any(|f| f["id"] == id.as_str()) {
-                return Delivery::Rejected;
-            }
-            match self.api.put_bytes(&url, attachment.data.clone()).await {
-                Raw::Ok(_) => {}
-                raw => match step(raw, |_| None) {
-                    Step::Done(Delivery::Sent { .. }) | Step::Format => {
-                        return Delivery::Rejected;
-                    }
-                    Step::Done(other) => return other,
-                },
-            }
-            files.push(json!({"id": id, "title": attachment.name}));
-        }
-        let mut form = vec![
-            ("files", Value::Array(files.clone()).to_string()),
-            ("channel_id", channel.to_owned()),
-        ];
-        if let Some(thread) = thread {
-            form.push(("thread_ts", thread.to_owned()));
-        }
-        if let Some(text) = &body.text {
-            form.push(("initial_comment", neutralize(text)));
-        }
-        let ids: Vec<&str> = files.iter().filter_map(|f| f["id"].as_str()).collect();
-        let raw = self
-            .creds
-            .call("files.completeUploadExternal", token, Body::Form(form))
-            .await;
-        match step(raw, |v| files_receipt(channel, v, &ids)) {
-            Step::Done(delivery) => delivery,
-            Step::Format => Delivery::Rejected,
         }
     }
 }
@@ -549,7 +459,10 @@ impl Sender for SlackSender {
 }
 
 mod card;
+mod upload;
 pub use card::{CardPost, slack_user};
+#[cfg(test)]
+use upload::files_receipt;
 
 #[cfg(test)]
 mod tests;
