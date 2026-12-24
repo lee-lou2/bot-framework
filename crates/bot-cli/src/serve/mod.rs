@@ -457,6 +457,13 @@ async fn run_inner(
             "restored pinned historical profile revisions"
         );
     }
+    // Preparing can take many seconds: look again before the first message is judged, so access removed meanwhile is gone.
+    if let Err(error) = catalog.load().await {
+        tracing::warn!(
+            ?error,
+            "cannot read access rows again — keeping the ones read at startup"
+        );
+    }
     if let Some(prepared) = prepared_gateway {
         prepared.open(&mut tasks);
     }
