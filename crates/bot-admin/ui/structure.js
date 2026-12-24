@@ -150,7 +150,7 @@
               h("button", { type: "button", class: "dir-agent-btn", onclick: () => openDirNode(L.key(a)) }, [
                 h("span", { class: "dir-tile", "data-kind": "agent" }, [icon("agent", { size: 16 })]),
                 h("div", { class: "dir-agent-tx" }, [
-                  h("div", { class: "dir-agent-top" }, [h("strong", { text: a.name }), rootFlag ? D.pill("Root", "info", null) : null]),
+                  h("div", { class: "dir-agent-top" }, [h("strong", { text: a.name }), rootFlag ? D.pill("Root", "info", null) : null, L.fact(a, "context") === "brief" ? D.pill("Brief", "info", null) : null]),
                   h("span", { class: "dir-agent-sum", text: a.summary || ("Model " + model) }),
                 ]),
               ]),

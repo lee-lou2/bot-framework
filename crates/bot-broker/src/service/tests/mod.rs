@@ -4,6 +4,7 @@ mod access;
 mod approvals;
 mod authority;
 mod basics;
+mod brief;
 mod deliver;
 mod deliver_commit;
 mod destination;

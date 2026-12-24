@@ -79,6 +79,7 @@ fn agent(parent: Option<&str>, instructions: &str) -> Agent {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        context: Default::default(),
         guard_yaml: None,
     }
 }
@@ -186,6 +187,7 @@ fn build<'a>(
 
 const FULL: [&str; 3] = ["run", "calendar.read", "calendar.delete"];
 
+mod brief;
 mod builtin;
 mod chat;
 mod history;

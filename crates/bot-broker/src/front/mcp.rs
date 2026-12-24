@@ -253,7 +253,16 @@ async fn tools_list(shared: &Shared, session: &Session, id: &Value) -> Vec<u8> {
                 })
                 .unwrap_or_default();
         let super_admin = snapshot.is_super_admin(&ctx.principal);
-        for spec in bot_core::builtin::model_tools_for(&effective, super_admin) {
+        // A brief agent is listed no tool over stored data; the broker refuses those calls as well.
+        let brief = snapshot.is_brief(&session.agent)
+            || shared
+                .parts
+                .catalog
+                .lookup(&session.attempt.profile, &ctx.work.revision)
+                .is_some_and(|pinned| pinned.is_brief(&session.agent));
+        for spec in bot_core::builtin::model_tools_for(&effective, super_admin)
+            .filter(|spec| !(brief && bot_core::builtin::closed_to_brief(spec.id)))
+        {
             let name = ToolId(spec.id.into()).mcp_name();
             tools.push((
                 name.clone(),

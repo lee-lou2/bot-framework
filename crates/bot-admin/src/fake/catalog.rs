@@ -81,6 +81,7 @@ fn agent(
         memory_seeds: Vec::new(),
         triggers,
         tool_exposure: Default::default(),
+        context: Default::default(),
         guard_yaml: None,
     }
 }

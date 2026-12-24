@@ -43,6 +43,7 @@ fn agent(parent: Option<&str>, skills: bool) -> Agent {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        context: Default::default(),
         guard_yaml: None,
     };
     if skills {

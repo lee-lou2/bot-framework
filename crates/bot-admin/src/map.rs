@@ -275,6 +275,10 @@ pub fn cards(s: &Snapshot) -> Vec<Card> {
             .fact("skills", a.skills.len())
             .fact("triggers", a.triggers.len())
             .fact("root", a.parent.is_none());
+        // Shown only where it narrows a run: declared here or by an agent that delegates to it.
+        if s.is_brief(id) {
+            c = c.fact("context", "brief");
+        }
         for (child, _) in s
             .agents
             .iter()

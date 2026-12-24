@@ -287,6 +287,7 @@ mod tests {
                 memory_seeds: Vec::new(),
                 triggers: Vec::new(),
                 tool_exposure: Default::default(),
+                context: Default::default(),
                 guard_yaml: None,
             },
         );
@@ -350,6 +351,7 @@ mod tests {
                     memory_seeds: Vec::new(),
                     triggers: Vec::new(),
                     tool_exposure: Default::default(),
+                    context: Default::default(),
                     guard_yaml: None,
                 },
             );

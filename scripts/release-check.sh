@@ -292,6 +292,7 @@ bot-cli mcp_sync_stdio
 bot-cli mcp_http_real
 bot-cli mcp_http_review
 bot-cli pictures_e2e
+bot-cli brief_e2e
 '
 
 step_integration() {

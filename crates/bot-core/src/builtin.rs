@@ -227,6 +227,20 @@ pub const ACCESS_REVOKE: ModelTool = ModelTool {
 };
 pub const ACCESS_REVOKE_TOOL: &str = ACCESS_REVOKE.id;
 
+/// Built-ins that hand a run what the bot keeps (memories, schedules, earlier requests, the profile, people's access)
+/// or change it. A brief agent is offered none of them; delegation, tool search, knowledge and arithmetic remain.
+pub fn closed_to_brief(id: &str) -> bool {
+    reserved(id)
+        && !matches!(
+            id,
+            DELEGATE_TOOL
+                | TOOL_SEARCH_TOOL
+                | KNOWLEDGE_SEARCH_TOOL
+                | KNOWLEDGE_READ_TOOL
+                | MATH_EVAL_TOOL
+        )
+}
+
 /// The access tools are host-handled, not part of the live skill and MCP management.
 pub fn access_tool(id: &str) -> Option<&'static ModelTool> {
     [&ACCESS_LIST, &ACCESS_GRANT, &ACCESS_REVOKE]
@@ -343,7 +357,28 @@ pub fn owner_only_card(id: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::CREATE;
+    use super::*;
+
+    #[test]
+    fn a_brief_agent_keeps_delegation_search_knowledge_and_arithmetic_only() {
+        let open = [
+            DELEGATE_TOOL,
+            TOOL_SEARCH_TOOL,
+            KNOWLEDGE_SEARCH_TOOL,
+            KNOWLEDGE_READ_TOOL,
+            MATH_EVAL_TOOL,
+        ];
+        for id in open {
+            assert!(!closed_to_brief(id), "{id}");
+        }
+        // Every other built-in hands back or changes what the bot keeps, and so does any one added later.
+        for spec in MODEL_TOOLS.iter().filter(|spec| !open.contains(&spec.id)) {
+            assert!(closed_to_brief(spec.id), "{}", spec.id);
+        }
+        assert!(closed_to_brief(DELIVER_TOOL));
+        // A profile's own tools are never built-ins.
+        assert!(!closed_to_brief("memory.summarize"));
+    }
 
     #[test]
     fn schedule_create_ties_delivery_approval_to_a_destination() {
