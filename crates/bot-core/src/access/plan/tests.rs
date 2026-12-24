@@ -349,7 +349,10 @@ fn without_features_an_added_person_is_removed_and_a_profile_person_blocked() {
         ..Rows::default()
     };
     let added = book(rows, Vec::new());
-    let plan = revoke(&added, &ask("nine")).unwrap();
+    // A row name came from chat and telegram has profile members, so a revoke wants the principal.
+    let refused = revoke(&added, &ask("nine")).unwrap_err();
+    assert_eq!(refused.code(), "person_unverified");
+    let plan = revoke(&added, &ask("telegram:9")).unwrap();
     assert_eq!(plan.edit, Edit::Remove);
     assert_eq!(plan.card.get("Change").map(String::as_str), Some("removes"));
     round_trips(&added, false, &plan);
@@ -375,19 +378,12 @@ fn without_features_an_added_person_is_removed_and_a_profile_person_blocked() {
         revoke(&empty(), &ask("telegram:42")),
         Err(Refusal::NotAMember)
     );
-    // With everyone on record by name, a knocker is simply not a member.
-    let named = book(
-        Rows {
-            people: [
-                (who("telegram:2"), person(Some("Bo"), None)),
-                (who("telegram:3"), person(Some("Cy"), None)),
-            ]
-            .into(),
-            ..Rows::default()
-        },
-        vec![knock("telegram:9", Some("Nine"))],
+    // Where no profile member shares the surface, a knocker is simply not a member.
+    let other = book(
+        Rows::default(),
+        vec![knock("slack:home/U9ABCDE", Some("Nine"))],
     );
-    assert_eq!(revoke(&named, &ask("Nine")), Err(Refusal::NotAMember));
+    assert_eq!(revoke(&other, &ask("Nine")), Err(Refusal::NotAMember));
 }
 
 #[test]

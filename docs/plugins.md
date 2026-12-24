@@ -162,10 +162,11 @@ For a profile with [`features`](profile-spec.md#features-access-changed-from-cha
 
 - **Approval:** the grant card shows the principal, name, role, and every feature whose standing changes, including changes nobody asked for (a role change, or a level left from before), and on a role change the levels that stay above the new role (`Kept`). The result handed back to the model names no base role. If the change would now be worked out differently, at the click or at execution, a new card is asked for.
 - **Who may:** only in runs a person started with a message, never schedules, wakes, webhooks, or API requests. Super admins cannot be targets, and service or API principals are not people.
-- **Unclear names** change nothing; in a DM or the terminal the answer lists candidates with their principals. A name is unclear when:
+- **Unclear names** change nothing; in a DM or the terminal the answer lists candidates with their principals. Naming the account (`telegram:<id>`, `slack:<workspace>/U…`) is always surer than a name. A name is unclear when:
   - two people have it, or a super admin has it too;
-  - it is only digits, a Slack user ID, or text with `:` that is not a principal (never read as a name);
-  - someone only knocked with it and a member with no name on record could be meant: for a grant a member of the same surface (`telegram`, `slack:<workspace>`), for a revoke any.
+  - it is only digits or text with `:` that is not a principal, or shaped like a Slack user ID and not a name `profile.yaml` gives;
+  - a grant finds it only in a knock and a profile member of the same surface (`telegram`, `slack:<workspace>`) has no name on record;
+  - a revoke finds it only as a name from chat (a knock or a database row) and another profile member shares the surface.
 
 ### Schedules and Follow-Up Wakes
 

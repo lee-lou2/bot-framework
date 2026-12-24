@@ -109,12 +109,7 @@ fn a_knock_name_never_stands_in_for_a_member_nobody_has_named() {
     assert_eq!(refusal.code(), "person_unverified");
     assert_eq!(
         principals(&refusal),
-        [
-            "slack:home/U999999",
-            "slack:home/U111111",
-            "telegram:2",
-            "telegram:3"
-        ]
+        ["slack:home/U999999", "slack:home/U111111"]
     );
 
     // Another surface: the grant goes through, and the card says the name is unverified.
@@ -179,7 +174,11 @@ fn a_profile_name_finds_the_member_and_counts_as_a_namesake() {
     let other = named(Rows::default(), vec![knock("telegram:9", Some("Nine"))]);
     let plan = grant(&other, &with("Nine", Some("guest"), &[])).unwrap();
     assert_eq!(plan.principal, who("telegram:9"));
-    assert_eq!(revoke(&other, &ask("Nine")), Err(Refusal::NotAMember));
+    let refused = revoke(&other, &ask("Nine")).unwrap_err();
+    assert_eq!(refused.code(), "person_unverified");
+    // The operator's own name for a member needs no principal.
+    let plan = revoke(&book, &ask("Kim")).unwrap();
+    assert_eq!(plan.principal, who("telegram:2"));
 }
 
 #[test]
@@ -235,4 +234,76 @@ fn a_super_admins_name_is_taken_too() {
     let refusal = grant(&copied, &ask("Jake")).unwrap_err();
     assert_eq!(refusal.code(), "person_ambiguous");
     assert_eq!(principals(&refusal), ["telegram:9"]);
+}
+
+/// `with_a_slack_member`, the member carrying `name` in profile.yaml.
+fn with_a_named_slack_member(name: &str, rows: Rows, knocks: Vec<Knock>) -> Book {
+    let mut book = with_a_slack_member(rows, "slack:home/U999999");
+    let mut declared = (*book.declared).clone();
+    declared
+        .member_names
+        .insert(who("slack:home/U111111"), name.to_owned());
+    book.declared = Arc::new(declared);
+    book.knocks = knocks;
+    book
+}
+
+#[test]
+fn a_chat_name_alone_takes_nothing_from_beside_a_profile_member() {
+    // The member is on record under another spelling than the name Slack mentions them by.
+    for (listed, said) in [("김민수", "@Kim"), ("김 민수", "김민수")] {
+        let stranger = knock("slack:home/U999999", Some(said.trim_start_matches('@')));
+        let book = with_a_named_slack_member(listed, Rows::default(), vec![stranger]);
+        let refusal = revoke(&book, &ask(said)).unwrap_err();
+        assert_eq!(refusal.code(), "person_unverified", "{said}");
+        let found = refusal.candidates().unwrap_or_default();
+        assert_eq!(found[1].principal, who("slack:home/U111111"));
+        assert_eq!(found[1].name.as_deref(), Some(listed));
+        // A grant shows its card, which says whose account it is and that the name is unverified.
+        let plan = grant(&book, &with(said, Some("member"), &[])).unwrap();
+        assert!(plan.card.contains_key("Name note"));
+    }
+    // A knock name copied into the row on adding someone verifies nothing either.
+    let rows = Rows {
+        people: [(
+            who("slack:home/U999999"),
+            person(Some("Kim"), roles(&["member"])),
+        )]
+        .into(),
+        ..Rows::default()
+    };
+    let added = with_a_slack_member(rows, "slack:home/U999999");
+    let refusal = revoke(&added, &with("@Kim", None, &[("browser", Level::None)])).unwrap_err();
+    assert_eq!(
+        principals(&refusal),
+        ["slack:home/U999999", "slack:home/U111111"]
+    );
+}
+
+#[test]
+fn a_profile_name_shaped_like_an_id_is_still_a_name() {
+    let knocks = vec![knock("slack:home/U999999", Some("WOOJIN"))];
+    let book = with_a_named_slack_member("WOOJIN", Rows::default(), knocks);
+    for said in ["WOOJIN", "@WOOJIN", "woojin"] {
+        let ask = with(said, None, &[("browser", Level::Write)]);
+        // In lower case it is an ordinary name, which the stranger shares.
+        match grant(&book, &ask) {
+            Ok(plan) => assert_eq!(plan.principal, who("slack:home/U111111"), "{said}"),
+            Err(refusal) => assert_eq!((refusal.code(), said), ("person_ambiguous", "woojin")),
+        }
+    }
+}
+
+#[test]
+fn the_only_unnamed_member_is_not_refused_as_a_rival_to_themselves() {
+    let mut declared = world();
+    declared.members.retain(|p, _| p.0 != "telegram:3");
+    let rows = Rows {
+        people: [(who("telegram:2"), person(None, roles(&[])))].into(),
+        ..Rows::default()
+    };
+    let mut book = book(rows, vec![knock("telegram:2", Some("Alex"))]);
+    book.declared = Arc::new(declared);
+    let plan = grant(&book, &ask("@Alex")).unwrap();
+    assert_eq!(plan.principal, who("telegram:2"));
 }

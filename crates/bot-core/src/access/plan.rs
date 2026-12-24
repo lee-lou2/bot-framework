@@ -59,7 +59,7 @@ pub enum Refusal {
     Disabled,
     UnknownPerson(Vec<Candidate>),
     Ambiguous(Vec<Candidate>),
-    /// The name is one someone chose for themselves, and a member with no name on record could be meant.
+    /// The name is one from chat, and a profile member it does not verify could be meant.
     NameUnverified(Vec<Candidate>),
     SuperAdmin,
     NotAPerson,
@@ -102,7 +102,7 @@ impl Refusal {
                 "more than one person has that name; use one of these principals".to_owned()
             }
             Refusal::NameUnverified(_) => {
-                "that name is not verified and some members have no name on record; use one of these principals"
+                "that name comes from chat and could mean someone else; use one of these principals"
                     .to_owned()
             }
             Refusal::SuperAdmin => {

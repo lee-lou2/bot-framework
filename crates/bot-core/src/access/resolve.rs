@@ -1,6 +1,7 @@
 //! Which person a request means: a principal as given, else the one person with that name.
 //!
-//! Anyone can choose the name they knock with, so it never stands in for an ID or for a member nobody has named.
+//! Only `profile.yaml` names are the operator's; a knock or row name came from chat, where anyone picks their own,
+//! so it never stands in for an ID and alone is not enough to take access from someone beside a profile member.
 
 use super::{
     Action, Book, manageable,
@@ -22,23 +23,26 @@ pub(super) fn resolve(book: &Book, person: &str, action: Action) -> Result<Princ
         return Ok(PrincipalId(text.to_owned()));
     }
     let everyone = candidates(book);
-    // Nor is anything that reads like an ID: someone could have taken it as their name.
-    if reads_as_id(text) {
+    // Nor are digits or `kind:value` text: someone could have taken another's ID as their name.
+    if text.contains(':') || text.chars().all(char::is_numeric) {
         return Err(Refusal::UnknownPerson(first(everyone)));
     }
     let wanted = text.to_lowercase();
     let named = |name: &String| name.to_lowercase() == wanted;
+    let listed = |p: &PrincipalId| book.declared.member_names.get(p).is_some_and(named);
+    // Shaped like a chat user ID, it matches only a name the operator wrote.
+    let id_shaped = is_user_id(text, 6);
     let found: Vec<&Candidate> = everyone
         .iter()
-        .filter(|c| c.name.as_ref().is_some_and(named))
+        .filter(|c| c.name.as_ref().is_some_and(named) && (!id_shaped || listed(&c.principal)))
         .collect();
     // A super admin is never offered as a candidate, but their name is taken all the same.
     let admins = &book.declared.super_admins;
     let taken = admins
         .iter()
-        .any(|p| book.recorded_name(p).is_some_and(named));
+        .any(|p| book.recorded_name(p).is_some_and(named) && (!id_shaped || listed(p)));
     match found.as_slice() {
-        [one] if !taken => match could_be_unnamed(book, one, action) {
+        [one] if !taken => match rather_ask(book, one, action, listed(&one.principal)) {
             Some(meant) => Err(Refusal::NameUnverified(meant)),
             None => Ok(one.principal.clone()),
         },
@@ -55,11 +59,6 @@ fn first(mut list: Vec<Candidate>) -> Vec<Candidate> {
     list
 }
 
-/// Only digits, a chat user ID, or anything with `:`.
-fn reads_as_id(text: &str) -> bool {
-    is_user_id(text, 6) || text.contains(':') || text.chars().all(char::is_numeric)
-}
-
 /// Where a principal lives: its kind, with the workspace where IDs belong to one.
 fn surface(principal: &PrincipalId) -> &str {
     match principal.0.split_once('/') {
@@ -68,29 +67,34 @@ fn surface(principal: &PrincipalId) -> &str {
     }
 }
 
-/// When `one` matched only by the name they knocked with: everyone to choose from instead, if a profile member
-/// with no name on record could be meant. A grant worries about members on the same surface, a revoke about any.
-fn could_be_unnamed(book: &Book, one: &Candidate, action: Action) -> Option<Vec<Candidate>> {
-    if book.recorded_name(&one.principal).is_some() {
-        return None;
-    }
-    let unnamed: Vec<Candidate> = book
+/// Everyone to choose from instead of `one`, when a name from chat points at them and a profile member of the same
+/// surface could be meant. A revoke runs without a card, so any such member counts unless `profile.yaml` gives
+/// `one` that name; a grant shows its card, so only a knock name beside members with no name on record does.
+fn rather_ask(
+    book: &Book,
+    one: &Candidate,
+    action: Action,
+    listed: bool,
+) -> Option<Vec<Candidate>> {
+    let doubtful = |member: &PrincipalId| match action {
+        Action::Revoke => !listed,
+        Action::Grant => {
+            book.recorded_name(&one.principal).is_none() && book.recorded_name(member).is_none()
+        }
+    };
+    let others: Vec<Candidate> = book
         .declared
         .members
         .keys()
-        .filter(|p| manageable(&book.declared, p) && book.recorded_name(p).is_none())
-        .filter(|p| action == Action::Revoke || surface(p) == surface(&one.principal))
+        .filter(|p| **p != one.principal && manageable(&book.declared, p))
+        .filter(|p| surface(p) == surface(&one.principal) && doubtful(p))
         .map(|principal| Candidate {
             principal: principal.clone(),
-            name: None,
+            name: book.recorded_name(principal).cloned(),
             source: Source::Profile,
         })
         .collect();
-    if unnamed.is_empty() {
-        return None;
-    }
-    let others = unnamed.into_iter().filter(|c| c.principal != one.principal);
-    Some(first(std::iter::once(one.clone()).chain(others).collect()))
+    (!others.is_empty()).then(|| first(std::iter::once(one.clone()).chain(others).collect()))
 }
 
 /// Everyone a name can point at: recent knocks first, then people the database holds, then profile members.
