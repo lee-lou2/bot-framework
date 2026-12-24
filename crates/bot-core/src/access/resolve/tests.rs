@@ -137,11 +137,11 @@ fn a_knock_name_never_stands_in_for_a_member_nobody_has_named() {
     assert_eq!(revoke(&alone, &ask("Kim")), Err(Refusal::NotAMember));
 }
 
-/// `world()` with names in profile.yaml: the owner is "Jake", telegram:2 "Kim", telegram:3 "Lee".
+/// `world()` with names in profile.yaml: the owner is "Ann", telegram:2 "Kim", telegram:3 "Lee".
 fn named(rows: Rows, knocks: Vec<Knock>) -> Book {
     let mut declared = world();
     declared.member_names = [
-        ("telegram:1", "Jake"),
+        ("telegram:1", "Ann"),
         ("telegram:2", "Kim"),
         ("telegram:3", "Lee"),
     ]
@@ -190,7 +190,7 @@ fn a_row_name_comes_before_the_profile_name() {
     let book = named(rows, Vec::new());
     let listed = people(&book);
     let names: Vec<_> = listed.iter().filter_map(|p| p.name.as_deref()).collect();
-    assert_eq!(names, ["Jake", "Bo", "Lee"]);
+    assert_eq!(names, ["Ann", "Bo", "Lee"]);
     assert!(matches!(
         grant(&book, &ask("Kim")),
         Err(Refusal::UnknownPerson(_))
@@ -229,9 +229,9 @@ fn a_change_never_copies_the_profile_name_into_the_row() {
 #[test]
 fn a_super_admins_name_is_taken_too() {
     let alone = named(Rows::default(), Vec::new());
-    assert_eq!(grant(&alone, &ask("Jake")), Err(Refusal::SuperAdmin));
-    let copied = named(Rows::default(), vec![knock("telegram:9", Some("jake"))]);
-    let refusal = grant(&copied, &ask("Jake")).unwrap_err();
+    assert_eq!(grant(&alone, &ask("Ann")), Err(Refusal::SuperAdmin));
+    let copied = named(Rows::default(), vec![knock("telegram:9", Some("ann"))]);
+    let refusal = grant(&copied, &ask("Ann")).unwrap_err();
     assert_eq!(refusal.code(), "person_ambiguous");
     assert_eq!(principals(&refusal), ["telegram:9"]);
 }
