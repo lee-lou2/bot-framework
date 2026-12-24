@@ -384,6 +384,11 @@ async fn attachments_use_the_upload_flow_and_only_the_last_call_publishes() {
     ] {
         let rig = self::rig().await;
         rig.slack.script("files.completeUploadExternal", script);
+        // A channel Slack does not know refuses the line about the missing file too.
+        rig.slack.script(
+            "chat.postMessage",
+            Scripted::Json(json!({"ok": false, "error": "channel_not_found"})),
+        );
         to_channel(
             &rig,
             1,

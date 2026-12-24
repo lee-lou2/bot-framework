@@ -11,7 +11,7 @@ use super::{
 use crate::{
     card::view,
     delivery::{Delivery, Sender},
-    reply::{Attachment, Card, FILE_MISSING, ReplyBody, TOO_LONG_NOTICE},
+    reply::{Attachment, Card, FILE_MISSING, FILE_UNSURE, ReplyBody, TOO_LONG_NOTICE},
 };
 use bot_core::{
     id::ProfileId,
@@ -22,6 +22,9 @@ use bot_core::{
 use serde_json::{Value, json};
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
+/// The longest an upload that carries the only copy of a text may take, which leaves the text its turn within one
+/// delivery.
+const CAPTIONED_BUDGET: Duration = Duration::from_secs(60);
 /// Telegram `sendPhoto` upload cap (10 MB); larger images fall back to `sendDocument`.
 const MAX_PHOTO_BYTES: usize = 10 * 1024 * 1024;
 
@@ -70,6 +73,7 @@ impl Target {
 pub struct TelegramSender {
     creds: Arc<Credentials>,
     reply_targets: Arc<ReplyTargets>,
+    upload_budget: Duration,
 }
 
 impl TelegramSender {
@@ -77,7 +81,15 @@ impl TelegramSender {
         Self {
             creds,
             reply_targets,
+            upload_budget: CAPTIONED_BUDGET,
         }
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    #[must_use]
+    pub fn with_upload_budget(mut self, budget: Duration) -> Self {
+        self.upload_budget = budget;
+        self
     }
 
     fn bot_alias<'a>(&self, snapshot: &'a Snapshot, item: &Outgoing) -> Option<&'a str> {
@@ -239,6 +251,20 @@ impl TelegramSender {
             .await
     }
 
+    /// The text on its own, with a line about the file it was to caption.
+    async fn post_without_file(
+        &self,
+        token: &str,
+        target: Target,
+        body: &ReplyBody,
+        line: &str,
+    ) -> Delivery {
+        let note = self.creds.host().copy.say(line);
+        let text = body.text.as_deref().unwrap_or_default();
+        self.post_text_chunks(token, target, &format!("{text}\n\n{note}"))
+            .await
+    }
+
     async fn post_attachments(&self, token: &str, target: Target, body: &ReplyBody) -> Delivery {
         let mut sent_any = false;
         let cleaned_text = body.text.as_deref().map(plain_text);
@@ -267,23 +293,34 @@ impl TelegramSender {
                     .then_some(target.reply_to_message_id)
                     .flatten(),
             };
-            let raw = self
-                .upload_attachment(token, &chat_str, attachment, options)
-                .await;
+            let upload = self.upload_attachment(token, &chat_str, attachment, options);
+            // A captioned upload is the only copy of the text, so it may not use up the delivery's time.
+            let raw = if single_caption.is_some() {
+                tokio::time::timeout(self.upload_budget, upload)
+                    .await
+                    .unwrap_or(Raw::Unknown)
+            } else {
+                upload.await
+            };
             if matches!(raw, Raw::TokenRejected) {
                 self.creds.reject(token);
             }
+            let unclear = matches!(raw, Raw::Unknown | Raw::Conflict);
             match classify_delivery(raw, target.chat_id, sent_any) {
                 Step::Sent(receipt) => {
                     sent_any = true;
                     last_receipt = Some(receipt);
                 }
-                // The caption was the only copy of the text and nothing has arrived: say it without the file.
-                Step::Done(Delivery::Rejected) if !sent_any && single_caption.is_some() => {
-                    let note = self.creds.host().copy.say(FILE_MISSING);
-                    let text = body.text.as_deref().unwrap_or_default();
+                // The caption was the only copy of the text and the upload was refused: say it without the file.
+                Step::Done(Delivery::Rejected) if single_caption.is_some() => {
                     return self
-                        .post_text_chunks(token, target, &format!("{text}\n\n{note}"))
+                        .post_without_file(token, target, body, FILE_MISSING)
+                        .await;
+                }
+                // Whether it arrived is unknown, and the text must not be lost with the file.
+                Step::Done(Delivery::Held) if single_caption.is_some() && unclear => {
+                    return self
+                        .post_without_file(token, target, body, FILE_UNSURE)
                         .await;
                 }
                 Step::Done(delivery) => return delivery,

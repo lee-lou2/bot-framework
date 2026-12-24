@@ -68,32 +68,23 @@ fn a_text_too_long_for_a_caption_is_sent_apart_from_its_picture() {
 }
 
 #[test]
-fn several_pictures_follow_the_text_in_bodies_that_stay_within_the_limits() {
-    let mut bodies = vec![text("two")];
-    attach(&mut bodies, &[png(100), png(100)]).unwrap();
-    assert_eq!(
-        files(&bodies),
-        [
-            vec![],
-            vec!["picture-1.png".into(), "picture-2.png".to_owned()]
-        ]
-    );
-    // Full-size pictures take one body each, in order.
+fn several_pictures_follow_the_text_one_to_a_body() {
     let mut bodies = vec![text("three")];
-    attach(&mut bodies, &[png(700 * 1024), png(700 * 1024), png(10)]).unwrap();
+    attach(&mut bodies, &[png(100), png(100), png(700 * 1024)]).unwrap();
     assert_eq!(
         files(&bodies),
         [
             vec![],
             vec!["picture-1.png".to_owned()],
-            vec!["picture-2.png".to_owned(), "picture-3.png".to_owned()],
+            vec!["picture-2.png".to_owned()],
+            vec!["picture-3.png".to_owned()],
         ]
     );
     assert!(bodies.iter().all(|body| body.len() <= MAX_DOC_BYTES));
 }
 
 #[test]
-fn pictures_come_before_other_files_and_never_pass_the_reply_cap() {
+fn pictures_follow_other_files_and_never_pass_the_reply_cap() {
     let other = json!({"attachments": [{"name": "a.md", "type": "text/plain", "data": "aGk="}]})
         .to_string();
     let mut bodies = vec![text("see"), other.clone()];
@@ -102,15 +93,25 @@ fn pictures_come_before_other_files_and_never_pass_the_reply_cap() {
         files(&bodies),
         [
             vec![],
-            vec!["picture-1.png".to_owned()],
-            vec!["a.md".to_owned()]
+            vec!["a.md".to_owned()],
+            vec!["picture-1.png".to_owned()]
         ]
     );
     let mut bodies = vec![text("full")];
     bodies.extend(std::iter::repeat_n(other.clone(), MAX_ANSWERS - 2));
     attach(&mut bodies, &vec![png(700 * 1024); 8]).unwrap();
     assert_eq!(bodies.len(), MAX_ANSWERS);
-    assert_eq!(files(&bodies)[1], ["picture-1.png"]);
+    assert_eq!(files(&bodies)[MAX_ANSWERS - 1], ["picture-1.png"]);
+}
+
+#[test]
+fn only_a_blocked_answer_withholds_its_pictures() {
+    let guarded = |outcome: &str| json!({"text": "x", "guard": {"outcome": outcome}}).to_string();
+    assert!(withheld(&guarded("blocked")));
+    for passed in ["ok", "rewritten_ok", "reviewer_revised_ok", "input_routed"] {
+        assert!(!withheld(&guarded(passed)), "{passed}");
+    }
+    assert!(!withheld(&text("x")));
 }
 
 #[test]

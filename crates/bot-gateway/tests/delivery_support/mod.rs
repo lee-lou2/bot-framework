@@ -41,6 +41,15 @@ impl Rig {
     pub fn sender(&self) -> bot_gateway::slack::send::SlackSender {
         self.gateway.sender()
     }
+
+    /// A deliverer whose sender gives up on an upload's first steps after `budget`.
+    pub fn impatient(&self, budget: Duration) -> Arc<Deliverer> {
+        Arc::new(Deliverer::new(
+            self.outbox.clone(),
+            self.ingress.clone(),
+            Arc::new(self.sender().with_upload_budget(budget)),
+        ))
+    }
 }
 
 pub async fn rig() -> Rig {

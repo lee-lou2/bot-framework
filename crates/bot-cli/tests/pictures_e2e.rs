@@ -318,3 +318,126 @@ async fn slack_gets_the_file_and_keeps_the_text_without_the_upload_scope() {
     rig.settle(2).await;
     assert_eq!(rig.slack.uploads().len(), 1, "no second upload");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_the_guard_blocks_goes_without_the_picture() {
+    let guard =
+        "patterns:\n  - {code: forbidden_word, severity: hard, pattern: \"FORBIDDENWORD\"}\n";
+    let Some(mut rig) = PictureBot::start_with(&[("guard.yaml", guard)]).await else {
+        return;
+    };
+    rig.llm.push([
+        take("blocked", 1),
+        say("Here: FORBIDDENWORD"),
+        say("Again: FORBIDDENWORD"),
+    ]);
+    rig.say("show me the page");
+    rig.settle(1).await;
+    let posts = rig.tg.posts();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0].method, "sendMessage");
+    assert!(!posts[0].text().contains("FORBIDDENWORD"), "{posts:?}");
+    assert_eq!(rig.held_pictures(), 0);
+    assert_eq!(
+        rig.count(
+            "select count(*) from {s}.bot_runs where result::jsonb -> 'guard' ->> 'outcome' = 'blocked'"
+        ),
+        1,
+        "the guard did block it"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_follow_up_taking_over_a_capture_takes_its_own_picture() {
+    let Some(mut rig) = PictureBot::start().await else {
+        return;
+    };
+    rig.llm.push([
+        take("first", 1),
+        Turn::Slow {
+            delay: Duration::from_secs(6),
+            reply: "old".into(),
+        },
+        take("again", 1),
+        say("Here it is."),
+    ]);
+    rig.say("show me the page");
+    rig.until("the first capture never finished", |r| {
+        r.count("select count(*) from {s}.bot_calls where state = 'done'") == 1
+    })
+    .await;
+    rig.say("the whole page please");
+    rig.until("the follow-up never finished", |r| {
+        r.count("select count(*) from {s}.bot_runs where state = 'succeeded'") == 1 && r.busy() == 0
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        rig.count("select count(*) from {s}.bot_runs where state = 'cancelled'"),
+        1,
+        "taken over"
+    );
+    assert_eq!(
+        shape(&rig.tg.posts()),
+        [(
+            "sendPhoto",
+            "Here it is.".to_owned(),
+            Some("shot-again-1".to_owned())
+        )]
+    );
+    // The capture that went with the taken-over request is not reported as already done.
+    let asked: Vec<String> = rig
+        .llm
+        .take_seen()
+        .iter()
+        .map(|request| serde_json::to_string(&request.messages).unwrap())
+        .filter(|sent| sent.contains("the whole page please"))
+        .collect();
+    assert!(!asked[0].contains("capture.take done"), "{}", asked[0]);
+    assert_eq!(rig.held_pictures(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn slack_without_the_upload_scope_says_once_that_files_are_missing() {
+    let Some(mut rig) = PictureBot::start().await else {
+        return;
+    };
+    for _ in 0..2 {
+        rig.slack.script(
+            "files.getUploadURLExternal",
+            Scripted::Json(json!({"ok": false, "error": "missing_scope"})),
+        );
+    }
+    rig.llm.push([take("two", 2), say("Both pages are below.")]);
+    rig.slack
+        .push(dm_frame(
+            "e1",
+            "T1",
+            "D1",
+            "U1",
+            "1700000000.000100",
+            "show both",
+        ))
+        .await;
+    rig.until("the note never arrived", |r| {
+        r.slack
+            .calls("chat.postMessage")
+            .iter()
+            .any(|c| c.body.to_string().contains(NOTE))
+    })
+    .await;
+    rig.settle(1).await;
+    // Past the progress watcher, which would report a lost reply.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let posts: Vec<String> = rig
+        .slack
+        .calls("chat.postMessage")
+        .iter()
+        .map(|c| c.body["blocks"][0]["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(posts, ["Both pages are below.", NOTE]);
+    assert_eq!(
+        rig.count("select count(*) from {s}.bot_outbox where state <> 'confirmed'"),
+        0
+    );
+}

@@ -15,7 +15,7 @@ When enabled for `(profile, agent)`, the worker runs `Worker::guard_reply` (`cra
 3. **Draft evaluation (`check_draft`):** Runs anti-evasion normalization (NFKC, zero-width/bidi override stripping, Cyrillic/Greek homoglyph folding, compact whitespace collapse) and scans PII/secrets, internal leaks, trusted-only facts, links, clause-scoped regex policies, and structure.
 4. **Single zero-tool guided rewrite:** If `check_draft` fails on a step-based runner, the worker executes at most **one** guided rewrite turn injecting only fixed PII-safe violation codes and hints with `tools: []` (guaranteeing zero duplicate tool side effects), then re-scrubs and re-checks.
 5. **Sentence salvage (`salvage`):** Only when **zero `hard` violations** remain (only `salvageable` issues), drops offending sentences if the remaining message re-validates cleanly, keeping the original line breaks unless only a single paragraph fits `structure` limits.
-6. **Fail-closed pre-send gate (`check_pre_send`):** Re-runs all checks immediately before committing the reply; any remaining failure replaces the outbound text with `fallback_message` and emits only PII-safe `worker.guard` span attributes (`bot.guard.outcome`: `ok` / `rewritten_ok` / `blocked`, and `bot.guard.codes`).
+6. **Fail-closed pre-send gate (`check_pre_send`):** Re-runs all checks immediately before committing the reply; any remaining failure replaces the outbound text with `fallback_message` and emits only PII-safe `worker.guard` span attributes (`bot.guard.outcome`: `ok` / `rewritten_ok` / `blocked`, and `bot.guard.codes`). A blocked answer also goes without the run's tool pictures (a blocked child's are dropped).
 
 ## `guard.yaml` Configuration Reference
 

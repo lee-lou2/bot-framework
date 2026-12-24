@@ -91,6 +91,7 @@ A local stdio tool can hand the person pictures (a screenshot, a chart) with the
 | `isError: true` | Pictures are dropped |
 
 - A picture that breaks a limit is left out and one line tells the model why; the text result still counts and the call is not held. Text keeps its own budget, and a local server's line may be 1 MiB plus four full pictures.
+- A line longer than that (about 4.6 MiB: one 4 MB picture, or six of 700 KiB) fails the whole call as an unreadable answer: its text is lost too, a `read` tool returns an error, and any other call is held.
 - In the result the model reads one line per picture, such as `[picture 1 goes to the person with your reply]`. Where the answer cannot carry pictures (CLI, HTTP, a static cron run, another destination) the line is `[picture 1 stays behind: only chat replies carry pictures]`.
 - A declared credential value inside the picture bytes blocks the whole result (`result_credential`).
 - How pictures are kept and sent: [reliability.md](reliability.md#pictures-from-tools) and [gateway.md](gateway.md#pictures-from-tools).

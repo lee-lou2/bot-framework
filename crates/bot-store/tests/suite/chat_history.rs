@@ -136,12 +136,32 @@ async fn a_request_its_follow_up_took_over_is_not_told_twice() {
         .start(start_call(&acting.attempt, "c1", None))
         .await
         .unwrap();
+    db.sql("update bot_calls set risk = 'write' where call = 'c1'")
+        .await;
     cancel(&acting).await;
     let last = take(&db, chat("5", "room", "book it\nfor two"), false).await;
     assert_eq!(
         asked(&last).await,
         ["how much is plan\nB, not A", "count them", "book it"]
     );
+
+    // One that only read is done again by the follow-up, so its calls are not told either.
+    let reading = take(&db, chat("6", "room", "show the page"), false).await;
+    begin_call(&db, &reading.attempt, "r1").await;
+    calls(&db)
+        .start(start_call(&reading.attempt, "r1", None))
+        .await
+        .unwrap();
+    db.sql("update bot_calls set risk = 'read', state = 'done', result = '{}' where call = 'r1'")
+        .await;
+    cancel(&reading).await;
+    let more = take(
+        &db,
+        chat("7", "room", "show the page\nthe whole one"),
+        false,
+    )
+    .await;
+    assert!(!asked(&more).await.contains(&"show the page".to_owned()));
 }
 
 #[tokio::test]

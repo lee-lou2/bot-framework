@@ -14,6 +14,7 @@ pub const ATTACHMENT_BYTES: usize = 8 * 1024 * 1024;
 pub const CARD_LINES: usize = bot_core::cards::MAX_LINES;
 /// Follows the text of a reply whose file the chat service refused, so nobody waits for it.
 pub(crate) const FILE_MISSING: &str = "A file could not be attached to this reply.";
+pub(crate) const FILE_UNSURE: &str = "A file may not have been attached to this reply.";
 /// Shown instead of a card that would have to be cut.
 pub(crate) const TOO_LONG_NOTICE: &str =
     "Approval required. Content is too long to display here — review and approve in the admin UI.";

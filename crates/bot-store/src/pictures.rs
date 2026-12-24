@@ -23,10 +23,13 @@ use sqlx::Row;
 
 /// Store-wide cap on the replies of one run.
 pub(crate) const MAX_ANSWERS: usize = 16;
-/// The gateway's cap on attachments in one reply.
-const PER_BODY: usize = 8;
 /// The gateway's cap on the characters of one reply's text.
 const MAX_TEXT_CHARS: usize = 12_000;
+
+/// Whether a guard replaced this result's text with its fallback; pictures never go with a replaced answer.
+pub(crate) fn withheld(result: &str) -> bool {
+    serde_json::from_str::<Value>(result).is_ok_and(|v| v["guard"]["outcome"] == "blocked")
+}
 
 /// Whether a conversation of this kind takes pushed replies, and so can carry pictures.
 pub(crate) fn pushes(conv_kind: &str) -> bool {
@@ -100,13 +103,13 @@ fn fits_caption(body: &str) -> bool {
     })
 }
 
-fn body_of(items: &[Value]) -> R<String> {
-    replies::answer(&JsonPayload(json!({ "attachments": items }).to_string()))
+fn body_of(item: &Value) -> R<String> {
+    replies::answer(&JsonPayload(json!({ "attachments": [item] }).to_string()))
 }
 
 /// Puts a finished run's pictures into its reply bodies: a lone picture with nothing else attached shares the body of a
-/// text short enough to be its caption; otherwise they follow the text in bodies that stay within the document and
-/// answer limits.
+/// text short enough to be its caption; otherwise each gets a body of its own after everything else, so that one that
+/// is slow to go or cannot go holds back nothing but the pictures behind it.
 pub(crate) fn attach(bodies: &mut Vec<String>, pictures: &[Picture]) -> R<()> {
     if bodies.is_empty() || pictures.is_empty() {
         return Ok(());
@@ -129,29 +132,13 @@ pub(crate) fn attach(bodies: &mut Vec<String>, pictures: &[Picture]) -> R<()> {
             return Ok(());
         }
     }
-    // Greedy groups: each body holds as many pictures as the document and attachment limits allow.
-    let mut groups: Vec<Vec<Value>> = Vec::new();
-    let mut size = 0;
-    for item in items {
-        let weight = item.to_string().len() + 1;
-        match groups.last_mut() {
-            Some(group) if group.len() < PER_BODY && size + weight < MAX_DOC_BYTES - 64 => {
-                size += weight;
-                group.push(item);
-            }
-            _ => {
-                size = weight;
-                groups.push(vec![item]);
-            }
-        }
-    }
     let room = MAX_ANSWERS.saturating_sub(bodies.len());
-    let extra = groups
+    let extra = items
         .iter()
         .take(room)
-        .map(|group| body_of(group))
+        .map(body_of)
         .collect::<R<Vec<_>>>()?;
-    bodies.splice(1..1, extra);
+    bodies.extend(extra);
     Ok(())
 }
 

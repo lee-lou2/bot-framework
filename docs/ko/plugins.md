@@ -91,6 +91,7 @@ bot mcp sync <skill-dir-under-BOT_PROFILES>
 | `isError: true` | 그림을 버립니다 |
 
 - 한도를 어긴 그림은 빼고 그 이유를 한 줄로 모델에게 알립니다. 글 결과는 그대로이고 호출을 보류하지 않습니다. 글에는 별도 예산이 있으며, 로컬 서버의 한 줄은 1 MiB에 최대 크기 그림 네 장까지 허용합니다.
+- 그보다 긴 줄(약 4.6 MiB: 4 MB 그림 한 장이나 700 KiB 여섯 장)은 읽을 수 없는 응답이 되어 호출 전체가 실패합니다. 글도 함께 잃고, `read` 도구는 오류를 돌려주며 그 외 호출은 보류합니다.
 - 결과에는 그림마다 `[picture 1 goes to the person with your reply]` 같은 한 줄이 남습니다. 답이 그림을 실을 수 없는 곳(CLI, HTTP, 정적 cron 실행, 다른 대상)에서는 `[picture 1 stays behind: only chat replies carry pictures]`입니다.
 - 그림 바이트 안에 선언된 자격 증명 값이 있으면 결과 전체를 차단합니다(`result_credential`).
 - 보관과 전송 방식: [reliability.md](reliability.md#도구가-준-그림)와 [gateway.md](gateway.md#도구가-준-그림).

@@ -539,6 +539,15 @@ impl Store {
         .bind(!matches!(phase, CallPhase::Held { .. }) || state == "open")
         .execute(&mut *tx)
         .await?;
+        if state == "open" {
+            // The call runs again or never; pictures its abandoned try stored must reach nobody.
+            sqlx::query("delete from bot_pictures where profile = $1 and run = $2 and call = $3")
+                .bind(&at.profile.0)
+                .bind(&at.run.0)
+                .bind(&f.call.0)
+                .execute(&mut *tx)
+                .await?;
+        }
         if state == "held" {
             // Move any `started` effect steps to `held` atomically so they appear individually in the operator hold queue.
             sqlx::query(
