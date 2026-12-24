@@ -40,6 +40,11 @@ pub fn to_core(built: Built, revision: Revision, policy_revision: Revision) -> S
             })
             .collect(),
         roles: parts.roles,
+        member_names: parts
+            .members
+            .iter()
+            .filter_map(|(id, m)| Some((id.clone(), m.name.clone()?)))
+            .collect(),
         members: parts
             .members
             .into_iter()

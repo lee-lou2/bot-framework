@@ -85,6 +85,7 @@ pub(super) fn world() -> Snapshot {
         ]
         .into(),
         levels: BTreeMap::new(),
+        member_names: Default::default(),
         super_admins: [who("telegram:1")].into(),
         policy: Policy {
             scopes: set(&all),

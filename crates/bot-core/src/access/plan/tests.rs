@@ -111,10 +111,12 @@ fn granting_a_new_person_shows_who_and_every_new_level() {
 
 #[test]
 fn a_name_from_a_knock_points_at_the_person_and_says_it_is_unverified() {
-    let book = book(Rows::default(), vec![knock("telegram:9", Some("Nine"))]);
+    // No member without a name shares the knocker's surface.
+    let knocker = "slack:home/U9ABCDE";
+    let book = book(Rows::default(), vec![knock(knocker, Some("Nine"))]);
     for said in ["Nine", "@nine", " NINE "] {
         let plan = grant(&book, &with(said, Some("guest"), &[])).unwrap();
-        assert_eq!(plan.principal, who("telegram:9"), "{said}");
+        assert_eq!(plan.principal, who(knocker), "{said}");
         assert_eq!(plan.name.as_deref(), Some("Nine"));
         assert_eq!(
             plan.card.get("Name note").map(String::as_str),
@@ -373,8 +375,64 @@ fn without_features_an_added_person_is_removed_and_a_profile_person_blocked() {
         revoke(&empty(), &ask("telegram:42")),
         Err(Refusal::NotAMember)
     );
-    let knocked = book(Rows::default(), vec![knock("telegram:9", Some("Nine"))]);
-    assert_eq!(revoke(&knocked, &ask("Nine")), Err(Refusal::NotAMember));
+    // With everyone on record by name, a knocker is simply not a member.
+    let named = book(
+        Rows {
+            people: [
+                (who("telegram:2"), person(Some("Bo"), None)),
+                (who("telegram:3"), person(Some("Cy"), None)),
+            ]
+            .into(),
+            ..Rows::default()
+        },
+        vec![knock("telegram:9", Some("Nine"))],
+    );
+    assert_eq!(revoke(&named, &ask("Nine")), Err(Refusal::NotAMember));
+}
+
+#[test]
+fn a_demotion_says_which_levels_it_leaves_in_place() {
+    let rows = Rows {
+        version: 1,
+        people: [(who("telegram:9"), person(Some("Lee"), roles(&["member"])))].into(),
+        levels: [(
+            who("telegram:9"),
+            levels(&[("browser", Level::Write), ("notes", Level::None)]),
+        )]
+        .into(),
+    };
+    let book = book(rows, Vec::new());
+    let plan = grant(&book, &with("telegram:9", Some("guest"), &[])).unwrap();
+    assert_eq!(
+        plan.card,
+        card(&[
+            ("Person", "telegram:9"),
+            ("Name", "Lee"),
+            ("Change", "role: member → guest"),
+            ("Role", "guest"),
+            ("Also: Chat", "write → none"),
+            ("Kept: Browser", "write"),
+        ])
+    );
+    assert_eq!(
+        plan.edit,
+        Edit::Set {
+            person: Some(person(Some("Lee"), roles(&["guest"]))),
+            levels: BTreeMap::new(),
+        }
+    );
+    round_trips(&book, true, &plan);
+    // A level the new role gives anyway is nothing to point out, and neither is one set by this change.
+    let plan = grant(
+        &book,
+        &with("telegram:9", Some("guest"), &[("browser", Level::Read)]),
+    )
+    .unwrap();
+    assert!(
+        plan.card.keys().all(|k| !k.starts_with("Kept: ")),
+        "{:?}",
+        plan.card
+    );
 }
 
 #[test]
@@ -468,4 +526,21 @@ fn a_profile_member_can_be_named_and_an_old_knock_adds_no_name() {
     assert_eq!(plan.name, None);
     assert_eq!(plan.card.get("Name"), None);
     round_trips(&knocked, true, &plan);
+}
+
+#[test]
+fn the_model_is_not_told_the_base_role() {
+    let added = grant(&empty(), &with("telegram:9", Some("guest"), &[])).unwrap();
+    assert_eq!(added.card.get("Role").map(String::as_str), Some("guest"));
+    assert_eq!(
+        added.without_roles(),
+        card(&[("Person", "telegram:9"), ("Change", "adds a new person")])
+    );
+    let moved = grant(&empty(), &with("telegram:2", Some("guest"), &[])).unwrap();
+    assert!(moved.card["Change"].starts_with("role: "));
+    assert!(moved.without_roles().iter().all(|(label, value)| {
+        !["Role", "Change"].contains(&label.as_str())
+            && !value.contains("guest")
+            && !value.contains("member")
+    }));
 }

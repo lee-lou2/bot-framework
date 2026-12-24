@@ -60,6 +60,7 @@ pub const TEXTS: &[&str] = &[
     "Role",
     "Access: {feature}",
     "Also: {feature}",
+    "Kept: {feature}",
     "no access",
     "read only",
     "read and write",

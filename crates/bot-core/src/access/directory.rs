@@ -38,7 +38,7 @@ pub fn people(book: &Book) -> Vec<Entry> {
             let held = held_scopes(&current, principal);
             Entry {
                 principal: principal.clone(),
-                name: row.and_then(|p| p.name.clone()),
+                name: book.recorded_name(principal).cloned(),
                 roles: current.members.get(principal).cloned().unwrap_or_default(),
                 from: match (listed, changed) {
                     (true, false) => "profile",

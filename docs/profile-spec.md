@@ -51,7 +51,7 @@ Summarize the user's tasks for today concisely in English.
 | `profile.yaml` field | Requirement / default |
 |---|---|
 | `version`, `id`, `model` | Required. `version` is `2` (flat multi-root, recommended) or `1` (frozen legacy nested); `id` matches folder name; `model` is a host-allowed model alias. |
-| `roles`, `members`, `bindings` | Required. Unregistered principals and entrances are rejected. |
+| `roles`, `members`, `bindings` | Required. Unregistered principals and entrances are rejected. A member may add `name`, one line of 1 to 64 visible characters without `[`, `]` or extra spaces (`member-name`): access listings and name lookup use it unless a database row names the person. It changes no permission. |
 | `timezone`, `secrets`, `super_admins` | Defaults: `UTC`, `[]`, `[]` (non-empty `super_admins` folds into the policy revision). |
 | `policy.scopes`, `policy.agents`, `policy.approve` | Defaults: union of role scopes, inherited parent cap, `[]`. |
 | `features` | Optional map of what people can be given one by one ([Features](#features-access-changed-from-chat)). Without it nothing changes. |
@@ -76,6 +76,7 @@ features:
 
 - **What a person holds:** the scopes of their roles (a database row replaces the roles in `profile.yaml`), then, for every feature with a level in the database, all of that feature's scopes are removed and those of the level added: `read` gives `read`, `write` gives both. The policy ceiling, agent ceilings, scopes pinned at intake, and approvals apply afterwards.
 - **People:** a database row adds someone who is not in `members` or replaces the roles of someone who is; no declared role left means blocked. Rows for roles or features the profile no longer declares are ignored. Removing someone from `members` does not remove their database row; `bot access revoke` does.
+- **Removing `features`** also lifts every database block and level: the profile then applies as written, so a blocked member gets their roles back.
 - **Super admins** are set only in `profile.yaml`: the database cannot change, block, or create them.
 - **Timing:** a grant applies from the person's next message, a revoke from their next tool call, also inside a run that is already going.
 - Non-empty `features` folds into the policy revision.

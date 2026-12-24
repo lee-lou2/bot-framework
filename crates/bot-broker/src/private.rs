@@ -116,6 +116,8 @@ impl PrivateGate {
             envelope_sha256,
         } = call;
         let parts = &self.parts;
+        // A revoke applies to this call, also when another process made it.
+        let _ = parts.catalog.refresh().await;
         let snapshot = parts.catalog.current(&key.profile).ok_or(Error::Denied)?;
         if revision != snapshot.revision {
             return Err(Error::Stale);

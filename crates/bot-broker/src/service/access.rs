@@ -382,6 +382,7 @@ impl BrokerService {
         };
         self.still_current_local(&flow)?;
         self.start_access(&flow, class.risk, approval).await?;
+        let changed = planned.without_roles();
         let change = Change {
             profile: flow.attempt.profile.clone(),
             expected: data.rows.version,
@@ -392,8 +393,7 @@ impl BrokerService {
         };
         let (audit, verdict, answer) = match book.write(change).await {
             Ok(()) => {
-                let done: Map<String, Value> = planned
-                    .card
+                let done: Map<String, Value> = changed
                     .into_iter()
                     .map(|(k, v)| (k, Value::String(v)))
                     .collect();

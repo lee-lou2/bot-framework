@@ -2,7 +2,7 @@
 use super::*;
 use crate::host::SchedulerDeps;
 use bot_core::{
-    command::{ScheduleSnapshot, Step},
+    command::ScheduleSnapshot,
     id::{AgentId, PrincipalId, ProfileId, Revision, RunId},
     port::{Reply, ScheduleStore},
     profile::{Agent, Policy, Trigger},
@@ -548,6 +548,7 @@ fn the_schedule_set_comes_from_the_snapshots_cron_triggers() {
         )]),
         features: Default::default(),
         levels: Default::default(),
+        member_names: Default::default(),
         super_admins: BTreeSet::new(),
         policy: Policy {
             scopes: scopes(&["run", "calendar.read", "calendar.delete"]),
@@ -593,8 +594,4 @@ fn the_schedule_set_comes_from_the_snapshots_cron_triggers() {
     assert!(
         beat.beat && matches!(&beat.target, Target::Tool { tool, .. } if tool.0 == "agenda.list")
     );
-    let _ = Step {
-        key: String::new(),
-        body: JsonPayload(String::new()),
-    };
 }

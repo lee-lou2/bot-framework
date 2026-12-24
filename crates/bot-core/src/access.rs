@@ -16,6 +16,7 @@ use std::{
 
 pub mod directory;
 pub mod plan;
+mod resolve;
 
 pub const MAX_FEATURES: usize = 32;
 pub const MAX_TITLE_CHARS: usize = 40;
@@ -307,6 +308,17 @@ pub struct Book {
     pub declared: Arc<Snapshot>,
     pub rows: Rows,
     pub knocks: Vec<Knock>,
+}
+
+impl Book {
+    /// The name on record for a person: the database row's, else the one `profile.yaml` gives.
+    pub(crate) fn recorded_name(&self, principal: &PrincipalId) -> Option<&String> {
+        self.rows
+            .people
+            .get(principal)
+            .and_then(|p| p.name.as_ref())
+            .or_else(|| self.declared.member_names.get(principal))
+    }
 }
 
 pub trait AccessBook: Send + Sync {
