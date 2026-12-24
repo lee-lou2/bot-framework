@@ -97,6 +97,7 @@ fn blank_agent(parent: Option<AgentId>) -> Agent {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        context: Default::default(),
         guard_yaml: None,
     }
 }
@@ -119,6 +120,9 @@ pub fn snapshot(profile: &str, revision: &str) -> SnapshotBuilder {
         bindings: BTreeMap::new(),
         roles: BTreeMap::new(),
         members: BTreeMap::new(),
+        features: Default::default(),
+        levels: Default::default(),
+        member_names: Default::default(),
         super_admins: BTreeSet::new(),
         policy: Policy {
             scopes: BTreeSet::new(),
@@ -144,6 +148,18 @@ impl SnapshotBuilder {
         self.snapshot
             .members
             .insert(PrincipalId(identity.into()), set(roles));
+        self
+    }
+
+    pub fn feature(mut self, id: &str, title: &str, read: &[&str], write: &[&str]) -> Self {
+        self.snapshot.features.insert(
+            id.into(),
+            bot_core::access::Feature {
+                title: title.into(),
+                read: set(read),
+                write: set(write),
+            },
+        );
         self
     }
 
@@ -299,6 +315,17 @@ impl SnapshotBuilder {
     pub fn agent_scopes(mut self, path: &str, scopes: &[&str]) -> Self {
         self = self.agent(path);
         self.agent_scopes.insert(AgentId(path.into()), set(scopes));
+        self
+    }
+
+    /// `context: brief` on the agent.
+    pub fn brief(mut self, path: &str) -> Self {
+        self = self.agent(path);
+        self.snapshot
+            .agents
+            .get_mut(&AgentId(path.into()))
+            .expect("agent")
+            .context = bot_core::profile::AgentContext::Brief;
         self
     }
 

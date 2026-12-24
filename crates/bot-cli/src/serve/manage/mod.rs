@@ -8,6 +8,8 @@ mod inspect;
 mod mcp;
 mod mcp_remove;
 mod mcp_stdio;
+#[cfg(test)]
+mod prune_tests;
 mod skill;
 pub(crate) mod yaml_edit;
 

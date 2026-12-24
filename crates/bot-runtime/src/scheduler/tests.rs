@@ -1,9 +1,8 @@
 //! Static cron scheduler tests: catch-up ordering, beats, segments, DST, error handling, convergence, and ScheduleSet building.
-
 use super::*;
 use crate::host::SchedulerDeps;
 use bot_core::{
-    command::{ScheduleSnapshot, Step},
+    command::ScheduleSnapshot,
     id::{AgentId, PrincipalId, ProfileId, Revision, RunId},
     port::{Reply, ScheduleStore},
     profile::{Agent, Policy, Trigger},
@@ -479,6 +478,7 @@ fn the_schedule_set_comes_from_the_snapshots_cron_triggers() {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        context: Default::default(),
         guard_yaml: None,
     };
     main.triggers.push(Trigger {
@@ -546,6 +546,9 @@ fn the_schedule_set_comes_from_the_snapshots_cron_triggers() {
             PrincipalId("service:morning".into()),
             BTreeSet::from(["reader".to_owned()]),
         )]),
+        features: Default::default(),
+        levels: Default::default(),
+        member_names: Default::default(),
         super_admins: BTreeSet::new(),
         policy: Policy {
             scopes: scopes(&["run", "calendar.read", "calendar.delete"]),
@@ -591,8 +594,4 @@ fn the_schedule_set_comes_from_the_snapshots_cron_triggers() {
     assert!(
         beat.beat && matches!(&beat.target, Target::Tool { tool, .. } if tool.0 == "agenda.list")
     );
-    let _ = Step {
-        key: String::new(),
-        body: JsonPayload(String::new()),
-    };
 }

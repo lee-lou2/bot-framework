@@ -12,6 +12,7 @@ mod events;
 pub mod frame;
 mod handle;
 mod human;
+mod knock;
 mod media;
 mod people;
 pub mod send;

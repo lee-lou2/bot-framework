@@ -133,6 +133,12 @@ fn push_due(lines: &mut Vec<String>, snapshot: &Snapshot, run: &RunContext) {
 /// Renders `## Request Context` tailored to the authenticated intake channel and origin.
 pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
     let mut lines = vec!["## Request Context".to_owned()];
+    // A brief agent is given no file of the message, so none is named either.
+    let files: &[String] = if snapshot.is_brief(&run.agent) {
+        &[]
+    } else {
+        &run.work.attachments
+    };
     match &run.conversation.kind {
         ConversationKind::Channel => {
             let telegram_bot = match snapshot.bindings.get(&run.binding).map(|b| &b.source) {
@@ -165,7 +171,7 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
                     "format",
                     "plain text only (no Markdown; keep replies brief and direct)",
                 );
-                push_attachments(&mut lines, &run.work.attachments);
+                push_attachments(&mut lines, files);
             } else {
                 push(&mut lines, "channel", "slack-channel");
                 push(&mut lines, "origin", run.origin.as_str());
@@ -188,7 +194,7 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
                 }
                 push_chat_requester(&mut lines, run);
                 push(&mut lines, "format", SLACK_FORMAT);
-                push_attachments(&mut lines, &run.work.attachments);
+                push_attachments(&mut lines, files);
             }
         }
         ConversationKind::Direct => {
@@ -219,7 +225,7 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
                     "format",
                     "plain text only (no Markdown; keep replies brief and direct)",
                 );
-                push_attachments(&mut lines, &run.work.attachments);
+                push_attachments(&mut lines, files);
             } else {
                 push(&mut lines, "channel", "slack-dm");
                 push(&mut lines, "origin", run.origin.as_str());
@@ -236,7 +242,7 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
                 }
                 push_chat_requester(&mut lines, run);
                 push(&mut lines, "format", SLACK_FORMAT);
-                push_attachments(&mut lines, &run.work.attachments);
+                push_attachments(&mut lines, files);
             }
         }
         ConversationKind::Cli => {
@@ -248,7 +254,7 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
                 push(&mut lines, "thread", thread);
             }
             push(&mut lines, "requester", &run.principal.0);
-            push_attachments(&mut lines, &run.work.attachments);
+            push_attachments(&mut lines, files);
         }
         ConversationKind::Http => {
             if let Some(api) = &run.api {
@@ -270,7 +276,7 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
                     push(&mut lines, "request_id", request_id);
                 }
                 push(&mut lines, "requester", &run.principal.0);
-                push_attachments(&mut lines, &run.work.attachments);
+                push_attachments(&mut lines, files);
             }
         }
         ConversationKind::Scheduled => {
@@ -286,5 +292,9 @@ pub(super) fn section(snapshot: &Snapshot, run: &RunContext) -> String {
     }
     push_due(&mut lines, snapshot, run);
     push_silence(&mut lines, run);
+    // Information only: tools and the broker enforce it. Titles are one validated line each, so no truncation.
+    if let Some(access) = bot_core::access::summary(snapshot, &run.principal) {
+        lines.push(format!("- access: {access}"));
+    }
     lines.join("\n")
 }

@@ -23,6 +23,8 @@ pub enum ProfileVersion {
 #[derive(Clone, Debug)]
 pub struct Member {
     pub identity: PrincipalId,
+    /// Readable name for listings and name lookup; never an identity.
+    pub name: Option<String>,
     pub kind: bot_core::identity::IdentityKind,
     pub roles: BTreeSet<String>,
     /// Union of role scopes intersected with the profile policy ceiling.
@@ -225,6 +227,8 @@ pub struct Agent {
     pub builtin: BTreeSet<Builtin>,
     /// Tool schema exposure mode declared on this agent (not inherited).
     pub tool_exposure: bot_core::profile::ToolExposure,
+    /// `context` declared on this agent (not inherited).
+    pub context: bot_core::profile::AgentContext,
     /// Ordered instruction parts: `rules.md` -> ancestors -> self.
     pub parts: Vec<String>,
     pub env: BTreeMap<String, String>,
@@ -262,6 +266,7 @@ pub struct ProfileParts {
     pub roles: BTreeMap<String, BTreeSet<String>>,
     pub members: BTreeMap<PrincipalId, Member>,
     pub super_admins: BTreeSet<PrincipalId>,
+    pub features: BTreeMap<String, bot_core::access::Feature>,
     pub bindings: BTreeMap<BindingId, Binding>,
     pub secrets: BTreeSet<String>,
     pub policy: Policy,

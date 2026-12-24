@@ -287,6 +287,7 @@ mod tests {
                 memory_seeds: Vec::new(),
                 triggers: Vec::new(),
                 tool_exposure: Default::default(),
+                context: Default::default(),
                 guard_yaml: None,
             },
         );
@@ -350,6 +351,7 @@ mod tests {
                     memory_seeds: Vec::new(),
                     triggers: Vec::new(),
                     tool_exposure: Default::default(),
+                    context: Default::default(),
                     guard_yaml: None,
                 },
             );
@@ -363,6 +365,9 @@ mod tests {
             agents,
             roles: BTreeMap::from([("admin".into(), BTreeSet::from(["run".into()]))]),
             members: BTreeMap::new(),
+            features: Default::default(),
+            levels: Default::default(),
+            member_names: Default::default(),
             super_admins: BTreeSet::new(),
             bindings: BTreeMap::new(),
             policy: Policy {

@@ -4,6 +4,8 @@ mod support;
 
 #[path = "suite/accept.rs"]
 mod accept;
+#[path = "suite/access.rs"]
+mod access;
 #[path = "suite/activation_fence.rs"]
 mod activation_fence;
 #[path = "suite/active.rs"]
@@ -136,6 +138,8 @@ mod outbox;
 mod pass_chain;
 #[path = "suite/pass_recovery.rs"]
 mod pass_recovery;
+#[path = "suite/pictures.rs"]
+mod pictures;
 #[path = "suite/plan_stability.rs"]
 mod plan_stability;
 #[path = "suite/preapproval.rs"]

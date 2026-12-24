@@ -313,7 +313,7 @@ impl BrokerService {
         }
     }
 
-    async fn deny_phase(
+    pub(super) async fn deny_phase(
         &self,
         flow: &Flow,
         phase: &CallPhase,

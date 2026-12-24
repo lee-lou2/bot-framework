@@ -1,5 +1,6 @@
 //! Read-only contracts for validated profile snapshots (excludes host credential values).
 use crate::{
+    access::{Feature, Level},
     command::JsonPayload,
     id::*,
     state::{Risk, Visibility},
@@ -22,6 +23,12 @@ pub struct Snapshot {
     pub bindings: BTreeMap<BindingId, Binding>,
     pub roles: BTreeMap<String, Scopes>,
     pub members: BTreeMap<PrincipalId, BTreeSet<String>>,
+    /// Readable names `profile.yaml` gives its members; a database row's name comes first.
+    pub member_names: BTreeMap<PrincipalId, String>,
+    /// Features people can be given one by one; empty when the profile declares none.
+    pub features: BTreeMap<String, Feature>,
+    /// Per-person feature levels laid over the roles; empty unless the access overlay set them.
+    pub levels: BTreeMap<PrincipalId, BTreeMap<String, Level>>,
     /// Principals permitted to use runtime `skill.*`/`mcp.*` tools (must be non-service members).
     pub super_admins: BTreeSet<PrincipalId>,
     pub policy: Policy,
@@ -43,6 +50,27 @@ pub enum Builtin {
     Read,
     Grep,
     Glob,
+}
+
+/// What a run of an agent is given besides its own prompt, skills and tools (`AGENT.md` `context`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AgentContext {
+    /// The conversation: earlier turns and their tool receipts, surroundings, attachments, memories and preferences.
+    #[default]
+    Conversation,
+    /// The request or delegated instruction alone.
+    Brief,
+}
+
+impl AgentContext {
+    /// The `AGENT.md` word; the schema admits only `conversation` and `brief`.
+    pub fn named(word: Option<&str>) -> Self {
+        if word == Some("brief") {
+            Self::Brief
+        } else {
+            Self::Conversation
+        }
+    }
 }
 
 /// Controls whether skill MCP tools are declared eagerly upfront or discovered on demand via `tool.search`.
@@ -69,6 +97,8 @@ pub struct Agent {
     pub builtin: BTreeSet<Builtin>,
     /// Tool schema exposure mode declared on this `AGENT.md` (not inherited; defaults to `Direct`).
     pub tool_exposure: ToolExposure,
+    /// Declared on this `AGENT.md`; [`Snapshot::is_brief`] also narrows the runs of its delegated children.
+    pub context: AgentContext,
     pub parent: Option<AgentId>,
     /// `model`, `instructions`, `env`, `scopes`, `skills`, and `knowledge` include ancestor inheritance.
     pub model: String,
@@ -234,6 +264,16 @@ impl Snapshot {
             .collect()
     }
 
+    /// Whether `agent`'s runs get only their brief: it, or an agent it can be delegated by, declares `context: brief`,
+    /// so no child of a brief agent is given more of the conversation than its parent.
+    pub fn is_brief(&self, agent: &AgentId) -> bool {
+        agent.lineage().into_iter().any(|id| {
+            self.agents
+                .get(&AgentId(id))
+                .is_some_and(|a| a.context == AgentContext::Brief)
+        })
+    }
+
     /// Resolves an agent by its profile-relative source directory (`Agent.dir`).
     pub fn agent_by_dir(&self, dir: &str) -> Option<(&AgentId, &Agent)> {
         self.agents.iter().find(|(_, agent)| agent.dir == dir)
@@ -352,6 +392,11 @@ pub trait ProfileCatalog: Send + Sync {
     }
     /// Returns the exact pinned revision (including restored bundles) without altering `active`/`current`.
     fn lookup(&self, profile: &ProfileId, revision: &Revision) -> Option<Arc<Snapshot>>;
+    /// Brings runtime data laid over the snapshots up to date before an authorization decision.
+    /// A failed read keeps what was last read.
+    fn refresh(&self) -> crate::port::Reply<'_, ()> {
+        Box::pin(std::future::ready(Ok(())))
+    }
 }
 
 /// Publishes active profile sets with CAS; rejects replacement if `expected` no longer matches.

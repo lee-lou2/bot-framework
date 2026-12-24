@@ -1,4 +1,5 @@
 //! Host assembly for VM-hosted CLI model runs (`claude-cli`, `codex-cli`, `agy-cli`): broker relay front, Apple VM, and park tracking.
+use super::access::AccessCatalog;
 use super::guard::GuardedUpstream;
 use crate::{
     execution::{CliProvider, Provider, reachable_aliases},
@@ -70,6 +71,7 @@ pub use launch::{Launch, operational};
 pub struct Input<'a> {
     pub host: &'a HostFile,
     pub registry: Arc<Registry>,
+    pub catalog: Arc<AccessCatalog>,
     pub store: Arc<Store>,
     /// Accepts `HostAuthResolver` built via `for_serve(Arc<Watched>)` so every read/minted credential enters the redactor.
     pub auth: Arc<dyn AuthResolver>,
@@ -394,7 +396,7 @@ pub async fn start(parts: ClaudeParts, input: Input<'_>) -> Result<Claude, Strin
             sessions: sessions.clone(),
             model,
             broker: input.broker,
-            catalog: input.registry as Arc<dyn ProfileCatalog>,
+            catalog: input.catalog as Arc<dyn ProfileCatalog>,
             calls: Arc::new(
                 PlannedCalls::new(ledger.clone(), PLANNED_WAIT).with_preflight(input.preflight),
             ),

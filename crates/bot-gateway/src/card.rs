@@ -3,9 +3,16 @@
 //! The broker quotes every value a model supplied. This view unquotes them for reading and marks each of their lines,
 //! so text inside a value can never pass for a line of the card itself. Nothing is left out or shortened.
 use crate::{copy::Copy, reply::Card};
-use bot_core::cards::{
-    LABEL_APPROVER, LABEL_ARGS, LABEL_BODY, LABEL_CONTENT, LABEL_REASON, LABEL_RECIPIENT,
-    LABEL_REQUESTER, LABEL_RISK, LABEL_SHARE_SCOPE, LABEL_TOOL,
+use bot_core::{
+    access::plan::{
+        CARD_ACCESS, CARD_ALSO, CARD_CHANGE, CARD_KEPT, CARD_NAME, CARD_NAME_NOTE, CARD_PERSON,
+        CARD_ROLE,
+    },
+    builtin::access_tool,
+    cards::{
+        LABEL_APPROVER, LABEL_ARGS, LABEL_BODY, LABEL_CONTENT, LABEL_REASON, LABEL_RECIPIENT,
+        LABEL_REQUESTER, LABEL_RISK, LABEL_SHARE_SCOPE, LABEL_TOOL,
+    },
 };
 use serde_json::Value;
 
@@ -89,7 +96,58 @@ fn push(out: &mut Vec<String>, label: &str, value: &str) {
     }
 }
 
+fn level_text(word: &str) -> &str {
+    match word {
+        "none" => "no access",
+        "read" => "read only",
+        "write" => "read and write",
+        "partial" => "part of it",
+        other => other,
+    }
+}
+
+/// Who comes first on an access card, then what changes.
+fn access_rank(label: &str) -> usize {
+    [
+        CARD_NAME,
+        CARD_NAME_NOTE,
+        CARD_PERSON,
+        CARD_CHANGE,
+        CARD_ROLE,
+    ]
+    .iter()
+    .position(|known| *known == label)
+    .unwrap_or(if label.starts_with(CARD_ACCESS) { 5 } else { 6 })
+}
+
+/// One line of an access card in the host's wording. The host writes these cards, so no model text is reworded.
+fn access_line(copy: &Copy, label: &str, value: &str) -> (String, String) {
+    for (prefix, text) in [
+        (CARD_ACCESS, "Access: {feature}"),
+        (CARD_ALSO, "Also: {feature}"),
+        (CARD_KEPT, "Kept: {feature}"),
+    ] {
+        if let Some(feature) = label.strip_prefix(prefix) {
+            let levels: Vec<&str> = value
+                .split(" → ")
+                .map(|word| copy.say(level_text(word)))
+                .collect();
+            return (copy.fill(text, &[("feature", feature)]), levels.join(" → "));
+        }
+    }
+    let value = match (label, value.strip_prefix("role: ")) {
+        (CARD_CHANGE, Some(roles)) => copy.fill("role: {roles}", &[("roles", roles)]),
+        (CARD_CHANGE | CARD_NAME_NOTE | CARD_ROLE, _) => copy.say(value).to_owned(),
+        _ => value.to_owned(),
+    };
+    (copy.say(label).to_owned(), value)
+}
+
 pub(crate) fn view(card: &Card, copy: &Copy) -> View {
+    let access = card
+        .title
+        .split_once(": ")
+        .is_some_and(|(_, tool)| access_tool(tool).is_some());
     let title = match card.title.split_once(": ") {
         Some((what, tool)) => format!("{}: {}", copy.say(what), copy.say(tool)),
         None => copy.say(&card.title).to_owned(),
@@ -117,7 +175,11 @@ pub(crate) fn view(card: &Card, copy: &Copy) -> View {
                         let same = |v: &&Value| v.as_str() == Some(text);
                         shown.contains(text) && args.values().filter(same).count() == 1
                     };
-                    for (name, value) in &args {
+                    let mut args: Vec<(&String, &Value)> = args.iter().collect();
+                    if access {
+                        args.sort_by_key(|(name, _)| access_rank(name));
+                    }
+                    for (name, value) in args {
                         let value = match value {
                             Value::String(text) if shown(text) => continue,
                             // Text that would read as another kind of value keeps its quotes.
@@ -128,6 +190,11 @@ pub(crate) fn view(card: &Card, copy: &Copy) -> View {
                             }
                             other => other.to_string(),
                         };
+                        if access {
+                            let (label, value) = access_line(copy, name, &value);
+                            push(&mut main, &label, &value);
+                            continue;
+                        }
                         let name = if name.is_empty() { "\"\"" } else { name };
                         push(&mut main, copy.say(name), &value);
                     }
@@ -192,6 +259,47 @@ mod tests {
 
     fn copy(value: Value) -> Copy {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn an_access_card_names_the_person_first_and_speaks_the_hosts_words() {
+        let args = json!({
+            "Access: Browser": "none → read", "Also: Notes": "write → none", "Change": "adds a new person",
+            "Kept: Website": "write",
+            "Name": "none", "Name note": "chosen by them, not verified", "Person": "telegram:5", "Role": "guest",
+        });
+        let card = |tool: &str| {
+            card(
+                &format!("Approval request: {tool}"),
+                &[&format!("Args: {args}")],
+            )
+        };
+        assert_eq!(
+            view(&card("access.grant"), &Copy::default()).body,
+            "Name: none\nName note: chosen by them, not verified\nPerson: telegram:5\nChange: adds a new person\n\
+             Role: guest\nAccess: Browser: no access → read only\nAlso: Notes: read and write → no access\n\
+             Kept: Website: read and write"
+        );
+        let own = copy(
+            json!({"Access: {feature}": "{feature}", "Kept: {feature}": "유지: {feature}", "read and write": "읽고 쓰기", "no access": "없음", "read only": "보기", "adds a new person": "새로 등록", "guest": "손님"}),
+        );
+        assert!(own.validate().is_ok());
+        let body = view(&card("access.grant"), &own).body;
+        for line in [
+            "Name: none",
+            "Change: 새로 등록",
+            "Role: 손님",
+            "Browser: 없음 → 보기",
+            "유지: Website: 읽고 쓰기",
+        ] {
+            assert!(body.lines().any(|l| l == line), "{line}: {body}");
+        }
+        // Another tool's values are the model's own and stay as they are.
+        assert!(
+            view(&card("chat.post"), &own)
+                .body
+                .contains("Change: adds a new person")
+        );
     }
 
     #[test]

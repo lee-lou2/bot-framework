@@ -145,6 +145,10 @@ impl Scheduler {
             .lock()
             .map_or(None, |pass| pass.after.clone());
         let page = self.deps.user.due(after, limit as u32).await?;
+        // A schedule closes for good when its owner lost access, so decide with what the database holds now.
+        if !page.schedules.is_empty() {
+            let _ = self.deps.catalog.refresh().await;
+        }
         let mut tick = UserTick::default();
         // Process valid and unreadable rows in storage order so a locked broken row does not stall earlier rows.
         for row in in_page_order(&page) {

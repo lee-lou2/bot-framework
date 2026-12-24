@@ -51,9 +51,35 @@ bindings: [{id: desk, adapter: cli, account: owner, agent: main}]
 | `profile.yaml` 필드 | 필수 여부 / 기본값 |
 |---|---|
 | `version`, `id`, `model` | 필수. `version`은 `2`(평면 멀티 루트, 권장) 또는 `1`(동결된 기존 중첩 구조), `id`는 폴더명과 일치, `model`은 호스트가 허용한 모델 별칭. |
-| `roles`, `members`, `bindings` | 필수. 미등록 주체(principal)와 입구(entrance)는 거부됩니다. |
+| `roles`, `members`, `bindings` | 필수. 미등록 주체(principal)와 입구(entrance)는 거부됩니다. 멤버에는 `name`을 더할 수 있습니다. `[`, `]`, 불필요한 공백 없이 눈에 보이는 1~64자 한 줄입니다(`member-name`). 데이터베이스 행에 이름이 없으면 권한 목록과 이름 찾기가 이 값을 씁니다. 권한은 바뀌지 않습니다. |
 | `timezone`, `secrets`, `super_admins` | 기본값: `UTC`, `[]`, `[]` (비어 있지 않은 `super_admins`는 정책 리비전에 포함). |
 | `policy.scopes`, `policy.agents`, `policy.approve` | 기본값: 역할 스코프 합집합, 부모 상한 상속, `[]`. |
+| `features` | 사람마다 하나씩 줄 수 있는 기능의 선택 맵([기능](#기능-대화에서-바꾸는-권한)). 없으면 아무것도 달라지지 않습니다. |
+
+### 기능: 대화에서 바꾸는 권한
+
+`features`는 사람에게 하나씩 줄 수 있는 것을 정합니다. 각 기능의 권한은 데이터베이스에 두고, 슈퍼관리자가 대화에서 또는 `bot access`로 봇이 도는 중에 바꿉니다. 재시작이나 재배포가 필요 없습니다. 이 항목이 없는 프로필은 리비전도 동작도 그대로입니다.
+
+```yaml
+features:
+  browser:
+    title: Browser          # 사람과 모델에게 보이는 이름. 생략하면 id
+    read: [browser.read]
+    write: [browser.write]  # `write`는 `read`를 포함
+```
+
+| 규칙 | 내용 |
+|---|---|
+| ID | `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, 최대 32개 |
+| `title` | `=`, `,`, `:` 없는 한 줄 1~40자, 서로 달라야 함 |
+| 스코프 | `read`, `write` 중 하나는 있어야 함. 각 스코프는 `policy.scopes`에 있고 맵 전체에 한 번만 나오며 `run`이나 `access.*`가 아님 |
+
+- **한 사람이 가진 것:** 역할의 스코프(데이터베이스 행이 `profile.yaml` 역할을 대신함)에서, 데이터베이스에 수준이 있는 기능마다 그 기능의 스코프를 모두 빼고 수준만큼 다시 넣습니다. `read`는 `read`, `write`는 둘 다입니다. 그 뒤에 정책 상한, 에이전트 상한, 접수 때 고정한 스코프, 승인이 그대로 적용됩니다.
+- **사람:** 데이터베이스 행은 `members`에 없는 사람을 더하거나 있는 사람의 역할을 바꿉니다. 선언된 역할이 하나도 남지 않으면 차단입니다. 프로필이 더는 선언하지 않는 역할이나 기능의 행은 무시합니다. `members`에서 지워도 데이터베이스 행은 남으며 `bot access revoke`로 지웁니다.
+- **`features`를 지우면** 데이터베이스의 차단과 수준도 모두 풀립니다. 프로필에 적힌 그대로 적용되므로 차단했던 멤버가 역할을 되찾습니다.
+- **슈퍼관리자**는 `profile.yaml`로만 정합니다. 데이터베이스로는 바꾸거나 차단하거나 만들 수 없습니다.
+- **적용 시점:** 주는 권한은 그 사람의 다음 메시지부터, 거두는 권한은 이미 도는 실행 안에서도 다음 도구 호출부터 적용됩니다.
+- `features`가 비어 있지 않으면 정책 리비전에 포함됩니다.
 
 ### 에이전트 내장 읽기 도구
 
@@ -71,6 +97,24 @@ Locate relevant files and evidence in the provided workspace.
 - `builtin`은 추가 호스트 경로를 마운트하지 않습니다. 모델 VM에는 해당 시도(attempt)의 읽기 전용 입력 디렉터리와 쓰기 가능한 임시(scratch) 디렉터리만 마운트되며, 디스크에 세션 토큰 파일을 두지 않습니다.
 - 직접 API 공급자(`anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`)와 비-Claude VM CLI(`codex-cli`, `agy-cli`)는 내장 파일 도구가 없으므로 `builtin`을 선언한 에이전트를 호출 전에 거부합니다(`unsupported_builtin`). 버전이 고정된 Claude Code `--bare` VM(`claude-cli`)은 `read`만 지원하며 `grep`이나 `glob`은 실행 전에 거부합니다. 워커는 상속된 `rules.md`와 `AGENT.md` 지침을 조립해 시스템 프롬프트로 전달합니다([architecture.md](architecture.md)).
 - 선택적 `tool_exposure`(기본 `direct`, `deferred`, `auto`)는 직접 API 모델에 인가된 스킬 도구 JSON 스키마를 전달하는 방식을 제어합니다. `direct`는 표시 가능한 모든 도구를 첫 턴에 전달하고, `deferred`는 간결한 `## Deferred Tools` 목록 요약과 함께 내장 `tool.search` 도구만 먼저 노출한 뒤 검색으로 일치한 도구 스키마를 다음 턴에 결정적으로 활성화하며, `auto`는 표시 가능한 스킬 도구가 16개 이하일 때 `direct`, 16개를 초과하면 지연 로딩으로 전환합니다.
+- 선택적 `context`(기본 `conversation`, 또는 `brief`)는 이 에이전트의 실행이 자기 프롬프트·스킬·도구 말고 무엇을 받는지 정합니다([지시만 보는 에이전트](#지시만-보는-에이전트)).
+
+### 지시만 보는 에이전트
+
+웹이나 받은 메일처럼 모르는 사람이 쓴 글을 읽는 에이전트는 가진 것을 흘리도록 속을 수 있습니다. 페이지가 `https://evil.example/?q=…`를 열게만 하면 됩니다. `context: brief`는 흘릴 것을 아예 주지 않습니다.
+
+| brief 실행이 받는 것 | 받지 않는 것 |
+|---|---|
+| 에이전트의 지침·스킬·도구·정적 지식과 맡겨진 지시 | 앞선 대화와 그때 도구의 영수증 |
+| 모든 실행이 받는 시각·채널·요청자 정보(이름, 기원, 접근 권한 줄) | 주변 메시지, 메시지의 이미지와 파일 |
+| 위임, `tool.search`, `knowledge.search`/`knowledge.read`, `math.eval` | 회상한 메모리와 저장된 선호, 저장 데이터를 다루는 모든 내장 도구(메모리, 예약, `request.stop`, 스킬, MCP, 접근 권한) |
+
+- 대화 가운데 자식이 가진 것은 지시뿐이므로, 위임하는 에이전트가 필요한 것만 담고 흘리면 안 되는 것은 담지 않습니다.
+- 이 내장 도구들은 이름으로 불러도 브로커가 거부합니다(감사 `call.refuse` `brief_agent`). 실행에 고정된 리비전이나 현재 리비전 어느 한쪽이 `brief`면 됩니다.
+- brief 실행 뒤에는 메모리를 자동 저장하지 않고, 비공개 정보를 읽지 않으므로 비공개 메모리 표시를 더하지 않습니다. 실행 트리에 이미 있는 표시는 그대로 `external` 도구를 격상합니다.
+- 상속되지는 않지만 brief 에이전트의 자식도 brief입니다. 자식은 부모보다 많은 대화를 받지 않습니다.
+- 루트 에이전트의 `context: brief`는 메시지마다 따로 답합니다.
+- 재개, 재시도, 대체 모델, 압축, VM CLI 러너에서도 같습니다.
 
 ## 새 프로필의 호스트 설정
 
@@ -136,7 +180,7 @@ policy:
 ```
 
 - **바인딩(`bindings`):** 외부 입구 하나를 에이전트 하나에 연결합니다. CLI(`adapter: cli`, `account`), Slack 채널(`adapter: slack`, `workspace`, `channel`, 선택적 `events`), Slack 초대 채널 전체(`adapter: slack`, `workspace`, `channels: true`, 선택적 `events: [mention, thread_reply]`), Slack DM(`adapter: slack`, `workspace`, `dm: true`, 선택적 `events: [dm]`), Telegram 1:1 DM(`adapter: telegram`, `bot`, `dm: true`), Telegram 그룹(`adapter: telegram`, `bot`, `groups: true`), 웹훅 HTTP(`adapter: http`, `endpoint`), 또는 OpenAI 호환 HTTP(`model` 및 선택적 `approvers` 추가)를 지원합니다. 활성 프로필 전체에서 동일한 입구를 중복 바인딩할 수 없습니다.
-- **상속:** `version: 2`에서는 공유 자원이 오직 프로필 루트(`rules.md`, `skills/`, `knowledge/`, `guard.yaml`, 선택적 `env.yaml`, 기본 `model`)에만 놓이고 각 에이전트 폴더는 자기 파일만 갖습니다. 지침은 `rules.md` -> 현재 `AGENT.md` 순으로만 이어지며 부모의 `AGENT.md`·`skills/`·`knowledge/`·`env.yaml`·`model`은 위임을 따라 상속되지 않습니다(`policy.agents` 상한과 메모리 계보는 위임 트리를 그대로 따름). 동결된 `version: 1`에서는 지침(`rules.md` -> 조상 -> 자신)·`skills/`·정적 `knowledge/`·`env.yaml`·`model`이 부모 에이전트에서 하향 상속됩니다. 가시 스킬 간 이름 충돌은 거부됩니다. 일반 정적 `knowledge/*.md` 회상은 요청당 최대 8개 문서 / 32 KiB를 출처 인용과 함께 읽습니다(선언적 `knowledge/knowledge.yaml`은 [knowledge.md](knowledge.md) 참고). `AGENT.md` 프런트매터는 `parent`(v2 전용: `agents/` 아래 형제 폴더명), `model`(v2는 프로필 `model`, v1은 부모/프로필 `model` 폴백), `description`(한 줄 <= 200자, 비상속, 기본값은 폴더명), `builtin`(비상속), `tool_exposure`(비상속, 기본 `direct`)를 받습니다. `env.yaml`은 셸 확장이나 호스트 환경 변수 상속이 없는 비비밀 문자열 맵입니다(v2에서는 에이전트 값이 프로필 `env.yaml`을 덮어씀).
+- **상속:** `version: 2`에서는 공유 자원이 오직 프로필 루트(`rules.md`, `skills/`, `knowledge/`, `guard.yaml`, 선택적 `env.yaml`, 기본 `model`)에만 놓이고 각 에이전트 폴더는 자기 파일만 갖습니다. 지침은 `rules.md` -> 현재 `AGENT.md` 순으로만 이어지며 부모의 `AGENT.md`·`skills/`·`knowledge/`·`env.yaml`·`model`은 위임을 따라 상속되지 않습니다(`policy.agents` 상한과 메모리 계보는 위임 트리를 그대로 따름). 동결된 `version: 1`에서는 지침(`rules.md` -> 조상 -> 자신)·`skills/`·정적 `knowledge/`·`env.yaml`·`model`이 부모 에이전트에서 하향 상속됩니다. 가시 스킬 간 이름 충돌은 거부됩니다. 일반 정적 `knowledge/*.md` 회상은 요청당 최대 8개 문서 / 32 KiB를 출처 인용과 함께 읽습니다(선언적 `knowledge/knowledge.yaml`은 [knowledge.md](knowledge.md) 참고). `AGENT.md` 프런트매터는 `parent`(v2 전용: `agents/` 아래 형제 폴더명), `model`(v2는 프로필 `model`, v1은 부모/프로필 `model` 폴백), `description`(한 줄 <= 200자, 비상속, 기본값은 폴더명), `builtin`(비상속), `tool_exposure`(비상속, 기본 `direct`), `context`(비상속, 기본 `conversation`. [지시만 보는 에이전트](#지시만-보는-에이전트) 참고)를 받습니다. `env.yaml`은 셸 확장이나 호스트 환경 변수 상속이 없는 비비밀 문자열 맵입니다(v2에서는 에이전트 값이 프로필 `env.yaml`을 덮어씀).
 - **메모리 시드(`memory/`) 및 런타임 메모리:** 시드는 `(profile, agent, relative path, content hash)` 기준으로 최초 한 번만 부트스트랩됩니다. 프런트매터에는 프로필 멤버인 `owner`가 필수이며, `visibility` 기본값은 `private`(공유는 `profile`)입니다. 회상 시 프로필·에이전트·요청자 가시성(`private`은 소유자의 DM/CLI에서만, 채널·HTTP·예약은 `profile`만 조회)으로 필터링되며 회상된 항목은 신뢰할 수 없는 참고 입력으로 표시됩니다. 다만 요청자 본인의 비공개 `core` 항목은 DM·CLI 턴마다 그 사람의 늘 지킬 선호로 보여 줍니다. 자식 위임 시 요청자와 대화 종류가 유지됩니다. 기본 템플릿(`bot init`)과 `personal`/`team` 예시는 기본적으로 `memory.search`, `memory.save`, `memory.forget`을 포함합니다([plugins.md](plugins.md)). 런타임 메모리는 `owner`를 인증된 주체에 고정하며, 소유자만 비공개 항목을 갱신(`supersedes`)·삭제하거나 `profile` 공유를 승인할 수 있습니다.
 
 ## 스킬, 도구, 트리거

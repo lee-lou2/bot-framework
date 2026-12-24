@@ -11,6 +11,7 @@
 //! Other crates access `Store` solely through `bot_core::port` traits (`ports.rs`).
 
 mod accept;
+mod access;
 mod activation_guard;
 mod active;
 mod admin;
@@ -46,6 +47,7 @@ mod memory_search;
 mod memory_terms;
 mod outbox;
 mod pass;
+mod pictures;
 mod ports;
 mod private;
 mod profile_bundles;

@@ -40,12 +40,19 @@ pub fn to_core(built: Built, revision: Revision, policy_revision: Revision) -> S
             })
             .collect(),
         roles: parts.roles,
+        member_names: parts
+            .members
+            .iter()
+            .filter_map(|(id, m)| Some((id.clone(), m.name.clone()?)))
+            .collect(),
         members: parts
             .members
             .into_iter()
             .map(|(id, m)| (id, m.roles))
             .collect(),
         super_admins: parts.super_admins,
+        features: parts.features,
+        levels: Default::default(),
         policy: parts.policy,
         secrets: parts
             .secrets
@@ -62,6 +69,7 @@ fn agent(a: &model::Agent) -> Agent {
         description: a.description.clone(),
         builtin: a.builtin.clone(),
         tool_exposure: a.tool_exposure,
+        context: a.context,
         parent: a.parent.clone(),
         model: a.model.clone(),
         instructions: a.parts.join("\n\n"),

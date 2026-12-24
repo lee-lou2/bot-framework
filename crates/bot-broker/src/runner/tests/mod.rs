@@ -5,6 +5,7 @@ mod effect_secret;
 mod env;
 mod limits;
 mod network;
+mod pictures;
 mod pin;
 mod remote;
 mod secrets;

@@ -232,7 +232,7 @@ async fn a_receipt_is_only_what_the_slack_response_confirms() {
     rig.deliverer.tick().await.unwrap();
     assert_eq!(settled(&rig), ["confirmed:C1:FAAA1"]);
 
-    // Malformed upload slot responses reject before uploading or publishing.
+    // Malformed upload slot responses upload and publish nothing: the text goes on its own.
     for slot in [
         json!({"ok": true, "upload_url": "@URL@"}),
         json!({"ok": true, "upload_url": "@URL@", "file_id": 7}),
@@ -250,12 +250,8 @@ async fn a_receipt_is_only_what_the_slack_response_confirms() {
             .script("files.getUploadURLExternal", Scripted::Json(slot.clone()));
         to_channel(&rig, 1, one_attachment());
         rig.deliverer.tick().await.unwrap();
-        assert_eq!(settled(&rig), ["rejected"], "{slot}");
+        assert_text_alone(&rig, &slot.to_string());
         assert!(rig.slack.uploads().is_empty(), "{slot}");
-        assert!(
-            rig.slack.calls("files.completeUploadExternal").is_empty(),
-            "{slot}"
-        );
     }
     let rig = fresh().await;
     rig.slack.script(
@@ -268,20 +264,34 @@ async fn a_receipt_is_only_what_the_slack_response_confirms() {
     );
     to_channel(&rig, 1, one_attachment());
     rig.deliverer.tick().await.unwrap();
-    assert_eq!(settled(&rig), ["held"]);
-    assert!(rig.slack.calls("files.completeUploadExternal").is_empty());
+    assert_text_alone(&rig, "502");
 
-    // Empty or duplicate upload file IDs reject before completion.
+    // Empty or duplicate upload file IDs never reach the completion.
     for ids in [vec![""], vec!["FAAA1", "FAAA1"]] {
         let rig = uploading(&ids).await;
         to_channel(&rig, 1, two_attachments());
         rig.deliverer.tick().await.unwrap();
-        assert_eq!(settled(&rig), ["rejected"], "{ids:?}");
-        assert!(
-            rig.slack.calls("files.completeUploadExternal").is_empty(),
-            "{ids:?}"
-        );
+        assert_text_alone(&rig, &format!("{ids:?}"));
     }
+}
+
+/// The reply was posted as text with a line about the missing file, and nothing was published as a file.
+fn assert_text_alone(rig: &Rig, case: &str) {
+    assert!(
+        settled(rig)[0].starts_with("confirmed:C1:"),
+        "{case}: {:?}",
+        settled(rig)
+    );
+    let posts = posts(rig);
+    assert_eq!(posts.len(), 1, "{case}");
+    assert_eq!(
+        posts[0].body["blocks"][0]["text"], "report\n\nA file could not be attached to this reply.",
+        "{case}"
+    );
+    assert!(
+        rig.slack.calls("files.completeUploadExternal").is_empty(),
+        "{case}"
+    );
 }
 
 fn one_attachment() -> Value {

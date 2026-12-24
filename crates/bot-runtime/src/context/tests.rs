@@ -79,6 +79,7 @@ fn agent(parent: Option<&str>, instructions: &str) -> Agent {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        context: Default::default(),
         guard_yaml: None,
     }
 }
@@ -110,6 +111,9 @@ fn snapshot() -> Snapshot {
         bindings: BTreeMap::new(),
         roles: BTreeMap::new(),
         members: BTreeMap::new(),
+        features: Default::default(),
+        levels: Default::default(),
+        member_names: Default::default(),
         super_admins: BTreeSet::new(),
         policy: Policy {
             scopes: scopes(&["run", "calendar.read", "calendar.delete"]),
@@ -184,6 +188,7 @@ fn build<'a>(
 
 const FULL: [&str; 3] = ["run", "calendar.read", "calendar.delete"];
 
+mod brief;
 mod builtin;
 mod chat;
 mod history;

@@ -20,12 +20,25 @@ use tokio::{
 };
 
 pub enum Turn {
+    /// Says it arrived, then answers with `then` once released, so a test can act in the middle of a run.
+    Held {
+        arrived: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+        then: Box<Turn>,
+    },
     /// Invokes the first advertised tool alias starting with `prefix`.
     CallTool {
         prefix: String,
         args: Value,
     },
+    /// Answers 503, as a model service that is briefly down would.
+    Down,
     Reply(String),
+    /// Replies only after `delay`, as a slow model would.
+    Slow {
+        delay: Duration,
+        reply: String,
+    },
 }
 
 pub struct RecordedRequest {
@@ -80,6 +93,11 @@ impl FakeLlm {
 
     pub fn push(&self, turns: impl IntoIterator<Item = Turn>) {
         self.script.lock().unwrap().extend(turns);
+    }
+
+    /// How many requests the model has received and not yet taken.
+    pub fn seen_count(&self) -> usize {
+        self.seen.lock().unwrap().len()
     }
 
     pub fn take_seen(&self) -> Vec<RecordedRequest> {
@@ -152,7 +170,31 @@ async fn handle_llm(
         .unwrap()
         .pop_front()
         .unwrap_or_else(|| Turn::Reply("done".into()));
+    let turn = match turn {
+        Turn::Held {
+            arrived,
+            release,
+            then,
+        } => {
+            arrived.notify_one();
+            release.notified().await;
+            *then
+        }
+        Turn::Slow { delay, reply } => {
+            tokio::time::sleep(delay).await;
+            Turn::Reply(reply)
+        }
+        other => other,
+    };
+    if matches!(turn, Turn::Down) {
+        let reply =
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        stream.write_all(reply.as_bytes()).await?;
+        return stream.flush().await;
+    }
     let response = match turn {
+        Turn::Down => unreachable!("answered above"),
+        Turn::Held { .. } => unreachable!("released above"),
         Turn::CallTool { prefix, args } => {
             let alias = tool_names
                 .iter()
@@ -184,6 +226,7 @@ async fn handle_llm(
                 "usage": {"prompt_tokens": 10, "completion_tokens": 5}
             })
         }
+        Turn::Slow { .. } => unreachable!("turned into a reply above"),
         Turn::Reply(content) => json!({
             "id": format!("chatcmpl-{seq}"),
             "object": "chat.completion",

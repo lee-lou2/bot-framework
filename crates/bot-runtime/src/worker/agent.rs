@@ -150,10 +150,12 @@ impl Worker {
                 }
             }
         }
+        // Nothing of the conversation is read for a brief agent, so nothing of it can reach the model or taint the run.
+        let brief = snapshot.is_brief(&ctx.agent);
         let query = context::query_text(ctx);
         // Untrusted API chat roots carry the full caller-supplied conversation; never mix server history.
         let history_fut = async {
-            if context::is_chat(ctx) {
+            if brief || context::is_chat(ctx) {
                 Ok(Vec::new())
             } else {
                 self.deps
@@ -164,8 +166,20 @@ impl Worker {
         };
         let (history_res, memory_res, preferences_res) = tokio::join!(
             history_fut,
-            self.recall_memory(attempt, query.clone()),
-            self.deps.memory.preferences(attempt.clone())
+            async {
+                if brief {
+                    Ok(Vec::new())
+                } else {
+                    self.recall_memory(attempt, query.clone()).await
+                }
+            },
+            async {
+                if brief {
+                    Ok(Vec::new())
+                } else {
+                    self.deps.memory.preferences(attempt.clone()).await
+                }
+            }
         );
         let mut history = match history_res {
             Ok(turns) => turns,
@@ -255,7 +269,8 @@ impl Worker {
                 envelope_nonce.as_deref(),
             )
             .await;
-        if matches!(flow, Flow::Done(..)) {
+        // A brief agent's request may carry hostile text, so nothing of it is ever saved to memory.
+        if !brief && matches!(flow, Flow::Done(..)) {
             // Preferences too, so a restated one supersedes instead of piling up.
             let mut known = memory;
             known.extend(

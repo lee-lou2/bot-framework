@@ -48,6 +48,11 @@
             "type": "string",
             "minLength": 1
           },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
           "roles": {
             "type": "array",
             "items": {
@@ -87,6 +92,42 @@
         "minLength": 1
       },
       "uniqueItems": true
+    },
+    "features": {
+      "type": "object",
+      "maxProperties": 32,
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "read": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "write": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+        "maxLength": 63
+      }
     },
     "policy": {
       "type": "object",

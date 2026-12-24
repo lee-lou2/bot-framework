@@ -43,6 +43,7 @@ fn agent(parent: Option<&str>, skills: bool) -> Agent {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        context: Default::default(),
         guard_yaml: None,
     };
     if skills {
@@ -84,6 +85,9 @@ pub(super) fn snapshot() -> Snapshot {
             PrincipalId("local:owner".into()),
             BTreeSet::from(["owner".to_owned()]),
         )]),
+        features: Default::default(),
+        levels: Default::default(),
+        member_names: Default::default(),
         super_admins: BTreeSet::new(),
         policy: Policy {
             scopes: scopes(&["run", "calendar.read", "calendar.delete"]),

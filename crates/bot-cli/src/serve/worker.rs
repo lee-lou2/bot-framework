@@ -1,5 +1,6 @@
 //! Worker role wiring: active-revision guards, in-process broker, tool sandbox, model runners, and graceful quiesce.
 
+use super::access::AccessCatalog;
 #[cfg(any(test, feature = "testing"))]
 use super::claude::ClaudeParts;
 use super::{
@@ -51,6 +52,7 @@ pub struct Deps {
     pub host: Arc<HostFile>,
     pub settings: Settings,
     pub registry: Arc<Registry>,
+    pub catalog: Arc<AccessCatalog>,
     pub store: Arc<Store>,
     pub raw_store: Arc<Store>,
     pub live_revision: Arc<RwLock<Revision>>,
@@ -174,6 +176,7 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
         host: &deps.host,
         settings: &deps.settings,
         registry: deps.registry.clone(),
+        catalog: deps.catalog.clone(),
         store: deps.store.clone(),
         raw_store: deps.raw_store.clone(),
         live_revision: deps.live_revision.clone(),
@@ -214,6 +217,7 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
                 claude::Input {
                     host: &deps.host,
                     registry: deps.registry.clone(),
+                    catalog: deps.catalog.clone(),
                     store: deps.store.clone(),
                     auth: auth.clone(),
                     broker: broker.clone(),
@@ -269,7 +273,7 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
             delegation: deps.store.clone() as Arc<dyn DelegationStore>,
             broker,
             ledger: deps.store.clone() as Arc<dyn CallLedger>,
-            catalog: deps.registry.clone() as Arc<dyn ProfileCatalog>,
+            catalog: deps.catalog.clone() as Arc<dyn ProfileCatalog>,
             models: Arc::new(models),
             relays,
             tracer: deps.observe.tracer(),

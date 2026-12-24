@@ -63,6 +63,7 @@ impl BrokerService {
         allow: bool,
     ) -> Result<(), Error> {
         let ledger = &self.parts.ledger;
+        let _ = self.parts.catalog.refresh().await;
         let stored = ledger.approval(nonce.clone()).await?;
         let approval = &stored.approval;
         // Only the designated human approver may decide; models and service principals never can.
@@ -226,6 +227,27 @@ impl BrokerService {
             let class = classify(&spec, &current.policy.approve, ctx.private_memory_read);
             let approver = approver_for(ctx, &current);
             (current, Revision(SCHEDULE_REVISION.into()), class, approver)
+        } else if let Some(spec) = bot_core::builtin::access_tool(&approval.tool.0) {
+            let catalog = &self.parts.catalog;
+            let profile = &approval.attempt.profile;
+            let current = catalog.current(profile).ok_or(Error::Denied)?;
+            let pinned = catalog
+                .lookup(profile, &ctx.work.revision)
+                .ok_or(Error::Missing)?;
+            if !current.is_super_admin(&ctx.principal) || !pinned.is_super_admin(&ctx.principal) {
+                return Err(Error::Denied);
+            }
+            let decl = spec.declaration();
+            authorize(&decl.scopes, ctx, &current, &pinned).map_err(|_| Error::Denied)?;
+            let class = classify(&decl, &current.policy.approve, ctx.private_memory_read);
+            let Some(revision) = self
+                .access_revision(profile, &approval.tool, &stored.card)
+                .await?
+            else {
+                return Ok(Check::Changed);
+            };
+            let approver = approver_for(ctx, &current);
+            (current, revision, class, approver)
         } else if let Some(spec) = bot_core::builtin::manage_tool(&approval.tool.0) {
             let catalog = &self.parts.catalog;
             let profile = &approval.attempt.profile;

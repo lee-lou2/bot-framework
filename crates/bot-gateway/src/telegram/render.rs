@@ -8,7 +8,7 @@ pub const MAX_UTF16_UNITS: usize = 3800;
 /// Telegram `callback_data` maximum length in UTF-8 bytes.
 pub const MAX_CALLBACK_BYTES: usize = 64;
 /// Telegram `sendDocument` / `sendPhoto` caption limit (conservative margin under 1024 UTF-16 units).
-pub const MAX_CAPTION_UTF16: usize = 950;
+pub const MAX_CAPTION_UTF16: usize = bot_core::pictures::MAX_CAPTION_UTF16;
 
 const APPROVE_PREFIX: &str = "bot:a:";
 const DENY_PREFIX: &str = "bot:d:";

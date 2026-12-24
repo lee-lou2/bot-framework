@@ -270,7 +270,13 @@ impl Store {
                     return Err(Error::Denied.into());
                 }
                 let activation = current_set.ok_or(Error::Stale)?;
-                let draft = DeliveryDraft {
+                // Pictures cannot be shown on the approval card, so they stay behind and the reply says so.
+                let held = if crate::pictures::withheld(&result) {
+                    0
+                } else {
+                    crate::pictures::count_of_tree(&mut tx, &run.profile, &run.id).await?
+                };
+                let mut draft = DeliveryDraft {
                     activation: Revision(activation.clone()),
                     target: DeliveryTarget {
                         binding: BindingId(row.get("dest_binding")),
@@ -282,6 +288,14 @@ impl Store {
                     },
                     answers: done.answers,
                 };
+                if held > 0 {
+                    let noted = crate::pictures::note_answers(&draft.answers, held);
+                    let plain = std::mem::replace(&mut draft.answers, noted);
+                    // Never turn a draft that fits the approval card into one that does not.
+                    if draft.sha256().is_err() {
+                        draft.answers = plain;
+                    }
+                }
                 let hash = draft.sha256()?;
                 sqlx::query(
                     "update bot_deliveries set state = 'drafted', activation = $3, result = $4, answers = $5, sha256 = $6,

@@ -46,6 +46,7 @@ fn snapshot_with_timeout(timeout_secs: Option<u32>) -> Snapshot {
         memory_seeds: vec![],
         triggers: vec![],
         tool_exposure: Default::default(),
+        context: Default::default(),
         guard_yaml: None,
     };
     Snapshot {
@@ -58,6 +59,9 @@ fn snapshot_with_timeout(timeout_secs: Option<u32>) -> Snapshot {
         bindings: BTreeMap::new(),
         roles: BTreeMap::new(),
         members: BTreeMap::new(),
+        features: Default::default(),
+        levels: Default::default(),
+        member_names: Default::default(),
         super_admins: BTreeSet::new(),
         policy: Policy {
             scopes: BTreeSet::from(["run".to_owned(), "slow.read".to_owned()]),

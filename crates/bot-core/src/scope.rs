@@ -1,6 +1,7 @@
 //! Scope authorization: requester scopes ∩ agent ceiling ∩ profile ceiling must cover every required tool scope.
 
 use crate::{
+    access,
     id::*,
     profile::{Scopes, Snapshot},
     state::RunContext,
@@ -27,17 +28,19 @@ impl Denial {
     }
 }
 
-/// Union of scopes from the principal's current roles, or `None` if not a member.
+/// Union of scopes from the principal's current roles, with any feature levels of theirs applied, or `None` if not a member.
 pub fn role_scopes(snapshot: &Snapshot, principal: &PrincipalId) -> Option<Scopes> {
     let roles = snapshot.members.get(principal)?;
-    Some(
-        roles
-            .iter()
-            .filter_map(|role| snapshot.roles.get(role))
-            .flatten()
-            .cloned()
-            .collect(),
-    )
+    let mut scopes: Scopes = roles
+        .iter()
+        .filter_map(|role| snapshot.roles.get(role))
+        .flatten()
+        .cloned()
+        .collect();
+    if let Some(levels) = snapshot.levels.get(principal) {
+        access::apply_levels(&mut scopes, &snapshot.features, levels);
+    }
+    Some(scopes)
 }
 
 /// Intersects policy ceilings along all ancestor segments of `agent` (inclusive); a child cannot exceed its parent.
@@ -169,6 +172,7 @@ mod tests {
             memory_seeds: Vec::new(),
             triggers: Vec::new(),
             tool_exposure: Default::default(),
+            context: Default::default(),
             guard_yaml: None,
         }
     }
@@ -190,6 +194,9 @@ mod tests {
                     bindings: BTreeMap::new(),
                     roles: BTreeMap::new(),
                     members: BTreeMap::new(),
+                    features: BTreeMap::new(),
+                    levels: BTreeMap::new(),
+                    member_names: Default::default(),
                     super_admins: BTreeSet::new(),
                     policy: Policy {
                         scopes: BTreeSet::new(),

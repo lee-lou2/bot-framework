@@ -51,9 +51,35 @@ Summarize the user's tasks for today concisely in English.
 | `profile.yaml` field | Requirement / default |
 |---|---|
 | `version`, `id`, `model` | Required. `version` is `2` (flat multi-root, recommended) or `1` (frozen legacy nested); `id` matches folder name; `model` is a host-allowed model alias. |
-| `roles`, `members`, `bindings` | Required. Unregistered principals and entrances are rejected. |
+| `roles`, `members`, `bindings` | Required. Unregistered principals and entrances are rejected. A member may add `name`, one line of 1 to 64 visible characters without `[`, `]` or extra spaces (`member-name`): access listings and name lookup use it unless a database row names the person. It changes no permission. |
 | `timezone`, `secrets`, `super_admins` | Defaults: `UTC`, `[]`, `[]` (non-empty `super_admins` folds into the policy revision). |
 | `policy.scopes`, `policy.agents`, `policy.approve` | Defaults: union of role scopes, inherited parent cap, `[]`. |
+| `features` | Optional map of what people can be given one by one ([Features](#features-access-changed-from-chat)). Without it nothing changes. |
+
+### Features: Access Changed from Chat
+
+`features` names what a person can be given one by one. Their access to each is then kept in the database and changed while the bot runs, by a super admin in chat or with `bot access`, without a restart or redeploy. A profile without it keeps the same revisions and behaves as before.
+
+```yaml
+features:
+  browser:
+    title: Browser          # shown to people and to the model; defaults to the id
+    read: [browser.read]
+    write: [browser.write]  # `write` includes `read`
+```
+
+| Rule | Detail |
+|---|---|
+| IDs | `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, at most 32 features |
+| `title` | 1 to 40 characters on one line without `=`, `,`, or `:`; unique |
+| Scopes | at least one of `read` and `write`; each scope is in `policy.scopes`, appears once in the whole map, and is neither `run` nor `access.*` |
+
+- **What a person holds:** the scopes of their roles (a database row replaces the roles in `profile.yaml`), then, for every feature with a level in the database, all of that feature's scopes are removed and those of the level added: `read` gives `read`, `write` gives both. The policy ceiling, agent ceilings, scopes pinned at intake, and approvals apply afterwards.
+- **People:** a database row adds someone who is not in `members` or replaces the roles of someone who is; no declared role left means blocked. Rows for roles or features the profile no longer declares are ignored. Removing someone from `members` does not remove their database row; `bot access revoke` does.
+- **Removing `features`** also lifts every database block and level: the profile then applies as written, so a blocked member gets their roles back.
+- **Super admins** are set only in `profile.yaml`: the database cannot change, block, or create them.
+- **Timing:** a grant applies from the person's next message, a revoke from their next tool call, also inside a run that is already going.
+- Non-empty `features` folds into the policy revision.
 
 ### Agent Built-In Read Tools
 
@@ -71,6 +97,24 @@ Locate relevant files and evidence in the provided workspace.
 - `builtin` never mounts extra host paths; model VMs mount only the attempt's read-only input directory and writable scratch directory, with no session token file on disk.
 - Direct API providers (`anthropic-api`, `openai-api`, `openai-responses`, `gemini-api`) and non-Claude VM CLIs (`codex-cli`, `agy-cli`) have no built-in file tools and reject agents declaring `builtin` pre-call (`unsupported_builtin`). Pinned Claude Code `--bare` VMs (`claude-cli`) support `read` only and reject `grep` or `glob` before launch. The worker assembles inherited `rules.md` and `AGENT.md` instructions as the system prompt ([architecture.md](architecture.md)).
 - Optional `tool_exposure` (`direct` default, `deferred`, or `auto`) controls how authorized skill tool JSON schemas are sent to direct API models. `direct` sends every visible tool upfront; `deferred` exposes only the built-in `tool.search` tool upfront alongside a compact `## Deferred Tools` catalog summary and activates matched tool schemas deterministically on subsequent turns; `auto` stays direct up to 16 visible skill tools and defers above 16.
+- Optional `context` (`conversation` default, or `brief`) decides what a run of this agent is given besides its own prompt, skills and tools ([Brief Agents](#brief-agents)).
+
+### Brief Agents
+
+An agent that reads what strangers write (the web, incoming mail) can be talked into leaking what it holds: a page only has to make it open `https://evil.example/?q=…`. `context: brief` gives it nothing to leak.
+
+| A brief run gets | It does not get |
+|---|---|
+| The agent's instructions, skills, tools and static knowledge, and the instruction it was given | Earlier turns and the receipts of their tools |
+| The time, channel and requester facts every run has (name, origin, access line) | Surrounding messages, and the images and files of the message |
+| Delegation, `tool.search`, `knowledge.search`/`knowledge.read`, `math.eval` | Recalled memories and saved preferences, and every built-in over stored data (memory, schedules, `request.stop`, skills, MCP, access) |
+
+- The instruction is all it holds of the conversation, so the delegating agent writes into it what the child needs and nothing it may not leak.
+- The broker refuses those built-ins when called by name too (audit `call.refuse` `brief_agent`), whether the run's revision or the current one says `brief`.
+- Nothing is captured to memory after a brief run, and since it reads nothing private it adds no private-memory taint; a taint the run tree already has still escalates external tools.
+- The setting is not inherited, but a child of a brief agent is brief as well, so no child is given more of the conversation than its parent.
+- A root agent with `context: brief` answers each message on its own.
+- The same holds on resume, retry, a fallback model and compaction, and for VM CLI runners.
 
 ## Host Configuration for a New Profile
 
@@ -136,7 +180,7 @@ policy:
 ```
 
 - **Bindings:** Map an external entrance to one agent: CLI (`adapter: cli`, `account`), Slack channel (`adapter: slack`, `workspace`, `channel`, optional `events`), Slack all invited channels (`adapter: slack`, `workspace`, `channels: true`, optional `events: [mention, thread_reply]`), Slack DM (`adapter: slack`, `workspace`, `dm: true`, optional `events: [dm]`), Telegram 1:1 DM (`adapter: telegram`, `bot`, `dm: true`), Telegram groups (`adapter: telegram`, `bot`, `groups: true`), webhook HTTP (`adapter: http`, `endpoint`), or OpenAI-compatible HTTP (adds `model` and optional `approvers`). No entrance may be bound twice across active profiles.
-- **Inheritance:** In `version: 2`, shared resources live strictly at the profile root (`rules.md`, `skills/`, `knowledge/`, `guard.yaml`, optional `env.yaml`, and default `model`), while each agent directory holds only its own overrides—instructions concatenate `rules.md` -> current `AGENT.md`, and parent `AGENT.md`, `skills/`, `knowledge/`, `env.yaml`, and `model` are never inherited across delegation (`policy.agents` ceilings and memory lineage still follow the delegation tree). In frozen `version: 1`, instructions (`rules.md` -> ancestors -> self), `skills/`, legacy `knowledge/`, `env.yaml`, and `model` inherit top-down from parent agents. Skill name collisions among visible skills are rejected. Plain static `knowledge/*.md` recall reads up to 8 documents / 32 KiB per request with source citations (see [knowledge.md](knowledge.md) for declarative `knowledge/knowledge.yaml`). `AGENT.md` front matter accepts `parent` (v2 only: sibling folder name under `agents/`), `model` (falls back to profile `model` in v2, or parent/profile in v1), `description` (single line <= 200 chars, non-inherited, defaults to folder name), `builtin` (non-inherited), and `tool_exposure` (non-inherited, defaults to `direct`). `env.yaml` is a non-secret string map with no shell expansion or host env inheritance (agent values override profile `env.yaml` in v2).
+- **Inheritance:** In `version: 2`, shared resources live strictly at the profile root (`rules.md`, `skills/`, `knowledge/`, `guard.yaml`, optional `env.yaml`, and default `model`), while each agent directory holds only its own overrides—instructions concatenate `rules.md` -> current `AGENT.md`, and parent `AGENT.md`, `skills/`, `knowledge/`, `env.yaml`, and `model` are never inherited across delegation (`policy.agents` ceilings and memory lineage still follow the delegation tree). In frozen `version: 1`, instructions (`rules.md` -> ancestors -> self), `skills/`, legacy `knowledge/`, `env.yaml`, and `model` inherit top-down from parent agents. Skill name collisions among visible skills are rejected. Plain static `knowledge/*.md` recall reads up to 8 documents / 32 KiB per request with source citations (see [knowledge.md](knowledge.md) for declarative `knowledge/knowledge.yaml`). `AGENT.md` front matter accepts `parent` (v2 only: sibling folder name under `agents/`), `model` (falls back to profile `model` in v2, or parent/profile in v1), `description` (single line <= 200 chars, non-inherited, defaults to folder name), `builtin` (non-inherited), `tool_exposure` (non-inherited, defaults to `direct`), and `context` (non-inherited, defaults to `conversation`; see [Brief Agents](#brief-agents)). `env.yaml` is a non-secret string map with no shell expansion or host env inheritance (agent values override profile `env.yaml` in v2).
 - **Memory seeds (`memory/`) & runtime memory:** Seeds bootstrap once per `(profile, agent, relative path, content hash)`. Front matter requires `owner` (a profile member); `visibility` defaults to `private` (`profile` for shared). Recall filters by profile, agent, and requester visibility (`private` only in the owner's DM/CLI; channels, HTTP, and schedules see `profile` only) and marks recalled entries as untrusted reference input, except the requester's own private `core` entries, which a DM or CLI turn always shows as their standing preferences. Child delegation preserves requester and conversation kind. Starter templates (`bot init`) and the `personal`/`team` examples include `memory.search`, `memory.save`, and `memory.forget` by default ([plugins.md](plugins.md)). Runtime memories pin `owner` to the authenticated principal; only the owner may supersede/delete private entries or approve sharing to `profile`.
 
 ## Skills, Tools, and Triggers

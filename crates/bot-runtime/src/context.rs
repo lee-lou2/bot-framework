@@ -1,8 +1,9 @@
 //! Pure model-context assembly from a profile snapshot, history, and visible memory.
 //!
 //! Security boundaries: recalled memory is placed only in an untrusted user reference block
-//! (`memory.rs`), visible tools are advisory (the broker re-authorizes every call), and
-//! authenticated API root runs wrap the entire caller history as untrusted data (`chat.rs`).
+//! (`memory.rs`), visible tools are advisory (the broker re-authorizes every call),
+//! authenticated API root runs wrap the entire caller history as untrusted data (`chat.rs`), and a
+//! brief agent (`Snapshot::is_brief`) is given its request or instruction and nothing of the conversation.
 
 use crate::model::{
     Exchange, Limits, Message, ModelRequest, RelayChannel, Role, Session, ToolKind, ToolSpec,
@@ -340,6 +341,8 @@ pub fn assemble_with_knowledge(
         .agents
         .get(&run.agent)
         .ok_or_else(|| ContextError::UnknownAgent(run.agent.clone()))?;
+    // Whatever the caller passes, a brief agent holds only the request or instruction: it may read hostile text.
+    let brief = snapshot.is_brief(&run.agent);
     // Authenticated API root runs treat the caller's entire conversation as untrusted data,
     // including `instruction` (which mirrors the last user turn).
     let chat = if chat::is_chat(run) {
@@ -354,6 +357,8 @@ pub fn assemble_with_knowledge(
         Some(body) => chat::question(body)?.content.clone(),
         None => current_input(&run.work)?,
     };
+    // A brief agent answers the caller's last turn alone.
+    let chat = chat.filter(|_| !brief);
 
     let effective = effective_scopes(snapshot, agent, run);
     let super_admin = snapshot.is_super_admin(&run.principal);
@@ -377,13 +382,15 @@ pub fn assemble_with_knowledge(
         )
     };
     tools.extend(
-        bot_core::builtin::model_tools_for(&effective, super_admin).map(|spec| ToolSpec {
-            id: ToolId(spec.id.into()),
-            kind: ToolKind::Skill,
-            class: spec.class,
-            description: spec.description.into(),
-            input: JsonPayload(spec.schema.into()),
-        }),
+        bot_core::builtin::model_tools_for(&effective, super_admin)
+            .filter(|spec| !brief || !bot_core::builtin::closed_to_brief(spec.id))
+            .map(|spec| ToolSpec {
+                id: ToolId(spec.id.into()),
+                kind: ToolKind::Skill,
+                class: spec.class,
+                description: spec.description.into(),
+                input: JsonPayload(spec.schema.into()),
+            }),
     );
     let children: Vec<(AgentId, String)> = snapshot
         .agents
@@ -446,11 +453,16 @@ pub fn assemble_with_knowledge(
             lines.join("\n")
         ));
     }
-    if effective.contains(bot_core::builtin::MEMORY_SAVE_TOOL) {
+    if !brief && effective.contains(bot_core::builtin::MEMORY_SAVE_TOOL) {
         sections.push(memory::TOOL_GUIDANCE.to_owned());
     }
+    let (recalled, standing): (&[MemoryHit], &[MemoryHit]) = if brief {
+        (&[], &[])
+    } else {
+        (input.memory, input.preferences)
+    };
     let saved = |at| saved_date(at, input.now, &snapshot.timezone);
-    let preferences = memory::preferences(input.preferences, &saved);
+    let preferences = memory::preferences(standing, &saved);
     if preferences.is_some() {
         sections.push(memory::PREFERENCES_NOTICE.to_owned());
     }
@@ -483,18 +495,19 @@ pub fn assemble_with_knowledge(
         clock(input.now, &snapshot.timezone)
     ));
     // API root runs ignore server history; each request is closed over the caller's turns.
-    let turns = if chat.is_some() {
+    let turns = if brief || chat.is_some() {
         &[][..]
     } else {
         input.history
     };
-    let past = history::recent(turns, input.history_cut, input.now, &snapshot.timezone);
+    let cut = input.history_cut && !brief;
+    let past = history::recent(turns, cut, input.now, &snapshot.timezone);
     sections.extend(past.notice());
     // Keep recalled memory, chat messages, and tool results out of system instructions; place bodies in untrusted user blocks below.
     let references = [
-        memory::reference(input.memory, input.preferences, &saved),
+        memory::reference(recalled, standing, &saved),
         actions::reference(turns, input.now, &snapshot.timezone),
-        surroundings::reference(snapshot, run, turns, input.now),
+        surroundings::reference(snapshot, run, turns, input.now).filter(|_| !brief),
     ];
     if references.iter().any(Option::is_some) {
         sections.push(memory::SYSTEM_NOTICE.to_owned());
@@ -512,11 +525,16 @@ pub fn assemble_with_knowledge(
         }
         None => {
             let mut conversation = past.messages;
+            let images = if brief {
+                Vec::new()
+            } else {
+                input::webhook_images(&run.work.input)
+            };
             conversation.push(Message {
                 role: Role::User,
                 speaker: Some(run.principal.clone()),
                 text: question,
-                images: input::webhook_images(&run.work.input),
+                images,
             });
             conversation
         }

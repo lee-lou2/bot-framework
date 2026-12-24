@@ -2,6 +2,7 @@
 // Two-phase startup (`prepare` then `open`) ensures listener/credential/Slack validation failures leave
 // the published active revision untouched. A set that already ran starts even when Slack or Telegram does not answer:
 // that service joins once it does, and the others are not held back.
+use super::access::AccessCatalog;
 use super::{runner, watched::Watched};
 use crate::{
     host::HostFile,
@@ -17,6 +18,7 @@ use bot_broker::{
     sys::SystemClock,
 };
 use bot_core::{
+    access::AccessStore,
     active::ActiveCheck,
     api::ApiRuns,
     cards::CardOutbox,
@@ -45,6 +47,7 @@ pub struct Deps {
     pub settings: Settings,
     pub host: Arc<HostFile>,
     pub registry: Arc<Registry>,
+    pub catalog: Arc<AccessCatalog>,
     pub store: Arc<Store>,
     /// Redaction-watched secret store (`Observe.secrets`); raw stores must never be passed to roles.
     pub secrets: Arc<Watched>,
@@ -102,7 +105,7 @@ async fn private_intake(deps: &Deps) -> Result<Arc<dyn PrivateIntake>, String> {
     .await?;
     let gate = PrivateGate::new(
         PrivateParts {
-            catalog: deps.registry.clone() as Arc<dyn ProfileCatalog>,
+            catalog: deps.catalog.clone() as Arc<dyn ProfileCatalog>,
             ledger: deps.store.clone() as Arc<dyn PrivateLedger>,
             secrets: deps.secrets.clone(),
             sealer: Arc::new(JcsSealer::new(Arc::new(SchemaValidator::new()))),
@@ -189,14 +192,15 @@ pub async fn prepare(deps: &Deps) -> Result<Prepared, String> {
     let private = private_intake(deps).await?;
     let ingress = Arc::new(
         Ingress::new(
-            deps.registry.clone() as Arc<dyn ProfileCatalog>,
+            deps.catalog.clone() as Arc<dyn ProfileCatalog>,
             Arc::new(deps.host.gateway.clone()),
             deps.store.clone() as Arc<dyn RunStore>,
             private,
         )
         .with_tracer(deps.tracer.clone())
         .with_active(deps.active.clone())
-        .with_follow_ups(deps.store.clone() as Arc<dyn RunAdmin>),
+        .with_follow_ups(deps.store.clone() as Arc<dyn RunAdmin>)
+        .with_access(deps.store.clone() as Arc<dyn AccessStore>),
     );
     let routes = ingress.routes().map_err(|e| e.to_string())?;
     let (mut cli, mut http, mut slack, mut telegram) = (false, false, false, false);

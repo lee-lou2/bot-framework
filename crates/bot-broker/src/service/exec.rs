@@ -14,6 +14,7 @@ use bot_core::{
     command::*,
     id::Attempt,
     ledger::*,
+    pictures::{Dropped, Picture, dropped_line, kept_line},
     port::Error,
     profile::{Destination, Snapshot},
     state::*,
@@ -126,28 +127,8 @@ impl BrokerService {
             .await
             .unwrap_or(Ran::Unknown("runner_error"));
         match ran {
-            Ran::Done(payload) => {
-                if flow.resolved.tool.effects && !self.steps_settled(flow).await {
-                    self.finish(flow, Outcome::Held("effects_unresolved".into()))
-                        .await?;
-                    return Ok(CallResult::Held(flow.call.clone()));
-                }
-                // Always strip `_meta["bot/pass"]`; honor it only on the current direct-trigger candidate.
-                let (payload, marker) = super::pass::split(&payload);
-                if let (Some(marker), Some(pos)) = (marker, Self::pass_position(flow)) {
-                    return self
-                        .finish_with_pass(flow, class, payload, marker, pos)
-                        .await;
-                }
-                // Always strip `_meta["bot/wake"]`; commit any wake atomically with call completion.
-                let extracted = super::wake::extract(&payload, self.parts.clock.now());
-                if extracted.request.is_some() {
-                    return self.finish_with_wake(flow, extracted).await;
-                }
-                self.finish(flow, Outcome::Done(payload.clone())).await?;
-                self.still_current(flow).await?;
-                Ok(CallResult::Done(payload))
-            }
+            Ran::Done(payload) => self.complete(flow, class, payload, Vec::new()).await,
+            Ran::Pictured(payload, pictures) => self.complete(flow, class, payload, pictures).await,
             // Server rejected before execution: no external side effects; model sees a fixed error payload.
             Ran::Rejected => self.tool_error(flow).await,
             // Broker refused before dispatch (e.g. tool definition mismatch): no side effects; close as denied.
@@ -198,6 +179,65 @@ impl BrokerService {
                 Ok(CallResult::Held(flow.call.clone()))
             }
         }
+    }
+
+    /// Records a result the tool returned, holding the call back when its declared effects are unresolved.
+    async fn complete(
+        &self,
+        flow: &Flow,
+        class: &Class,
+        payload: JsonPayload,
+        pictures: Vec<Picture>,
+    ) -> Result<CallResult, Error> {
+        if flow.resolved.tool.effects && !self.steps_settled(flow).await {
+            self.finish(flow, Outcome::Held("effects_unresolved".into()))
+                .await?;
+            return Ok(CallResult::Held(flow.call.clone()));
+        }
+        // Always strip `_meta["bot/pass"]`; honor it only on the current direct-trigger candidate.
+        let (payload, marker) = super::pass::split(&payload);
+        if let (Some(marker), Some(pos)) = (marker, Self::pass_position(flow)) {
+            return self
+                .finish_with_pass(flow, class, payload, marker, pos)
+                .await;
+        }
+        let payload = self.hold_pictures(flow, payload, pictures).await?;
+        // Always strip `_meta["bot/wake"]`; commit any wake atomically with call completion.
+        let extracted = super::wake::extract(&payload, self.parts.clock.now());
+        if extracted.request.is_some() {
+            return self.finish_with_wake(flow, extracted).await;
+        }
+        self.finish(flow, Outcome::Done(payload.clone())).await?;
+        self.still_current(flow).await?;
+        Ok(CallResult::Done(payload))
+    }
+
+    /// Puts the pictures in the ledger before the call is marked done, and one line per picture in the result in
+    /// their place. A store failure leaves the call started, so the usual recovery takes over.
+    async fn hold_pictures(
+        &self,
+        flow: &Flow,
+        payload: JsonPayload,
+        pictures: Vec<Picture>,
+    ) -> Result<JsonPayload, Error> {
+        if pictures.is_empty() {
+            return Ok(payload);
+        }
+        let offered = pictures.len();
+        let held = self
+            .parts
+            .ledger
+            .hold_pictures(flow.attempt.clone(), flow.call.clone(), pictures)
+            .await?;
+        let kept = offered.min(held.kept as usize);
+        let mut lines: Vec<String> = (held.first..)
+            .take(kept)
+            .map(|number| kept_line(number, held.shown))
+            .collect();
+        if offered > kept {
+            lines.push(dropped_line(Dropped::RunLimit, offered - kept));
+        }
+        crate::mcp::append_text(&payload, &lines.join("\n")).ok_or(Error::Invalid)
     }
 
     /// Closes the call with the fixed error the model sees when a tool fails.

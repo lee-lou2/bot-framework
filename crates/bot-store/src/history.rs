@@ -15,7 +15,7 @@ use bot_core::{
     state::Risk,
 };
 use sqlx::Row;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 impl Store {
     /// Loads prior agent turns in chronological order scoped by conversation and principal boundaries, propagating private-recall taint.
@@ -67,7 +67,7 @@ impl Store {
             crate::memory::flag_private(&mut tx, at, &root).await?;
         }
         let ids: Vec<String> = rows.iter().map(|row| row.get("id")).collect();
-        let mut calls = calls_behind(&mut tx, &at.profile.0, &ids).await?;
+        let (mut calls, acted) = calls_behind(&mut tx, &at.profile.0, &ids).await?;
         tx.commit().await?;
         let mut turns = Vec::new();
         let rows: Vec<_> = rows.into_iter().rev().collect();
@@ -79,7 +79,8 @@ impl Store {
             if quiet_completion(row.get("quiet"), &text) {
                 continue;
             }
-            // A follow-up took this request over and repeats it.
+            // A follow-up took this request over and repeats it. One that only read is done again by the follow-up,
+            // so it is skipped too: its pictures went with it.
             let next = rows.get(n + 1).unwrap_or(&origin);
             let next = (
                 next.get::<&str, _>("principal"),
@@ -88,7 +89,7 @@ impl Store {
             if row.get::<&str, _>("state") == "cancelled"
                 && next.0 == row.get::<&str, _>("principal")
                 && text_of(next.1).starts_with(&format!("{}\n", text_of(input)))
-                && !calls.contains_key(row.get::<&str, _>("id"))
+                && !acted.contains(row.get::<&str, _>("id"))
             {
                 continue;
             }
@@ -125,12 +126,12 @@ fn is_tool_error(result: Option<&str>) -> bool {
     result.is_some_and(|result| result["isError"] == true)
 }
 
-/// Tool calls of whole run trees by root, oldest first.
+/// Tool calls of whole run trees by root, oldest first, and the roots where one of them may have changed something.
 async fn calls_behind(
     tx: &mut Tx<'_>,
     profile: &str,
     roots: &[String],
-) -> R<HashMap<String, Vec<PastCall>>> {
+) -> R<(HashMap<String, Vec<PastCall>>, HashSet<String>)> {
     let rows = sqlx::query(
         "select r.root, c.tool, c.state, c.risk, c.result, c.finished_ms,
                 a.state as approval_state, a.approver, a.decided_by, a.expires_ms
@@ -144,12 +145,16 @@ async fn calls_behind(
     .fetch_all(&mut **tx)
     .await?;
     let mut calls: HashMap<String, Vec<PastCall>> = HashMap::new();
+    let mut acted = HashSet::new();
     for row in rows {
         let risk: Option<&str> = row.get("risk");
         let read_only = match risk {
             Some(risk) => risk_from(risk)? == Risk::Read,
             None => false,
         };
+        if !read_only {
+            acted.insert(row.get("root"));
+        }
         calls.entry(row.get("root")).or_default().push(PastCall {
             tool: ToolId(row.get("tool")),
             outcome: match row.get("state") {
@@ -167,5 +172,5 @@ async fn calls_behind(
                 .filter(|_| !read_only),
         });
     }
-    Ok(calls)
+    Ok((calls, acted))
 }

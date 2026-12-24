@@ -4,6 +4,7 @@ use crate::resolve::Resolved;
 use bot_core::{
     command::JsonPayload,
     id::*,
+    pictures::Picture,
     port::{Error, Reply},
     profile::Tool,
     state::{Conversation, RunOrigin},
@@ -49,6 +50,8 @@ pub const UNREADABLE: &str = "protocol";
 #[derive(Clone, Debug)]
 pub enum Ran {
     Done(JsonPayload),
+    /// `Done` with pictures for the person, which the model never sees.
+    Pictured(JsonPayload, Vec<Picture>),
     /// Failed before `tools/call` was sent (spawn, handshake, or schema mismatch); proves non-execution.
     NotSent,
     /// Server deterministically rejected the call before execution (e.g., JSON-RPC `-32602..=-32600`).

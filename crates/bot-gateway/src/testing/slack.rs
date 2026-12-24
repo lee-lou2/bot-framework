@@ -55,6 +55,16 @@ pub enum Scripted {
         delay: std::time::Duration,
         body: Value,
     },
+    /// The connection closes before the answer is complete.
+    Drop,
+}
+
+/// An answer whose body breaks off, as when the connection is lost.
+fn dropped() -> Response {
+    let broken = futures_util::stream::once(async {
+        Err::<Bytes, _>(std::io::Error::other("connection dropped"))
+    });
+    axum::body::Body::from_stream(broken).into_response()
 }
 
 enum Push {
@@ -154,25 +164,7 @@ async fn api(
             .and_then(VecDeque::pop_front),
     };
     let (response, reply, status) = match scripted {
-        Some(Scripted::Json(value)) => (axum::Json(value.clone()).into_response(), value, 200),
-        Some(Scripted::Delayed { delay, body }) => {
-            tokio::time::sleep(delay).await;
-            (axum::Json(body.clone()).into_response(), body, 200)
-        }
-        Some(Scripted::Raw {
-            status,
-            retry_after,
-            body,
-        }) => {
-            let reply = serde_json::from_str(&body).unwrap_or(Value::Null);
-            let mut response = (StatusCode::from_u16(status).unwrap(), body).into_response();
-            if let Some(secs) = retry_after {
-                response
-                    .headers_mut()
-                    .insert(header::RETRY_AFTER, secs.into());
-            }
-            (response, reply, status)
-        }
+        Some(scripted) => play(scripted).await,
         None => {
             let value = default_reply(&shared, &method, &parsed);
             (axum::Json(value.clone()).into_response(), value, 200)
@@ -186,6 +178,31 @@ async fn api(
         status,
     });
     response
+}
+
+async fn play(scripted: Scripted) -> (Response, Value, u16) {
+    match scripted {
+        Scripted::Json(value) => (axum::Json(value.clone()).into_response(), value, 200),
+        Scripted::Delayed { delay, body } => {
+            tokio::time::sleep(delay).await;
+            (axum::Json(body.clone()).into_response(), body, 200)
+        }
+        Scripted::Raw {
+            status,
+            retry_after,
+            body,
+        } => {
+            let reply = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let mut response = (StatusCode::from_u16(status).unwrap(), body).into_response();
+            if let Some(secs) = retry_after {
+                response
+                    .headers_mut()
+                    .insert(header::RETRY_AFTER, secs.into());
+            }
+            (response, reply, status)
+        }
+        Scripted::Drop => (dropped(), Value::Null, 200),
+    }
 }
 
 fn default_reply(shared: &Shared, method: &str, request: &Value) -> Value {
@@ -260,11 +277,21 @@ fn default_reply(shared: &Shared, method: &str, request: &Value) -> Value {
     }
 }
 
+/// Byte uploads; scripted under the method name `upload`.
 async fn upload(
     State(shared): State<Arc<Shared>>,
     Path(_id): Path<String>,
     body: Bytes,
 ) -> Response {
+    let scripted = shared
+        .scripts
+        .lock()
+        .unwrap()
+        .get_mut("upload")
+        .and_then(VecDeque::pop_front);
+    if let Some(scripted) = scripted {
+        return play(scripted).await.0;
+    }
     shared.uploads.lock().unwrap().push(body.to_vec());
     (StatusCode::OK, "OK - 1").into_response()
 }

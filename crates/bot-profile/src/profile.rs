@@ -1,6 +1,6 @@
 //! Parsing and local validation of `profile.yaml` (cross-file references are checked in `resolve`).
 use crate::{
-    hint,
+    features, hint,
     issue::Issues,
     limits::Limits,
     model::{Binding, Member, ProfileParts, ProfileVersion, entrance},
@@ -8,6 +8,7 @@ use crate::{
 };
 use bot_core::{
     id::{AgentId, BindingId, PrincipalId},
+    identity::display_name,
     profile::{Adapter, ApprovalRoute, Policy},
     slack::{SlackEvent, default_channel_events},
 };
@@ -78,6 +79,7 @@ pub fn parse(
     let policy = parse_policy(root.get("policy"), &role_scopes);
     let members = parse_members(root.get("members"), &roles, &policy, limits, issues);
     let super_admins = parse_super_admins(root.get("super_admins"), &members, issues);
+    let features = features::parse(root.get("features"), &policy.scopes, issues);
     let bindings = parse_bindings(root.get("bindings"), limits, issues);
     (issues.error_count() == before).then(|| ProfileParts {
         version,
@@ -87,6 +89,7 @@ pub fn parse(
         roles,
         members,
         super_admins,
+        features,
         bindings,
         secrets: strings(root.get("secrets")),
         policy,
@@ -208,9 +211,19 @@ fn parse_members(
                 ),
             }
         }
+        let name = obj.get("name").and_then(Value::as_str);
+        if name.is_some_and(|name| display_name(name).as_deref() != Some(name)) {
+            issues.error_at(
+                "member-name",
+                "profile.yaml",
+                format!("{at}/name"),
+                "a member name is one line of visible text without `[`, `]` or extra spaces",
+            );
+        }
         let principal = PrincipalId(identity.to_owned());
         let member = Member {
             identity: principal.clone(),
+            name: name.map(str::to_owned),
             kind,
             roles: member_roles,
             scopes: scopes.intersection(&policy.scopes).cloned().collect(),

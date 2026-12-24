@@ -60,7 +60,7 @@ examples/profiles/team/
 | `knowledge/` | 필요 시 출처 인용과 함께 조회(요청당 최대 8개 문서 / 32 KiB)하거나 `knowledge/knowledge.yaml`로 선언형 컴파일([knowledge.md](knowledge.md)); 에이전트 `knowledge/`는 해당 에이전트와 자손에게 공개. |
 | `skills/<name>/SKILL.md` | 절차적 지침; 프로필 `skills/`는 전체 에이전트 공유, 에이전트 `skills/`는 해당 에이전트와 자손 공유. |
 | `skills/<name>/tools.yaml` | 도구 선언: `server` 별칭, `id`, 위험 등급 `class`(`read`/`write`/`irreversible`), `scopes`, `input`, `env`, `secrets`, `egress`. |
-| `agents/*/AGENT.md` | 역할 프롬프트 및 선택적 YAML 프런트매터(`description`, `builtin`, `model`, `tool_exposure`). |
+| `agents/*/AGENT.md` | 역할 프롬프트 및 선택적 YAML 프런트매터(`description`, `builtin`, `model`, `tool_exposure`, `context`). |
 | `agents/*/env.yaml` | 비비밀 키/값 맵; 해당 도구의 `env`에 명시된 키만 도구에 전달. |
 | `agents/*/triggers.yaml` | 정적 cron, 이벤트, HTTP 트리거(이 템플릿은 평일 09:00 스탠드업 요약을 정의). |
 | `agents/*/memory/*.md` | 최초 1회 부트스트랩되는 메모리 시드; 멤버 `owner` 필수, `visibility` 기본값은 `private`. |

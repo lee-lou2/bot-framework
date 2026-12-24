@@ -49,6 +49,8 @@ Slack 워크스페이스 `receive` 규칙:
 - **주체 형식**: `local:<account>`, `slack:<workspace-alias>/<Slack-user-ID>`, `telegram:<user-id>`, `http:<endpoint-alias>/<sub-or-subject>`. 내부 구분 문자로 다른 주체를 위장할 수 없습니다.
 - **입구 유일성**: 활성 프로필 전체에서 같은 입구를 중복 바인딩할 수 없습니다(별칭과 해석된 ID 모두). CLI는 `(OS 사용자, 프로필)`로 입구를 선택합니다.
 - **멤버십과 스코프**: 비멤버는 거부됩니다(Slack·Telegram은 조용히 무시/ack, HTTP는 `403`, CLI는 `forbidden`). 요청자 스코프는 `(역할 스코프 합집합) ∩ 정책 상한`이며, 에이전트 실행을 시작하려면 `run`이 필요합니다. 승인자는 기본적으로 사람 주체(CLI/Slack/Telegram)이며, HTTP 서비스 주체는 승인자가 될 수 없습니다.
+- **기능별 권한**: [`features`](profile-spec.md#기능-대화에서-바꾸는-권한)가 있는 프로필은 멤버십과 역할 스코프에 데이터베이스의 행과 수준이 더해집니다. 프로세스는 프로필의 버전이 바뀌면 다시 읽습니다(2초마다, 도구 호출과 사용자 예약 전마다 확인하고 자기 변경은 바로 반영). 읽기에 실패하면 마지막 행을 그대로 씁니다.
+- **두드림**: 이런 봇을 부른(DM, 멘션, Telegram의 봇 답장) 비멤버는 주체, 확인되지 않은 표시 이름, 마지막 시각, 횟수로 기록하며, 프로필마다 최근 100명을 30일 동안 둡니다. 그룹의 잡담과 멘션 없는 스레드 답글은 기록하지 않습니다. Slack은 이런 프로필에 한해 낯선 사람의 이름을 읽습니다(`users.info`).
 - **트리거**: 같은 바인딩과 이벤트(또는 HTTP 메서드/경로)의 후보는 `order` 순으로 평가하며 첫 일치가 선택됩니다. 봉투(envelope) 매처(`body.…`, `conversation.…`)는 점 경로 조회와 리터럴 일치만 지원합니다.
 - **비공개 트리거**: 일반 접수/큐 적재 전에 `PrivateIntake`로만 라우팅되며 실패 시 일반 채팅으로 폴백하지 않습니다. 선택된 `private_pass: true` 트리거가 유효한 빈 PASS를 반환하면 원문 텍스트와 첨부 참조가 해당 바인딩의 일반 DM 접수로 전달됩니다. 영구 거부(형식/권한)만 ack되며 진행 중, 시작 전 재시도, 충돌, 장애 신호는 재전달을 위해 unack 상태로 남습니다.
 
@@ -165,7 +167,7 @@ v2.0은 Slack 이벤트와 버튼 클릭을 오직 [Socket Mode](https://docs.sl
 | 1:1 DM | 봇 스코프 `im:history`; 봇 이벤트 `message.im`; **App Home → Messages Tab**에서 사용자 메시지 허용; 워크스페이스 `dm: true` 및 DM 바인딩 추가. | [`message.im`](https://docs.slack.dev/reference/events/message.im/) (`type: message`, `channel_type: im`). |
 | 승인 / 중지 버튼 | **Interactivity & Shortcuts → Interactivity** 활성화. | Socket Mode를 통한 `block_actions`. |
 | 채널 승인용 소유자 DM | 봇 스코프 `im:write`(및 `chat:write`, Interactivity). | [`conversations.open`](https://docs.slack.dev/reference/methods/conversations.open/)으로 소유자와 1:1 DM 열기(DM 접수가 꺼져 있어도 동작). |
-| 응답 파일 첨부 | 봇 스코프 `files:write`. | [`files.getUploadURLExternal`](https://docs.slack.dev/reference/methods/files.getUploadURLExternal/) → 바이트 업로드 → `files.completeUploadExternal`. |
+| 응답 파일 첨부와 도구가 준 그림 | 봇 스코프 `files:write`. | [`files.getUploadURLExternal`](https://docs.slack.dev/reference/methods/files.getUploadURLExternal/) → 바이트 업로드 → `files.completeUploadExternal`. |
 | 수신 인라인 이미지 | 봇 스코프 `files:read`(멘션 없는 직전 스레드 이미지 조회에는 채널/그룹/DM 이력 스코프 포함); `gateway.limits.body_bytes` 상향(최대 8 MiB). | `https://files.slack.com` 호스트 고정 다운로드(스레드 답글에 직접 이미지 첨부가 없으면 `conversations.replies` 조회). |
 | 진행 표시 및 중지 (선택) | 봇 스코프 `reactions:write`(👀/✅/❌용); 스트리밍 진행 표시 및 중지 카드를 위해 `chat:write`·Interactivity와 Slack AI App/스트리밍 활성화. | `reactions.add`/`remove`, `chat.startStream`/`appendStream`/`stopStream`/`delete`, `agent_session_stopped`. |
 
@@ -180,7 +182,7 @@ v2.0은 Slack 이벤트와 버튼 클릭을 오직 [Socket Mode](https://docs.sl
   - *한도*: 채널 24시간, 1:1 대화 7일, 메시지당 1,000자, 전체 32 KiB이면서 `limits.body_bytes` 이내이며 최신 메시지를 우선합니다.
   - *실패*: 이름·그림과 함께 접수 예산 2.4초를 나눠 씁니다. 읽지 못해도 요청은 실행하고 모델에 주변 대화가 빠졌다고 알립니다.
 - **멘션 없는 스레드 답글**: 봇이 글을 올렸거나 첫 답을 준비하는 스레드에서 받으며, 👀·진행 표시·안내 없이 실행하고(실패하면 ❌만 남김), 봇에게 한 말이 아니면 모델이 `<quiet>`만 답해 아무것도 올리지 않을 수 있습니다.
-- **나눠 보낸 요청**: 같은 사람이 같은 대화에서 8초 안에 다시 쓰고 앞 요청에서 아직 아무 결과(답, 승인 카드, 무언가를 바꾸는 도구)도 나오지 않았으면, 새 메시지가 앞 요청을 이어받습니다. 앞 실행은 조용히 끝나고 두 글의 내용·그림·파일이 한 요청이 됩니다. Telegram도 같으며, 터미널과 API 요청은 합치지 않습니다.
+- **나눠 보낸 요청**: 같은 사람이 같은 대화에서 8초 안에 다시 쓰고 앞 요청에서 아직 아무 결과(답, 승인 카드, 무언가를 바꾸는 도구)도 나오지 않았으면, 새 메시지가 앞 요청을 이어받습니다. 앞 실행은 조용히 끝나고 두 글의 내용·그림·파일이 한 요청이 됩니다. 앞 요청은 읽기 도구를 쓴 것까지 기록에서 빼므로 새 실행이 그 작업(그림 포함)을 다시 합니다. Telegram도 같으며, 터미널과 API 요청은 합치지 않습니다.
 - **Slack Connect 차단 (`all_channels: true`)**: `channels: true`로 라우팅되는 모든 멤버 멘션과 해당 바인딩의 아웃박스 응답·진행 스트림 발송 직전에 매번 `conversations.info`를 실시간 호출합니다(긍정 캐시 없음). 채널 `id` 일치, DM/MPIM 아님, `is_ext_shared: false`, `is_shared`·`is_pending_ext_shared` 생략 또는 `false`, `context_team_id`(존재 시) 일치를 모두 확인하지 못하면 실패 시 차단(fail-closed)합니다. `channels:read`/`groups:read` 누락, 외부·교차 워크스페이스 공유 채널, 읽을 수 없는 응답은 고정 사유(`channel_ext_shared`, `channel_not_allowed`, `channel_scope_missing`, `channel_unverified`)를 기록하고 실행이나 게시 없이 거부합니다. Slack이 답하지 않으면(타임아웃·속도 제한·5xx) 멘션을 확인 처리하지 않아 재전달 때 다시 검사합니다. 명시적 `channel` 바인딩은 운영자가 직접 허용한 채널이므로 `conversations.info`를 호출하지 않습니다.
 - **스레드 답글**: 봇 참여 증거는 `(team, bot ID, profile, binding, channel, root ts)`이며 봇 게시 영수증이나 소켓에서 관측된 인증된 자기 게시물에서만 기록됩니다(수신 `thread_ts`는 절대 신뢰하지 않음). 봇 자기 게시물은 증거만 기록하고 실행을 트리거하지 않습니다. 미검증 스레드는 ack 후 건너뛰고(`thread_unverified`), 증거 저장소 장애는 재시도를 위해 unack로 남깁니다. 이 버전 이전의 레거시 스레드는 봇이 다시 한 번 글을 올리면 대상이 됩니다(백필 없음).
 - **단일 접수 중복 제거**: 같은 게시물에 대해 `app_mention`과 `message.channels`가 서로 다른 `event_id`로 도착할 수 있습니다. 분류는 메시지 내용을 기준으로 하므로(`mention`이 활성화되어 있으면 봇 멘션 우선, 아니면 `thread_reply`) 도착 순서가 결과를 바꾸지 않습니다. 또한 게시물은 `(team, channel, ts)`, 리액션은 `(team, event_id)`의 Slack 이벤트 신원으로 중복을 제거해 바인딩이나 프로필 변경 후 재전달도 첫 실행으로 수렴합니다.
@@ -189,7 +191,7 @@ v2.0은 Slack 이벤트와 버튼 클릭을 오직 [Socket Mode](https://docs.sl
   - *실패 시 차단(fail-closed) ack*: `users:read` 누락, 속도 제한, 오류, 2초 타임아웃, 형식 오류 시 고정 사유(`actor_not_human`, `actor_scope_missing`, `actor_unverified`)를 기록하고 후보나 폴백 채팅을 실행하지 않은 채 Slack 3초 제한 내에 ack합니다. 멘션과 DM에는 `users:read`가 필요하지 않습니다.
   - *응답 스레드*: 리액션 대상 메시지가 검증된 봇 참여 스레드의 루트일 때만 스레드 답글로, 그 외에는 채널 최상위로 응답합니다.
 - **미처리 이벤트 넘기기 (`bot/pass`)**: 인증된 Slack 이벤트의 직접 도구 트리거는 빈 `content`와 함께 `_meta["bot/pass"]: true`를 반환할 수 있습니다. 접수 시 매칭된 직접 트리거를 `order` 순으로 고정하고, 각 PASS마다 판정·커서 이동·감사를 원자적으로 커밋한 뒤 다음 후보로 진행하며, 마지막에는 기본 채팅으로 한 번 폴백합니다(첫 에이전트 지시 트리거, 없으면 바인딩 에이전트; 멘션/답글은 원문 텍스트, 리액션은 `{"event":"reaction_added","item_ts":…,"reaction":…}`). 폴백은 체인 생성 시와 마지막 후보가 PASS할 때 **현재 리비전과 실행에 고정된 리비전 양쪽**에서 `run` 스코프를 검증합니다(없거나 회수되면 조용히 종료). 읽기 전용 분류 호출만 PASS할 수 있습니다([MCP 도구](plugins.md)).
-- **첨부 파일**: 3단계 외부 업로드(URL → 바이트 → 완료)를 사용하며, 승인 카드와 첨부 파일은 한 응답에 합치지 않습니다. 푸시 대화(채널/DM)에서는 루트 에이전트 응답 앞부분의 `<attachment name="attachment.md">...</attachment>` 블록을 같은 스레드의 후속 `text/plain` 첨부 응답으로 분리합니다(ASCII가 아닌 글자가 든 `.csv`·`.tsv`는 표 계산 프로그램이 읽도록 UTF-8 BOM으로 시작합니다. 남은 본문이 비어 있으면 첨부 내용이 본문이 되며, 위임된 하위 실행·CLI·HTTP는 원문을 유지).
+- **첨부 파일**: 3단계 외부 업로드(URL → 바이트 → 완료)를 사용하며, 승인 카드와 첨부 파일은 한 응답에 합치지 않습니다. 푸시 대화(채널/DM)에서는 루트 에이전트 응답 앞부분의 `<attachment name="attachment.md">...</attachment>` 블록을 같은 스레드의 후속 `text/plain` 첨부 응답으로 분리합니다(ASCII가 아닌 글자가 든 `.csv`·`.tsv`는 표 계산 프로그램이 읽도록 UTF-8 BOM으로 시작합니다. 남은 본문이 비어 있으면 첨부 내용이 본문이 되며, 위임된 하위 실행·CLI·HTTP는 원문을 유지). 파일을 올리지 못해도 글이 함께 사라지지는 않습니다([도구가 준 그림](#도구가-준-그림)).
 - **수신 인라인 이미지**: 등록된 멤버의 Slack DM·채널 멘션·추적 스레드 답글에서 첨부 이미지 최대 4장(`image/png`, `image/jpeg`, `image/gif`, `image/webp`; `heic`/`heif`·2 MiB 초과·4,000 px 초과 원본은 썸네일 폴백)을 리다이렉트 비활성화·매직 바이트 및 해상도 검증·2.4초 예산 제한으로 `https://files.slack.com`에서만 내려받아 직접 API 모델 제공자로 네이티브 전달합니다(CLI VM 러너는 텍스트만 수신). 자기 이미지가 없는 요청에는 바로 앞에 올라온 최근 이미지(그 스레드, 또는 30분 안의 최근 메시지 10개)를 함께 담습니다. `gateway.limits.body_bytes`를 넘거나 다운로드에 실패한 이미지는 빼고, 몇 장이 빠졌는지 글에 적습니다.
 - **꼬리 주석**: Slack 응답 본문 끝의 `※` 줄은 브로드캐스트 멘션을 무력화한 `context` 블록(`mrkdwn`)으로 분리 표시합니다. Slack의 3,000자 블록 한도를 넘는 주석은 잘라내지 않고 본문 `markdown` 블록에 유지합니다(마크다운 블록 한도 초과 시 평문 폴백).
 - **스레드 버튼 안내**: 스레드 안의 승인 버튼을 클릭할 때 발생하는 `chat.postEphemeral` 안내는 원본 `thread_ts`를 함께 실어 채널 최상위가 아닌 해당 스레드 안에서 바로 보이도록 합니다.
@@ -222,7 +224,21 @@ Telegram 지원은 Bot API 롱 폴링(`getUpdates`, `allowed_updates: ["message"
 - **진행 표시(`👀` + 입력 중)**: 수락된 실행은 즉시 `setMessageReaction`으로 👀 리액션을 달고(최선 노력) `sendChatAction("typing")`(포럼 토픽은 `message_thread_id` 포함)을 유지합니다. 위임한 하위 에이전트가 일하는 동안에도 계속 표시하고, 승인 대기나 운영자 보류 중에는 멈췄다가 다시 진행되면 재개합니다. 완료가 확인되면 성공(`Succeeded`) 시 👍로 바꾸고 실패·취소(`Dead` / `Cancelled`) 시 리액션을 제거합니다.
 - **실패 안내**: 사람이 보낸 메시지로 시작한 실행이 `Dead`로 끝나면 요청자에게 짧은 안내(`failure_notice`)를 한 번 보내며, 그룹에서는 원래 메시지에 대한 답글로 보냅니다. 취소된 실행과 예약 실행에는 보내지 않습니다. 실행은 메모리에서 최대 30분 동안만 감시하므로 그 사이 게이트웨이가 재시작되거나 더 늦게 실패하면 안내가 나가지 않습니다. 거절됐거나 도착을 알 수 없는 응답은 👍 대신 그 사실을 알리는 안내를 남깁니다.
 - **중지 낱말**: 중지 낱말만 쓰면(`stop`, `cancel`, `gateway.stop_words` 등) 그 토픽에서, 거기에 없으면 그룹 전체에서 보낸 사람의 끝나지 않은 요청을 `RunAdmin::cancel`로 취소하고(감사 사유 `telegram_user_stop`) 한 줄로 답하며, 여러 개였으면 무엇이었는지, 이미 무언가를 바꾼 도구가 있으면 무엇인지 적습니다. Slack과 같이, 이미 답을 받은 요청보다 오래된 것은 일반 요청에 맡깁니다. 자기 요청이 없는 `admin`/`owner`는 그 토픽의 남의 요청을 멈춥니다. 그룹에서는 봇을 불러야 하며, 진행 중인 것이 없으면 일반 요청입니다.
-- **평문 응답, 첨부 파일, DM 전용 승인**: `TelegramSender`는 `PushTransportId::TELEGRAM`(`telegram`) 아웃박스 행을 점유해 Markdown을 깔끔한 평문으로 정리한 뒤 `parse_mode` 없이 링크 미리보기를 꺼서 전송합니다(UTF-16 경계 청크당 ≤ 3,800유닛; 그룹 응답은 `reply_parameters`와 `message_thread_id` 포함). 이미지 첨부(`image/jpeg`, `image/png`, `image/webp` ≤ 10 MB)는 `sendPhoto`로 전송하고(HTTP 400 시 `sendDocument`로 폴백), 그 외 파일은 `sendDocument`(멀티파트)로 업로드합니다. DM 출처 승인 카드는 인라인 **Approve** / **Deny** 버튼(`bot:a:<nonce>` / `bot:d:<nonce>`)을 표시하며, 그룹 출처 승인 카드는 그룹에 절대 게시하지 않고 `TelegramCardDeliverer`가 소유자 1:1 DM으로만 전달한 뒤 그룹에는 `DM_SENT_NOTICE`만 남기며 클릭을 확인된 DM 영수증에 묶어 검증합니다. 길이가 초과된 승인 카드는 인라인 버튼 없이 `gateway.admin_url` 링크를 안내합니다. 봇 토큰은 URL이나 오류 설명에 절대 기록되지 않습니다.
+- **평문 응답, 첨부 파일, DM 전용 승인**: `TelegramSender`는 `PushTransportId::TELEGRAM`(`telegram`) 아웃박스 행을 점유해 Markdown을 깔끔한 평문으로 정리한 뒤 `parse_mode` 없이 링크 미리보기를 꺼서 전송합니다(UTF-16 경계 청크당 ≤ 3,800유닛; 그룹 응답은 `reply_parameters`와 `message_thread_id` 포함). 이미지 첨부(`image/jpeg`, `image/png`, `image/webp` ≤ 10 MB)는 `sendPhoto`로 전송하고(HTTP 400 시 `sendDocument`로 폴백), 그 외 파일은 `sendDocument`(멀티파트)로 업로드합니다. 캡션을 단 업로드가 거부되거나 결과를 알 수 없으면 글만 따로 보내고 파일에 관한 한 줄을 붙입니다([도구가 준 그림](#도구가-준-그림)). DM 출처 승인 카드는 인라인 **Approve** / **Deny** 버튼(`bot:a:<nonce>` / `bot:d:<nonce>`)을 표시하며, 그룹 출처 승인 카드는 그룹에 절대 게시하지 않고 `TelegramCardDeliverer`가 소유자 1:1 DM으로만 전달한 뒤 그룹에는 `DM_SENT_NOTICE`만 남기며 클릭을 확인된 DM 영수증에 묶어 검증합니다. 길이가 초과된 승인 카드는 인라인 버튼 없이 `gateway.admin_url` 링크를 안내합니다. 봇 토큰은 URL이나 오류 설명에 절대 기록되지 않습니다.
+
+## 도구가 준 그림
+
+푸시 대화(Slack, Telegram)의 루트 실행이 정상 답으로 끝나면 도구가 건넨 그림([사람에게 보내는 그림](plugins.md#사람에게-보내는-그림))을 위임한 하위 실행의 것까지 호출 순서대로 보냅니다. 파일 이름은 `picture-1.png`, `picture-2.jpg`처럼 봇이 정합니다.
+
+| 경우 | 보내는 것 |
+|---|---|
+| 그림 한 장이고 다른 첨부가 없음 | 950 UTF-16 유닛 이하의 글은 그림과 한 응답으로 보냅니다. Telegram은 캡션으로, Slack은 파일 설명(`mrkdwn`)으로 보여 줍니다. 더 긴 글은 따로 보낸 뒤 그림이 따라갑니다 |
+| 그림이 여러 장이거나 다른 첨부가 있음 | 글, 다른 파일, 그림 순서로 보내며 그림은 응답 하나에 한 장입니다. 실행당 응답 16개, 응답당 1 MiB 안입니다 |
+| `<quiet>` 답, 실패·취소·대체된 실행, guard가 대체 문구로 바꾼 답 | 그림을 보내지 않습니다 |
+| CLI·HTTP 답, 다른 대상 | 글만 보내고 그림은 보내지 않았다는 줄을 덧붙입니다 |
+| Slack: `files.completeUploadExternal` 전에 업로드가 실패(거부, 속도 제한, 연결 끊김, 60초 초과)하거나 Slack이 그 호출을 거부 | 글은 따로 보내고 파일이 빠졌다고 알립니다. 글 없는 파일은 다시 시도하며, Slack이 거부하면(`files:write` 없음 등) 실행당 한 번 그 안내만 보냅니다. 그 호출의 결과를 알 수 없으면 다른 응답과 똑같이 보류합니다 |
+| Telegram: 캡션을 단 업로드가 거부됨 | 글은 따로 보내고 파일이 빠졌다고 알립니다 |
+| Telegram: 캡션을 단 업로드의 결과를 알 수 없음(5xx, 연결 끊김, 60초 초과) | 글은 따로 보내고 파일이 붙지 않았을 수 있다고 알립니다. 업로드가 실제로 도착했다면 글이 두 번 보입니다 |
 
 ## 시크릿 저장소와 명령
 
@@ -244,6 +260,7 @@ Telegram 지원은 Bot API 롱 폴링(`getUpdates`, `allowed_updates: ["message"
 | `bot init <name> [--template personal\|team\|company] [--dir <dir>]` | `bot validate`를 통과하는 `<name>/`(데모 모델과 현재 OS 사용자 CLI 계정이 들어간 `host.json` + `profiles/<name>/`)을 생성합니다. 소문자 영숫자+하이픈 이름만 허용하며 덮어쓰기나 심볼릭 링크 추적을 하지 않고, `$TMPDIR` 사본에서 검증한 뒤 `--dir` 아래 임시 디렉터리를 원자적으로 이동합니다(최종 umask 권한으로 한 번만 열기; `BOT_*` 환경 변수 무시). |
 | `bot add agent <lineage> [--dir <dir>]` · `bot add skill <name> [--agent <lineage>] [--dir <dir>]` | `AGENT.md` 또는 `SKILL.md`를 생성합니다(`main/cs` → v2에서는 `parent: main`을 포함한 `agents/cs/`, 동결된 v1에서는 `agents/main/agents/cs/`; `--agent` 생략 시 프로필 전역 스킬). 스킬 이름을 `skill-creator`로 지정하면 슈퍼 관리자용 실시간 관리 `SKILL.md` 전체를 생성합니다. `tools.yaml`을 만들거나 `profile.yaml`을 수정하지 않으며, 상위 누락·중복·가시 스킬 이름 충돌을 거부하고, 단일 열린 디렉터리 fd 기준으로 동작해 실패 시 빈 디렉터리만 정리합니다. |
 | `bot add tool <skill>.<tool> [--class read\|write\|irreversible] [--server <alias>] [--agent <lineage>] [--dir <dir>]` | `tools.schema.json`과 잠금 규칙을 검증한 뒤 `<skill>/tools.yaml`을 생성하거나 추가합니다(기본 `--class read`, `--server`는 기존 서버 또는 스킬 이름). `profile.yaml`과 `host.json`은 수정하지 않고 필요한 `servers`/`roles`/`policy`/`approve` 스니펫을 출력합니다. 잘못된 이름, 예약된 내장 ID, 중복, 스킬 누락/모호함, 서버 불일치, 심볼릭 링크를 거부합니다([첫 도구 만들기](first-tool.md)). |
+| `bot access list --profile P` · `bot access grant --profile P --person X [--name N] [--role R] [--feature <id>=read\|write]…` · `bot access revoke --profile P --person X [--feature <id>=none\|read]…` | 대화 없이 복구할 때 씁니다. `BOT_DATABASE_URL`의 권한([기능](profile-spec.md#기능-대화에서-바꾸는-권한))을 읽거나 바꾸며 `BOT_PROFILES`와 호스트 설정을 읽고 대화 도구와 같은 검사를 하되 승인 카드는 없습니다. 감사에는 `cli:uid:<uid>`로 남고, 도는 `bot serve`는 2초 안에 반영합니다. |
 | `bot doctor [--host <host.json>] [--profiles <dir>] [--check-db]` | 런타임 검증기를 사용해 호스트 설정, 모델 제공자, 도구 서버, 프로필, 입구, 필수 시크릿 **이름**, DB URL 구성을 영문으로 요약합니다(기본 오프라인: 네트워크·마이그레이션·서버 실행 없음; 원격 DNS/연결 미검사; `sops`는 `SKIP`). `--check-db`는 5초 읽기 전용 DB 핑을 수행합니다. 시크릿 값·DB URL·원시 DB 오류는 절대 출력하지 않으며 `SKIP` ≠ `PASS`, `FAIL`이 하나라도 있으면 종료 코드 `1`로 종료합니다. |
 | `bot mcp sync <skill-dir>` | 로컬 `stdio` 서버(이그레스 0·시크릿 0의 `srt` 샌드박스 내부 실행) 또는 원격 `transport: "http"` 서버에서 `tools.yaml`에 선언된 도구의 `tools/list`를 가져와 어휘 및 시크릿 유출 검사 후 결정적 `tools.lock.yaml`(이름, 설명, 입력 스키마, sha256)을 기록합니다. 브로커는 호출 전에 해시를 검증합니다([MCP 도구](plugins.md)). |
 | `bot profile-bundle put <profile-dir>` | 진행 중인 작업이 여전히 참조하는 과거 리비전을 `bot serve`가 복원하지 못할 때 과거 프로필 디렉터리 번들을 저장소에 백필합니다. 자체 해시되며 호스트 레지스트리를 무시하고 불변입니다(손상된 행은 수동 삭제 후 재등록). |

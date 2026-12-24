@@ -157,9 +157,11 @@ async fn garbage_and_oversized_frames_are_protocol_errors_not_crashes() {
             "{line}"
         );
     }
+    // A local server's line may hold one call's pictures (four of 700 KiB, base64) on top of a plain frame.
+    assert_eq!(MAX_STDIO_FRAME, MAX_FRAME + 4 * 955_736);
     let huge = format!(
         "{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"x\":\"{}\"}}}}",
-        "a".repeat(MAX_FRAME)
+        "a".repeat(MAX_STDIO_FRAME)
     );
     let server = Server::new(&[("t", schema())])
         .replying(move || Answer::Before(vec![huge.clone()], Box::new(Answer::Hang)));
@@ -177,6 +179,7 @@ fn only_text_results_in_the_expected_shape_are_accepted() {
         Output {
             is_error: true,
             texts: vec!["a".into(), "b".into()],
+            images: vec![],
             structured: None,
             wake: None,
             pass: None,
@@ -241,6 +244,7 @@ fn the_model_facing_payload_has_a_fixed_canonical_shape() {
     let out = Output {
         is_error: false,
         texts: vec!["hi\n".into()],
+        images: vec![],
         structured: Some(json!({"b": 1, "a": [1.5]})),
         wake: None,
         pass: None,
@@ -253,6 +257,7 @@ fn the_model_facing_payload_has_a_fixed_canonical_shape() {
     let unsafe_number = Output {
         is_error: false,
         texts: vec![],
+        images: vec![],
         structured: Some(json!({"n": 1e300})),
         wake: None,
         pass: None,

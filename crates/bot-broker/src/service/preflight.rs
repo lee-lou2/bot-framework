@@ -93,7 +93,8 @@ impl Preflight for BrokerService {
         args: JsonPayload,
     ) -> Reply<'_, Option<CliRefusal>> {
         Box::pin(async move {
-            if tool.0 != schedule::CREATE_TOOL {
+            // A brief agent is told nothing about the destinations the host registers.
+            if tool.0 != schedule::CREATE_TOOL || self.brief_run(&attempt).await?.is_some() {
                 return Ok(None);
             }
             self.refused_destination(&attempt, &args).await
@@ -145,7 +146,9 @@ impl Preflight for BrokerService {
                     self.parts.clock.now(),
                 ));
             }
-            if let Some(spec) = bot_core::builtin::manage_tool(&tool.0) {
+            let builtin = bot_core::builtin::manage_tool(&tool.0)
+                .or_else(|| bot_core::builtin::access_tool(&tool.0));
+            if let Some(spec) = builtin {
                 let decl = spec.declaration();
                 return match self.parts.sealer.seal(&decl, &args) {
                     Ok(_) => Ok(None),

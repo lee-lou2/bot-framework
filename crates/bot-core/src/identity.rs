@@ -16,6 +16,15 @@ impl IdentityKind {
     }
 }
 
+/// The shape of a chat user ID: `U` or `W`, then capitals or digits, at least `min` characters in all.
+pub(crate) fn is_user_id(text: &str, min: usize) -> bool {
+    text.len() >= min
+        && text.starts_with(['U', 'W'])
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
 pub fn identity_kind(identity: &str) -> Option<IdentityKind> {
     let (kind, value) = identity.split_once(':')?;
     match kind {
@@ -23,14 +32,8 @@ pub fn identity_kind(identity: &str) -> Option<IdentityKind> {
         "service" if is_name(value) => Some(IdentityKind::Service),
         "slack" => {
             let (workspace, user) = value.split_once('/')?;
-            let bytes = user.as_bytes();
-            (is_name(workspace)
-                && (2..=32).contains(&bytes.len())
-                && matches!(bytes[0], b'U' | b'W')
-                && bytes[1..]
-                    .iter()
-                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
-            .then_some(IdentityKind::Slack)
+            (is_name(workspace) && user.len() <= 32 && is_user_id(user, 2))
+                .then_some(IdentityKind::Slack)
         }
         "telegram" => {
             let bytes = value.as_bytes();

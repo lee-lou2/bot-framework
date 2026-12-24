@@ -327,6 +327,7 @@ async fn a_post_that_slack_refused_for_a_reason_is_unavailable_and_an_unclear_on
             Scripted::Json(value) => value.clone(),
             Scripted::Raw { status, body, .. } => json!({"http": status, "body": body}),
             Scripted::Delayed { body, .. } => body.clone(),
+            Scripted::Drop => json!("dropped"),
         };
         let (got, posts) = posted_with(reply).await;
         assert_eq!((got, posts), (CardPost::Held, 1), "{shown}");

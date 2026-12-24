@@ -6,7 +6,8 @@ use bot_admin::{
     map::{self, Kind, Rel},
 };
 use bot_core::{
-    id::ProfileId,
+    access::{Feature, Level},
+    id::{PrincipalId, ProfileId},
     profile::{Builtin, Document, Snapshot},
     state::Risk,
 };
@@ -215,6 +216,39 @@ fn instruction_text_documents_and_secret_values_never_reach_the_map() {
     }
 }
 
+#[test]
+fn a_member_with_feature_levels_shows_the_scopes_they_really_hold() {
+    let mut s = personal();
+    let who = PrincipalId("local:owner".into());
+    s.features = [(
+        "agenda".to_owned(),
+        Feature {
+            title: "Agenda".into(),
+            read: ["calendar.read".to_owned()].into(),
+            write: ["calendar.delete".to_owned()].into(),
+        },
+    )]
+    .into();
+    let access = map::access(&s);
+    let plain = |access: &serde_json::Value| {
+        access["members"]
+            .as_array()
+            .and_then(|m| m.iter().find(|m| m["identity"] == "local:owner"))
+            .cloned()
+            .expect("the owner")
+    };
+    assert!(plain(&access).get("scopes").is_none(), "roles say it all");
+    s.levels = [(who, [("agenda".to_owned(), Level::Read)].into())].into();
+    let scopes = plain(&map::access(&s))["scopes"].clone();
+    assert!(
+        scopes.as_array().is_some_and(|list| {
+            list.iter().any(|x| x == "calendar.read")
+                && !list.iter().any(|x| x == "calendar.delete")
+        }),
+        "{scopes}"
+    );
+}
+
 #[tokio::test]
 async fn the_map_endpoint_is_operator_only_and_supports_profile_and_rev() {
     let s = start(bot_admin::fake::Fake::demo()).await;
@@ -307,5 +341,19 @@ fn an_agent_card_shows_its_builtin_tools_and_its_own_description() {
         "summary truncates first line to 140 chars"
     );
     assert_eq!(fact(main, "builtin"), Some("read, glob"));
+    assert!(map::problems(&m.nodes).is_empty());
+}
+
+#[test]
+fn a_brief_agent_card_says_so_and_so_do_its_childrens() {
+    let mut s = personal();
+    let research = bot_core::id::AgentId("main/research".into());
+    s.agents.get_mut(&research).expect("research").context = bot_core::profile::AgentContext::Brief;
+    let m = build(vec![s]);
+    assert_eq!(
+        fact(find(&m, "personal", "agent:main/research"), "context"),
+        Some("brief")
+    );
+    assert_eq!(fact(find(&m, "personal", "agent:main"), "context"), None);
     assert!(map::problems(&m.nodes).is_empty());
 }

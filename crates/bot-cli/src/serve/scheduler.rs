@@ -1,11 +1,11 @@
 //! Scheduler role wiring: dispatches static cron and chat-created schedules into the durable run queue.
+use super::access::AccessCatalog;
 use super::trace::Observe;
 use bot_core::{
     port::ScheduleStore,
     profile::ProfileCatalog,
     schedule::{ScheduleRoutes, UserSchedules},
 };
-use bot_profile::Registry;
 use bot_runtime::{Scheduler, SchedulerConfig, SchedulerDeps};
 use bot_store::Store;
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use tokio::{sync::watch, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
 pub struct Deps {
-    pub registry: Arc<Registry>,
+    pub catalog: Arc<AccessCatalog>,
     pub store: Arc<Store>,
     pub observe: Arc<Observe>,
     pub stop: CancellationToken,
@@ -31,7 +31,7 @@ pub fn prepare(deps: &Deps) -> Prepared {
             SchedulerDeps {
                 schedule: deps.store.clone() as Arc<dyn ScheduleStore>,
                 user: deps.store.clone() as Arc<dyn UserSchedules>,
-                catalog: deps.registry.clone() as Arc<dyn ProfileCatalog>,
+                catalog: deps.catalog.clone() as Arc<dyn ProfileCatalog>,
                 tracer: deps.observe.tracer(),
             },
             SchedulerConfig::default(),

@@ -273,11 +273,6 @@ async fn a_claim_taken_over_during_the_cleanup_is_not_touched_by_the_late_releas
     tokio::time::timeout(Duration::from_secs(10), quiet.called.notified())
         .await
         .expect("quiesce must be called");
-    w.pg.sql(&format!(
-        "update bot_runs set lease_until_ms = bot_now_ms() - 1 where id = '{}'",
-        run.0
-    ))
-    .await;
     let other = Arc::new(
         Store::from_pool(
             w.pg.store.pool().clone(),
@@ -288,10 +283,20 @@ async fn a_claim_taken_over_during_the_cleanup_is_not_touched_by_the_late_releas
         )
         .for_activation(rev("set-1")),
     );
-    let taken = RunStore::claim(&*other)
-        .await
-        .unwrap()
-        .expect("other worker takeover");
+    // The old worker still renews its lease, and one renewal can land between the expiry and the claim: expire it again.
+    let mut taken = None;
+    for _ in 0..20 {
+        w.pg.sql(&format!(
+            "update bot_runs set lease_until_ms = bot_now_ms() - 1 where id = '{}'",
+            run.0
+        ))
+        .await;
+        taken = RunStore::claim(&*other).await.unwrap();
+        if taken.is_some() {
+            break;
+        }
+    }
+    let taken = taken.expect("other worker takeover");
     assert_eq!(taken.attempt.run, run);
 
     gate.notify_one();

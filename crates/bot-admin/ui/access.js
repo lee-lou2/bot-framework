@@ -32,9 +32,11 @@
 
     if (tab === "all" || tab === "people") {
       const rolesTbl = section("Roles & Scopes", roleKeys.length, D.table(["Role", "Scopes", "Members"], roleKeys.map((r) => [code(r), B.tags(roles[r], true), String(members.filter((m) => m.roles.indexOf(r) >= 0).length)]), { num: [2], narrow: [2], cls: "t-id", label: "Roles and scopes table", emptyTitle: q ? "No matching roles" : "No roles defined", emptyIcon: "agent" }));
-      const memTbl = section("Members", memList.length, D.table(["Member", "Roles", "Scopes from roles"], memList.map((m) => {
+      const memTbl = section("Members", memList.length, D.table(["Member", "Roles", "Scopes"], memList.map((m) => {
         const scopes = {};
-        m.roles.forEach((r) => (roles[r] || []).forEach((s) => { scopes[s] = true; }));
+        // `scopes` is sent for people whose feature levels change what their roles give.
+        if (m.scopes) m.scopes.forEach((s) => { scopes[s] = true; });
+        else m.roles.forEach((r) => (roles[r] || []).forEach((s) => { scopes[s] = true; }));
         return [code(m.identity), B.tags(m.roles, true), B.tags(names(scopes), true)];
       }), { narrow: [1], cls: "t-id", label: "Members table", emptyTitle: q ? "No matching members" : "No members registered", emptyIcon: "agent" }), "Policy allowed scopes and approval-required scopes also apply.");
       out.push({ key: k("people"), sig: JSON.stringify([roleKeys, memList, roles, q]), build: () => ({ node: h("div", { class: "grid-2" }, [rolesTbl, memTbl]) }) });

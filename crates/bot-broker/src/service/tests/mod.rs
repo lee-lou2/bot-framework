@@ -1,8 +1,10 @@
 //! Acceptance tests verifying broker authorization, approval, and recovery invariants.
 
+mod access;
 mod approvals;
 mod authority;
 mod basics;
+mod brief;
 mod deliver;
 mod deliver_commit;
 mod destination;
@@ -16,6 +18,7 @@ mod memory_list;
 mod memory_ops;
 mod openai;
 mod owner_precedence;
+mod pictures;
 mod preflight;
 mod recovery;
 mod remote;

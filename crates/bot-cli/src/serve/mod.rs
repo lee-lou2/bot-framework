@@ -2,6 +2,7 @@
 //!
 //! Assembles `gateway`, `scheduler`, `worker`, and `admin` (`all` runs all four); broker runs in-process inside `worker`.
 
+pub(crate) mod access;
 mod activation;
 mod admin;
 pub mod claude;
@@ -37,6 +38,7 @@ use crate::{
     settings::Settings,
 };
 use bot_core::{
+    access::AccessStore,
     active::{ActiveCheck, ActiveSet},
     command::{MemorySeed, TriggerSpec},
     id::{ProfileId, Revision},
@@ -318,13 +320,22 @@ async fn run_inner(
         },
         std::time::Duration::from_secs(3),
     );
+    // Every role reads profiles through this, so access changed in the database applies without a restart.
+    let catalog = access::AccessCatalog::new(
+        loaded.registry.clone(),
+        fenced.clone() as Arc<dyn AccessStore>,
+    );
+    catalog
+        .load()
+        .await
+        .map_err(|e| format!("failed to read access rows: {}", explain(e)))?;
     let routes: Arc<dyn ScheduleRoutes> = Arc::new(HostRoutes::new(
         loaded.registry.clone() as Arc<dyn ProfileCatalog>,
         Arc::new(loaded.host.gateway.clone()),
     ));
     let live_installed = decide::LiveInstalled::from_revisions(&revisions);
     let decisions = decide::broker(
-        loaded.registry.clone(),
+        catalog.clone(),
         fenced.clone(),
         live_installed.clone(),
         observe.tracer(),
@@ -340,6 +351,7 @@ async fn run_inner(
             settings: settings.clone(),
             host: loaded.host.clone(),
             registry: loaded.registry.clone(),
+            catalog: catalog.clone(),
             store: fenced.clone(),
             secrets: secrets.clone(),
             uid: loaded.uid,
@@ -360,7 +372,7 @@ async fn run_inner(
     let prepared_admin = if roles.contains(&Role::Admin) {
         let deps = admin::Deps {
             host: loaded.host.clone(),
-            registry: loaded.registry.clone(),
+            catalog: catalog.clone(),
             store: fenced.clone(),
             observe: observe.clone(),
             uid: loaded.uid,
@@ -376,7 +388,7 @@ async fn run_inner(
     };
     let prepared_scheduler = roles.contains(&Role::Scheduler).then(|| {
         scheduler::prepare(&scheduler::Deps {
-            registry: loaded.registry.clone(),
+            catalog: catalog.clone(),
             store: fenced.clone(),
             observe: observe.clone(),
             stop: stop.clone(),
@@ -388,6 +400,7 @@ async fn run_inner(
             host: loaded.host.clone(),
             settings: settings.clone(),
             registry: loaded.registry.clone(),
+            catalog: catalog.clone(),
             store: fenced.clone(),
             raw_store: store.clone(),
             live_revision: live_revision.clone(),
@@ -444,6 +457,13 @@ async fn run_inner(
             "restored pinned historical profile revisions"
         );
     }
+    // Preparing can take many seconds: look again before the first message is judged, so access removed meanwhile is gone.
+    if let Err(error) = catalog.load().await {
+        tracing::warn!(
+            ?error,
+            "cannot read access rows again — keeping the ones read at startup"
+        );
+    }
     if let Some(prepared) = prepared_gateway {
         prepared.open(&mut tasks);
     }
@@ -456,6 +476,7 @@ async fn run_inner(
     if let Some(prepared) = prepared_worker {
         prepared.open(&mut tasks);
     }
+    let access_watch = catalog.watch(stop.clone());
     if own_signals {
         watch_signals(stop.clone());
     }
@@ -485,6 +506,7 @@ async fn run_inner(
     if let Some(rereader) = rereader {
         rereader.abort();
     }
+    access_watch.abort();
     observe.flush().await;
     failure.map_or(Ok(()), Err)
 }

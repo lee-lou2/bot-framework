@@ -132,7 +132,7 @@ pub fn decode(bundle: &[u8], limits: &Limits) -> Result<Tree, Issue> {
     Ok(Tree { files, dirs })
 }
 
-/// Policy revision bound to approvals; omits empty `openai` and `super_admins` keys so policy hashes stay stable across optional fields.
+/// Policy revision bound to approvals; omits empty `openai`, `super_admins`, and `features` keys so policy hashes stay stable across optional fields.
 pub fn policy_revision(built: &Built) -> Revision {
     let parts = &built.parts;
     let mut triggers = Map::new();
@@ -174,6 +174,17 @@ pub fn policy_revision(built: &Built) -> Revision {
     if !parts.super_admins.is_empty() {
         let admins: Vec<&str> = parts.super_admins.iter().map(|id| id.0.as_str()).collect();
         doc["super_admins"] = json!(admins);
+    }
+    if !parts.features.is_empty() {
+        let features: Map<String, Value> = parts
+            .features
+            .iter()
+            .map(|(id, f)| {
+                let entry = json!({"title": f.title, "read": f.read, "write": f.write});
+                (id.clone(), entry)
+            })
+            .collect();
+        doc["features"] = Value::Object(features);
     }
     Revision(sha256_hex(canonical_json(&doc).as_bytes()))
 }

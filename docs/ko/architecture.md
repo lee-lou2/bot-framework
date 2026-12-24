@@ -55,13 +55,15 @@ flowchart LR
 - **Broker:** 단일 권한 검증·승인·감사 게이트(`Broker::call`)입니다. 로컬 MCP 서버를 `srt` 안에서 실행하거나 호스트에 등록된 원격 Streamable HTTP 서버에 직접 연결합니다([MCP 도구](plugins.md)). 또한 VM 기반 CLI의 업스트림 모델 호출을 프록시합니다.
 - **Store & Admin:** `bot-store`는 접수, 큐, 메모리, 승인, 영수증, 아웃박스 행을 PostgreSQL에 저장합니다. `bot-admin`은 호출자 권한 범위로 제한된 axum Admin UI/API를 제공하고, OTLP 트레이스/로그(요청·자식·시도·도구 ID 연결) 및 Sentry 호환 이슈를 내보내며, 수집기가 실패하더라도 원장 내구성에는 영향을 주지 않습니다.
 
+모든 역할은 프로필을 하나의 카탈로그로 읽으며, 이 카탈로그가 [`features`](profile-spec.md#기능-대화에서-바꾸는-권한)를 선언한 스냅샷 위에 데이터베이스의 권한 행을 덮습니다. 활성화, 프로필 번들, 사전 승인, 정적 예약은 작성한 프로필을 그대로 씁니다.
+
 8가지 핵심 개념인 **프로필**(격리 단위), **에이전트**(역할 폴더), **스킬**(지침 + 도구), **게이트웨이**(인그레스/이그레스), **트리거**(실행 조건), **실행(run)**(작업 단위), **브로커**(도구 게이트), **이펙트**(외부 쓰기)와 크레이트별 코드 식별자는 [용어집](glossary.md)에 정리되어 있습니다.
 
 ### VM 호스팅 모델 CLI가 브로커에 연결하는 방식
 
 VM CLI 모드(`claude-cli`, `codex-cli`, `agy-cli`)에서 워커는 공유 앵커 VM을 통해 호스트 전용 네트워크를 유지하고, 릴레이 리스너의 실제 IP와 TCP 포트를 모델 VM 내부의 신뢰할 수 있는 `bot-init`에 전달합니다. 사설 네트워크는 다른 호스트 포트나 피어 VM에도 도달할 수 있으므로, `bot-init`은 먼저 VM 방화벽을 설정하고 권한을 강등한 뒤 고정된 모델 CLI를 실행합니다. 모든 릴레이 요청은 현재 실행의 활성 리스(`claim`)와 해당 별칭의 와이어 프로토콜에 바인딩된 세션 토큰으로 인증됩니다.
 
-워커는 프로바이더 KV 캐시가 턴 사이에 유지되도록 정적 섹션(에이전트 지침, 스킬 본문, `knowledge/knowledge.yaml` 활성 시 `GUIDE.md` 기반 `## Knowledge Guide`, `inline_cached` 컬렉션 또는 일반 `knowledge/*.md` 정적 문서 기반 `## Knowledge`, `tool_exposure` 지연 모드 시 `## Deferred Tools`)을 앞에 두고 요청별 동적 섹션(호스트가 인증한 `## Request Context` — 채널·기원, 대화·스레드·메시지 식별자, HTTP 경로 또는 API 모델, 요청자, 첨부 참조, 위임된 자식에게 자동 상속 — 과 일반·선언형 지식 실행 모두에서 항상 출력되는 `## Current Time` 기준 시각 프레이밍)을 뒤에 배치해 읽기 전용 `/bot/AGENTS.md`로 조합합니다(`claude-cli`는 `--append-system-prompt-file /bot/AGENTS.md`로, `codex-cli`와 `agy-cli`는 `/bot`에서 자동 로드하며 `agy-cli`는 24 KB 규칙 제한을 넘기지 않도록 필요 시 도구 스키마를 stdin으로 넘깁니다). 회상된 메모리는 구성원이 편집할 수 있으므로 출처 태그를 붙여 신뢰된 시스템 지침이 아닌 사용자 입력으로 주입합니다.
+워커는 프로바이더 KV 캐시가 턴 사이에 유지되도록 정적 섹션(에이전트 지침, 스킬 본문, `knowledge/knowledge.yaml` 활성 시 `GUIDE.md` 기반 `## Knowledge Guide`, `inline_cached` 컬렉션 또는 일반 `knowledge/*.md` 정적 문서 기반 `## Knowledge`, `tool_exposure` 지연 모드 시 `## Deferred Tools`)을 앞에 두고 요청별 동적 섹션(호스트가 인증한 `## Request Context` — 채널·기원, 대화·스레드·메시지 식별자, HTTP 경로 또는 API 모델, 요청자, 첨부 참조, 위임된 자식에게 자동 상속 — 과 일반·선언형 지식 실행 모두에서 항상 출력되는 `## Current Time` 기준 시각 프레이밍)을 뒤에 배치해 읽기 전용 `/bot/AGENTS.md`로 조합합니다(`claude-cli`는 `--append-system-prompt-file /bot/AGENTS.md`로, `codex-cli`와 `agy-cli`는 `/bot`에서 자동 로드하며 `agy-cli`는 24 KB 규칙 제한을 넘기지 않도록 필요 시 도구 스키마를 stdin으로 넘깁니다). 회상된 메모리는 구성원이 편집할 수 있으므로 출처 태그를 붙여 신뢰된 시스템 지침이 아닌 사용자 입력으로 주입합니다. [지시만 보는 에이전트](profile-spec.md#지시만-보는-에이전트)는 정적 섹션, 요청 정보, 지시만 받고 첨부 참조·대화 이력·주변 메시지·메모리·선호는 받지 않습니다.
 
 대화 이력(최대 20회 실행, 64 KiB)의 이전 사용자 메시지에는 프로필 시간대 기준 `[이름 · MM-DD HH:MM]` 표시를 붙여 누가 얼마나 전에 말했는지 모델이 알 수 있게 합니다. 시각은 모든 채널에서 호스트가 접수한 시각이고, 이름은 Telegram에서만 오며 본인이 정한 값이므로 인증된 `requester` 옆에 `requester_name`(미검증 표시)으로도 보여 줍니다. 에이전트의 답에는 표시를 붙이지 않으며, OpenAI 호환 API 실행은 호출자가 보낸 턴만 사용합니다.
 
