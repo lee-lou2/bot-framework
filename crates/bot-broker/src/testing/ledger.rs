@@ -516,6 +516,10 @@ impl CallLedger for MemLedger {
             if !allowed {
                 return Err(Error::Conflict);
             }
+            if matches!(finish.outcome, Outcome::Released) {
+                i.pictures
+                    .retain(|(run, held, _)| !(*run == finish.attempt.run && *held == finish.call));
+            }
             let (next, label): (CallPhase, &str) = match finish.outcome {
                 Outcome::Done(payload) => (CallPhase::Done(payload), "call.done"),
                 Outcome::Released => (CallPhase::Open { approval: None }, "call.released"),

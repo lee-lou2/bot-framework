@@ -41,6 +41,7 @@ pub struct SlackSender {
     creds: Arc<Credentials>,
     threads: Option<Arc<dyn BotThreads>>,
     ux: Option<Arc<super::ux::SlackUx>>,
+    uploads: upload::Uploads,
 }
 
 impl SlackSender {
@@ -50,7 +51,15 @@ impl SlackSender {
             creds,
             threads: None,
             ux: None,
+            uploads: upload::Uploads::default(),
         }
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    #[must_use]
+    pub fn with_upload_budget(mut self, budget: std::time::Duration) -> Self {
+        self.uploads.budget = budget;
+        self
     }
 
     #[must_use]
@@ -435,7 +444,10 @@ impl Sender for SlackSender {
             };
             let delivery = match (effective.attachments.is_empty(), &effective.approval) {
                 (true, _) => self.post(&token, channel, thread, &effective).await,
-                (false, None) => self.upload(&token, channel, thread, &effective).await,
+                (false, None) => {
+                    self.upload(&token, channel, thread, &item.key, &effective)
+                        .await
+                }
                 (false, Some(_)) => Delivery::Rejected,
             };
             if let Some(guard) = reply_guard {

@@ -271,7 +271,11 @@ impl Store {
                 }
                 let activation = current_set.ok_or(Error::Stale)?;
                 // Pictures cannot be shown on the approval card, so they stay behind and the reply says so.
-                let held = crate::pictures::count_of_tree(&mut tx, &run.profile, &run.id).await?;
+                let held = if crate::pictures::withheld(&result) {
+                    0
+                } else {
+                    crate::pictures::count_of_tree(&mut tx, &run.profile, &run.id).await?
+                };
                 let mut draft = DeliveryDraft {
                     activation: Revision(activation.clone()),
                     target: DeliveryTarget {

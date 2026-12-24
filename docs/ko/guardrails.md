@@ -15,7 +15,7 @@
 3. **초안 평가 (`check_draft`):** 우회 방지 정규화(NFKC, 제로폭·양방향 제어문자 제거, 키릴/그리스 유사문자 폴딩, 공백 축약)를 수행한 뒤 PII/시크릿, 내부 유출, 신뢰 출처 전용 팩트, 링크, 절 단위 정규식 정책, 구조를 스캔합니다.
 4. **도구 없는 1회 유도 재작성:** 단계 실행 러너에서 `check_draft`가 실패하면 워커는 `tools: []` 상태로 PII가 없는 고정 위반 코드와 힌트만 주입해 최대 **1회** 재작성 턴을 실행하고(중복 도구 부작용 0건 보장), 다시 정제·검증합니다.
 5. **문장 구제 (`salvage`):** `hard` 위반이 **0건**(`salvageable` 이슈만 존재)일 때만 위반 문장을 제거하고 남은 메시지가 깨끗하게 재검증을 통과할 때 채택합니다. 한 문단으로 합쳐야만 `structure` 한도를 지키는 경우가 아니면 원래 줄바꿈을 유지합니다.
-6. **Fail-closed 전송 전 게이트 (`check_pre_send`):** 응답 커밋 직전에 모든 검사를 다시 실행합니다. 실패가 남으면 외부 출력 텍스트를 `fallback_message`로 치환하고 PII가 없는 `worker.guard` 스팬 속성(`bot.guard.outcome`: `ok` / `rewritten_ok` / `blocked`, `bot.guard.codes`)만 기록합니다.
+6. **Fail-closed 전송 전 게이트 (`check_pre_send`):** 응답 커밋 직전에 모든 검사를 다시 실행합니다. 실패가 남으면 외부 출력 텍스트를 `fallback_message`로 치환하고 PII가 없는 `worker.guard` 스팬 속성(`bot.guard.outcome`: `ok` / `rewritten_ok` / `blocked`, `bot.guard.codes`)만 기록합니다. 차단된 답에는 그 실행의 도구 그림도 보내지 않습니다(차단된 하위 실행의 그림은 버립니다).
 
 ## `guard.yaml` 설정 레퍼런스
 

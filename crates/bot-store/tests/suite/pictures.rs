@@ -429,6 +429,25 @@ async fn another_destination_gets_the_text_and_a_line_about_the_pictures() {
 }
 
 #[tokio::test]
+async fn a_blocked_answer_for_another_destination_says_nothing_about_pictures() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let run = crate::support::delivery::destination_run(&db, ConversationKind::Direct).await;
+    hold(&db, &run.attempt, "c1", &[1]).await;
+    settle(&db, &run.attempt, "c1").await;
+    let mut blocked = done("fallback");
+    blocked.result =
+        JsonPayload(json!({"text": "fallback", "guard": {"outcome": "blocked"}}).to_string());
+    let draft = replies(&db)
+        .draft(run.attempt.clone(), Some(blocked))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(draft.answers[0].0, json!({"text": "fallback"}).to_string());
+}
+
+#[tokio::test]
 async fn a_sweep_removes_what_a_finished_tree_left_and_keeps_live_ones() {
     let Some(db) = TestDb::new().await else {
         return;
@@ -448,4 +467,103 @@ async fn a_sweep_removes_what_a_finished_tree_left_and_keeps_live_ones() {
     hold(&db, &live.attempt, "c1", &[2]).await;
     assert!(runs(&db).claim().await.unwrap().is_none());
     assert_eq!(count(&db).await, 1, "a live run keeps its pictures");
+}
+
+#[tokio::test]
+async fn a_released_call_leaves_no_picture_behind() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let run = leased_in(&db, "r", channel()).await;
+    // Its pictures are stored, then the call is released to run again and returns none this time.
+    hold(&db, &run.attempt, "c1", &[1]).await;
+    calls(&db)
+        .finish(FinishCall {
+            attempt: run.attempt.clone(),
+            call: call("c1"),
+            outcome: Outcome::Released,
+        })
+        .await
+        .unwrap();
+    assert_eq!(count(&db).await, 0);
+    calls(&db)
+        .start(start_call(&run.attempt, "c1", None))
+        .await
+        .unwrap();
+    settle(&db, &run.attempt, "c1").await;
+    reply(&db, &run.attempt, "The page could not be captured.").await;
+    let out = sent(&db).await;
+    assert_eq!((out.len(), marks(&out)), (1, Vec::new()));
+}
+
+#[tokio::test]
+async fn pictures_go_after_the_answers_files() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let run = leased_in(&db, "r", channel()).await;
+    hold(&db, &run.attempt, "c1", &[1, 2]).await;
+    settle(&db, &run.attempt, "c1").await;
+    let file =
+        json!({"attachments": [{"name": "attachment.md", "type": "text/plain", "data": "aGk="}]});
+    let answer = Finish {
+        result: JsonPayload(json!({"text": "summary"}).to_string()),
+        answers: vec![
+            JsonPayload(json!({"text": "summary"}).to_string()),
+            JsonPayload(file.to_string()),
+        ],
+    };
+    runs(&db)
+        .finish_with(run.attempt.clone(), answer, RunOutcome::default())
+        .await
+        .unwrap();
+    // A picture that has to wait holds back only the pictures behind it.
+    let names: Vec<Value> = sent(&db)
+        .await
+        .iter()
+        .map(|item| body(item)["attachments"][0]["name"].clone())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            Value::Null,
+            json!("attachment.md"),
+            json!("picture-1.png"),
+            json!("picture-2.png")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_blocked_answer_goes_without_the_pictures() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let blocked = || Finish {
+        result: JsonPayload(
+            json!({"text": "fallback", "guard": {"outcome": "blocked", "codes": ["x"]}})
+                .to_string(),
+        ),
+        answers: vec![JsonPayload(json!({"text": "fallback"}).to_string())],
+    };
+    let root = leased_in(&db, "r", channel()).await;
+    hold(&db, &root.attempt, "p1", &[1]).await;
+    settle(&db, &root.attempt, "p1").await;
+    let child = delegate_to(&db, &root.attempt).await;
+    hold(&db, &child.attempt, "k1", &[2]).await;
+    settle(&db, &child.attempt, "k1").await;
+    runs(&db)
+        .finish_with(child.attempt.clone(), blocked(), RunOutcome::default())
+        .await
+        .unwrap();
+    assert_eq!(count(&db).await, 1, "the blocked child's picture is gone");
+    let root = runs(&db).claim().await.unwrap().unwrap();
+    runs(&db)
+        .finish_with(root.attempt.clone(), blocked(), RunOutcome::default())
+        .await
+        .unwrap();
+    let out = sent(&db).await;
+    assert_eq!(out.len(), 1);
+    assert_eq!(body(&out[0]), json!({"text": "fallback"}));
+    assert_eq!(count(&db).await, 0);
 }

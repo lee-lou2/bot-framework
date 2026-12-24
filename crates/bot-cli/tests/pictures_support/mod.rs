@@ -102,7 +102,7 @@ tools:
     input: {type: object, properties: {seconds: {type: integer}}, additionalProperties: false}
 "#;
 
-fn write_profile(dir: &Path) {
+fn write_profile(dir: &Path, extra: &[(&str, &str)]) {
     let profile = dir.join("personal");
     for sub in ["agents/main", "agents/looker", "skills/capture"] {
         fs::create_dir_all(profile.join(sub)).unwrap();
@@ -122,6 +122,9 @@ fn write_profile(dir: &Path) {
         "Use capture.take to take pictures.\n",
     );
     put("skills/capture/tools.yaml", TOOLS);
+    for (path, text) in extra {
+        put(path, text);
+    }
 }
 
 pub struct PictureBot {
@@ -144,6 +147,11 @@ impl Drop for PictureBot {
 impl PictureBot {
     /// `None` without PostgreSQL, `srt`, or `python3`.
     pub async fn start() -> Option<Self> {
+        Self::start_with(&[]).await
+    }
+
+    /// Like `start`, with more files in the profile, each a path and its text.
+    pub async fn start_with(extra: &[(&str, &str)]) -> Option<Self> {
         let schema = Schema::create()?;
         if !have_srt_and_python() {
             return None;
@@ -153,7 +161,7 @@ impl PictureBot {
             .tempdir_in("/tmp")
             .unwrap();
         let profiles = dir.path().join("profiles");
-        write_profile(&profiles);
+        write_profile(&profiles, extra);
         let server = package(dir.path(), CAMERA);
         let llm = FakeLlm::start().await;
         let tg = FakeTelegram::start().await;
@@ -205,6 +213,8 @@ impl PictureBot {
                 // (sandbox start-up) still spreads its attempts over a while.
                 backoff_base: Duration::from_millis(500),
                 backoff_cap: Duration::from_secs(5),
+                // Many bots run side by side against one server.
+                max_connections: 6,
                 ..bot_store::Config::default()
             }),
         };

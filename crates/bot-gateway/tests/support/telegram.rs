@@ -4,6 +4,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use bot_core::profile::{Adapter, Snapshot};
@@ -43,9 +44,18 @@ pub struct RecordedCall {
 struct FakeState {
     calls: Mutex<Vec<RecordedCall>>,
     updates: Mutex<VecDeque<Value>>,
-    failures: Mutex<VecDeque<(String, StatusCode, Value)>>,
+    failures: Mutex<VecDeque<(String, Failure)>>,
     files: Mutex<HashMap<String, Vec<u8>>>,
     next_msg_id: Mutex<u64>,
+}
+
+enum Failure {
+    Answer(StatusCode, Value),
+    /// A body that is not JSON, as a proxy answers.
+    Text(StatusCode, &'static str),
+    /// The connection closes before the answer is complete.
+    Drop,
+    Stall(Duration),
 }
 
 pub struct FakeTelegram {
@@ -89,11 +99,28 @@ impl FakeTelegram {
 
     /// Answers the next call to `method` with this status and body instead of succeeding.
     pub fn fail_next(&self, method: &str, status: StatusCode, body: Value) {
+        self.queue(method, Failure::Answer(status, body));
+    }
+
+    /// Like `fail_next`, with a body that is not JSON.
+    pub fn garble_next(&self, method: &str, status: StatusCode, body: &'static str) {
+        self.queue(method, Failure::Text(status, body));
+    }
+
+    pub fn drop_next(&self, method: &str) {
+        self.queue(method, Failure::Drop);
+    }
+
+    pub fn stall_next(&self, method: &str, delay: Duration) {
+        self.queue(method, Failure::Stall(delay));
+    }
+
+    fn queue(&self, method: &str, failure: Failure) {
         self.state
             .failures
             .lock()
             .unwrap()
-            .push_back((method.to_owned(), status, body));
+            .push_back((method.to_owned(), failure));
     }
 
     pub fn calls(&self, method: &str) -> Vec<RecordedCall> {
@@ -144,7 +171,7 @@ async fn handle(
     State(state): State<Arc<FakeState>>,
     Path((_bot, method)): Path<(String, String)>,
     bytes: axum::body::Bytes,
-) -> (StatusCode, Json<Value>) {
+) -> Response {
     let body_text = String::from_utf8_lossy(&bytes).into_owned();
     let body_json = serde_json::from_slice::<Value>(&bytes).ok();
     state.calls.lock().unwrap().push(RecordedCall {
@@ -154,13 +181,31 @@ async fn handle(
     });
     let injected = {
         let mut failures = state.failures.lock().unwrap();
-        let at = failures.iter().position(|(name, _, _)| *name == method);
+        let at = failures.iter().position(|(name, _)| *name == method);
         at.and_then(|at| failures.remove(at))
     };
-    if let Some((_, status, body)) = injected {
-        return (status, Json(body));
+    match injected {
+        Some((_, Failure::Answer(status, body))) => return (status, Json(body)).into_response(),
+        Some((_, Failure::Text(status, body))) => return (status, body).into_response(),
+        Some((_, Failure::Drop)) => {
+            let broken = futures_util::stream::once(async {
+                Err::<axum::body::Bytes, _>(std::io::Error::other("connection dropped"))
+            });
+            return axum::body::Body::from_stream(broken).into_response();
+        }
+        Some((_, Failure::Stall(delay))) => tokio::time::sleep(delay).await,
+        None => {}
     }
-    match method.as_str() {
+    reply_to(&state, &method, &body_text, body_json.as_ref()).into_response()
+}
+
+fn reply_to(
+    state: &FakeState,
+    method: &str,
+    body_text: &str,
+    body_json: Option<&Value>,
+) -> (StatusCode, Json<Value>) {
+    match method {
         "getMe" => (
             StatusCode::OK,
             Json(
@@ -168,7 +213,7 @@ async fn handle(
             ),
         ),
         "getFile" => {
-            let id = body_json.as_ref().and_then(|v| v["file_id"].as_str());
+            let id = body_json.and_then(|v| v["file_id"].as_str());
             let path = format!("files/{}", id.unwrap_or_default());
             (
                 StatusCode::OK,
@@ -186,10 +231,9 @@ async fn handle(
             let mut next = state.next_msg_id.lock().unwrap();
             *next += 1;
             let chat_id = body_json
-                .as_ref()
                 .and_then(|v| v["chat_id"].as_i64())
                 .or_else(|| {
-                    multipart_field(&body_text, "chat_id").and_then(|s| s.parse::<i64>().ok())
+                    multipart_field(body_text, "chat_id").and_then(|s| s.parse::<i64>().ok())
                 })
                 .unwrap_or(USER_ID as i64);
             let chat_type = if chat_id < 0 { "supergroup" } else { "private" };

@@ -208,7 +208,9 @@ pub(crate) async fn end_run_into(
     .execute(&mut **tx)
     .await?;
     crate::approvals::close_for_run(tx, &run.profile, &run.id).await?;
-    crate::pictures::release(tx, run, matches!(end, End::Succeeded(_))).await?;
+    // An answer a guard blocked counts as no success here: its pictures go with it.
+    let succeeded = matches!(end, End::Succeeded(result) if !crate::pictures::withheld(result));
+    crate::pictures::release(tx, run, succeeded).await?;
     // Close open tool holds only; outbox reply delivery holds remain independent.
     sqlx::query(
         "update bot_holds set closed_ms = bot_now_ms()
@@ -377,8 +379,8 @@ impl Store {
                 .await?;
         let quiet = quiet_completion(quiet, &final_text(&result));
         let silent = quiet && !answers.iter().any(|a| has_attachments(a));
-        // The root's answer takes the tree's pictures with it, unless it has nothing to say.
-        let held = if run.parent.is_none() && !quiet {
+        // The root's answer takes the tree's pictures with it, unless it has nothing to say or a guard replaced it.
+        let held = if run.parent.is_none() && !quiet && !pictures::withheld(&result) {
             pictures::of_tree(&mut tx, &run.profile, &run.id).await?
         } else {
             Vec::new()
