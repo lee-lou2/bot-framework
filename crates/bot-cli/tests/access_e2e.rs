@@ -63,7 +63,7 @@ async fn a_person_is_let_in_by_chat_and_every_change_applies_without_a_restart()
         kim().as_str(),
         "Kim",
         "Calculator",
-        "none → read",
+        "no access → read only",
         "member",
         "adds a new person",
         "not verified",
