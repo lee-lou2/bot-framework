@@ -50,6 +50,14 @@ pub(super) fn world(revision: &str) -> Arc<bot_core::profile::Snapshot> {
 }
 
 pub(super) fn rig(secret: bool) -> Rig {
+    rig_with(secret, |catalog| catalog)
+}
+
+/// A rig whose gate reads profiles through `seen`.
+fn rig_with(
+    secret: bool,
+    seen: impl FnOnce(Arc<FakeCatalog>) -> Arc<dyn bot_core::profile::ProfileCatalog>,
+) -> Rig {
     let clock = Arc::new(ManualClock::new(1_000));
     let catalog = Arc::new(FakeCatalog::new());
     catalog.publish(world("r1"));
@@ -72,7 +80,7 @@ pub(super) fn rig(secret: bool) -> Rig {
     };
     let gate = PrivateGate::new(
         PrivateParts {
-            catalog: catalog.clone(),
+            catalog: seen(catalog.clone()),
             ledger: ledger.clone(),
             secrets: Arc::new(FakeSecrets::new(&entries)),
             sealer: Arc::new(FakeSealer),
@@ -549,4 +557,33 @@ async fn a_server_the_host_cannot_run_is_refused_before_a_private_input_is_store
     let result = receive(&r, standard("req-state")).await;
     assert!(matches!(result, Err(Error::Denied)), "{result:?}");
     assert!(r.runner.jobs().is_empty() && r.ledger.stored().is_empty());
+}
+
+/// A catalog in which another process has just taken a role away: seen only after `refresh`.
+struct Later(Arc<FakeCatalog>, Arc<bot_core::profile::Snapshot>);
+
+impl bot_core::profile::ProfileCatalog for Later {
+    fn active(
+        &self,
+    ) -> Arc<std::collections::BTreeMap<ProfileId, Arc<bot_core::profile::Snapshot>>> {
+        bot_core::profile::ProfileCatalog::active(self.0.as_ref())
+    }
+    fn lookup(&self, p: &ProfileId, r: &Revision) -> Option<Arc<bot_core::profile::Snapshot>> {
+        self.0.lookup(p, r)
+    }
+    fn refresh(&self) -> bot_core::port::Reply<'_, ()> {
+        self.0.publish(self.1.clone());
+        Box::pin(std::future::ready(Ok(())))
+    }
+}
+
+#[tokio::test]
+async fn access_revoked_by_another_process_stops_a_private_dm_tool() {
+    let mut revoked = (*world("r1")).clone();
+    let owner = PrincipalId("local:owner".into());
+    revoked.members.insert(owner, ["reader".to_owned()].into());
+    let r = rig_with(true, |catalog| Arc::new(Later(catalog, Arc::new(revoked))));
+    let decision = receive(&r, standard("after-revoke")).await;
+    assert!(matches!(decision, Err(Error::Denied)), "{decision:?}");
+    assert!(r.runner.jobs().is_empty());
 }
