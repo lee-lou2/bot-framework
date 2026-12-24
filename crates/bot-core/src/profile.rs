@@ -23,6 +23,8 @@ pub struct Snapshot {
     pub bindings: BTreeMap<BindingId, Binding>,
     pub roles: BTreeMap<String, Scopes>,
     pub members: BTreeMap<PrincipalId, BTreeSet<String>>,
+    /// Readable names `profile.yaml` gives its members; a database row's name comes first.
+    pub member_names: BTreeMap<PrincipalId, String>,
     /// Features people can be given one by one; empty when the profile declares none.
     pub features: BTreeMap<String, Feature>,
     /// Per-person feature levels laid over the roles; empty unless the access overlay set them.

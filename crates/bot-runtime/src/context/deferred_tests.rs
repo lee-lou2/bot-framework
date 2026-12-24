@@ -81,6 +81,7 @@ fn make_snapshot(tool_count: usize, exposure: ToolExposure) -> Snapshot {
         members: BTreeMap::new(),
         features: Default::default(),
         levels: Default::default(),
+        member_names: Default::default(),
         super_admins: BTreeSet::new(),
         policy: Policy {
             scopes: BTreeSet::from(["run".into(), "ops.read".into()]),

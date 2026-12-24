@@ -8,6 +8,7 @@ use crate::{
 };
 use bot_core::{
     id::{AgentId, BindingId, PrincipalId},
+    identity::display_name,
     profile::{Adapter, ApprovalRoute, Policy},
     slack::{SlackEvent, default_channel_events},
 };
@@ -210,9 +211,19 @@ fn parse_members(
                 ),
             }
         }
+        let name = obj.get("name").and_then(Value::as_str);
+        if name.is_some_and(|name| display_name(name).as_deref() != Some(name)) {
+            issues.error_at(
+                "member-name",
+                "profile.yaml",
+                format!("{at}/name"),
+                "a member name is one line of visible text without `[`, `]` or extra spaces",
+            );
+        }
         let principal = PrincipalId(identity.to_owned());
         let member = Member {
             identity: principal.clone(),
+            name: name.map(str::to_owned),
             kind,
             roles: member_roles,
             scopes: scopes.intersection(&policy.scopes).cloned().collect(),

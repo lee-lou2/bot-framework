@@ -196,6 +196,7 @@ mod tests {
                     members: BTreeMap::new(),
                     features: BTreeMap::new(),
                     levels: BTreeMap::new(),
+                    member_names: Default::default(),
                     super_admins: BTreeSet::new(),
                     policy: Policy {
                         scopes: BTreeSet::new(),

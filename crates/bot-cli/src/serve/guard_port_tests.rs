@@ -47,6 +47,7 @@ fn single_agent_snapshot(id: &str, rev: &str, guard_yaml: &str) -> Snapshot {
         members: BTreeMap::new(),
         features: Default::default(),
         levels: Default::default(),
+        member_names: Default::default(),
         super_admins: BTreeSet::new(),
         policy: Policy {
             scopes: BTreeSet::new(),

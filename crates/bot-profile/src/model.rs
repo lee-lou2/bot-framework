@@ -23,6 +23,8 @@ pub enum ProfileVersion {
 #[derive(Clone, Debug)]
 pub struct Member {
     pub identity: PrincipalId,
+    /// Readable name for listings and name lookup; never an identity.
+    pub name: Option<String>,
     pub kind: bot_core::identity::IdentityKind,
     pub roles: BTreeSet<String>,
     /// Union of role scopes intersected with the profile policy ceiling.

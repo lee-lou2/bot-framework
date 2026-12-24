@@ -278,6 +278,7 @@ pub(super) fn snapshot(members: &[&str], with_binding: bool) -> Arc<Snapshot> {
             .collect(),
         features: Default::default(),
         levels: Default::default(),
+        member_names: Default::default(),
         super_admins: BTreeSet::new(),
         policy: Policy {
             scopes: scopes(&["run", "calendar.read"]),

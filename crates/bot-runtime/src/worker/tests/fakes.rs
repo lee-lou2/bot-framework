@@ -87,6 +87,7 @@ pub(super) fn snapshot() -> Snapshot {
         )]),
         features: Default::default(),
         levels: Default::default(),
+        member_names: Default::default(),
         super_admins: BTreeSet::new(),
         policy: Policy {
             scopes: scopes(&["run", "calendar.read", "calendar.delete"]),
