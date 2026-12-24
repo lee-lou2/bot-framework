@@ -5,7 +5,8 @@
 use crate::{copy::Copy, reply::Card};
 use bot_core::{
     access::plan::{
-        CARD_ACCESS, CARD_ALSO, CARD_CHANGE, CARD_NAME, CARD_NAME_NOTE, CARD_PERSON, CARD_ROLE,
+        CARD_ACCESS, CARD_ALSO, CARD_CHANGE, CARD_KEPT, CARD_NAME, CARD_NAME_NOTE, CARD_PERSON,
+        CARD_ROLE,
     },
     builtin::access_tool,
     cards::{
@@ -124,6 +125,7 @@ fn access_line(copy: &Copy, label: &str, value: &str) -> (String, String) {
     for (prefix, text) in [
         (CARD_ACCESS, "Access: {feature}"),
         (CARD_ALSO, "Also: {feature}"),
+        (CARD_KEPT, "Kept: {feature}"),
     ] {
         if let Some(feature) = label.strip_prefix(prefix) {
             let levels: Vec<&str> = value
@@ -263,6 +265,7 @@ mod tests {
     fn an_access_card_names_the_person_first_and_speaks_the_hosts_words() {
         let args = json!({
             "Access: Browser": "none → read", "Also: Notes": "write → none", "Change": "adds a new person",
+            "Kept: Website": "write",
             "Name": "none", "Name note": "chosen by them, not verified", "Person": "telegram:5", "Role": "guest",
         });
         let card = |tool: &str| {
@@ -274,10 +277,11 @@ mod tests {
         assert_eq!(
             view(&card("access.grant"), &Copy::default()).body,
             "Name: none\nName note: chosen by them, not verified\nPerson: telegram:5\nChange: adds a new person\n\
-             Role: guest\nAccess: Browser: no access → read only\nAlso: Notes: read and write → no access"
+             Role: guest\nAccess: Browser: no access → read only\nAlso: Notes: read and write → no access\n\
+             Kept: Website: read and write"
         );
         let own = copy(
-            json!({"Access: {feature}": "{feature}", "no access": "없음", "read only": "보기", "adds a new person": "새로 등록", "guest": "손님"}),
+            json!({"Access: {feature}": "{feature}", "Kept: {feature}": "유지: {feature}", "read and write": "읽고 쓰기", "no access": "없음", "read only": "보기", "adds a new person": "새로 등록", "guest": "손님"}),
         );
         assert!(own.validate().is_ok());
         let body = view(&card("access.grant"), &own).body;
@@ -286,6 +290,7 @@ mod tests {
             "Change: 새로 등록",
             "Role: 손님",
             "Browser: 없음 → 보기",
+            "유지: Website: 읽고 쓰기",
         ] {
             assert!(body.lines().any(|l| l == line), "{line}: {body}");
         }

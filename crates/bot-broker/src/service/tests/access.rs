@@ -312,13 +312,13 @@ fn the_list_names_people_only_in_a_dm_or_the_terminal() {
 #[test]
 fn a_grant_waits_for_its_approval_and_then_does_what_the_card_showed() {
     let rig = Rig::new(&[]);
-    rig.desk.knock("telegram:9", "Nine");
+    rig.desk.knock("slack:home/U9ABCDE", "Nine");
     let nonce = awaiting(rig.owner("c1", ACCESS_GRANT_TOOL, GRANT_NINE));
     assert!(rig.desk.writes().is_empty());
     let stored = rig.w.ledger.stored_approval(&nonce);
     for part in [
         "Person",
-        "telegram:9",
+        "slack:home/U9ABCDE",
         "Nine",
         "Browser",
         "none → write",
@@ -334,10 +334,18 @@ fn a_grant_waits_for_its_approval_and_then_does_what_the_card_showed() {
     rig.decide(&nonce, "local:owner").unwrap();
     let reply = done(rig.owner("c1", ACCESS_GRANT_TOOL, GRANT_NINE));
     assert!(reply.contains(r#""ok":true"#), "{reply}");
+    assert!(
+        stored.card.0.contains("Role"),
+        "the approver saw the base role"
+    );
+    assert!(
+        !reply.contains("Role") && !reply.contains("member"),
+        "{reply}"
+    );
     assert_eq!(rig.w.ledger.approval_state(&nonce), ApprovalState::Consumed);
     let writes = rig.desk.writes();
     assert_eq!(writes.len(), 1);
-    assert_eq!(writes[0].principal, who("telegram:9"));
+    assert_eq!(writes[0].principal, who("slack:home/U9ABCDE"));
     assert_eq!(writes[0].actor, "local:owner");
     assert_eq!(writes[0].expected, 0);
     assert!(rig.audited("access.apply", "ok"));
@@ -346,7 +354,7 @@ fn a_grant_waits_for_its_approval_and_then_does_what_the_card_showed() {
     assert_eq!(again, reply);
     assert_eq!(rig.desk.writes().len(), 1);
     // The new person can now use what was given.
-    rig.add_member_run("r-new", "telegram:9");
+    rig.add_member_run("r-new", "slack:home/U9ABCDE");
     done(rig.call("r-new", "c1", "browser.click", "{}"));
 }
 
@@ -410,6 +418,20 @@ fn refusals_change_nothing_and_list_candidates_only_in_private() {
     assert!(boss.contains(r#""code":"role_unknown""#), "{boss}");
     assert!(rig.desk.writes().is_empty());
     assert!(rig.audited("access.reject", "person_unknown"));
+}
+
+#[test]
+fn a_knock_name_that_could_mean_an_unnamed_member_asks_for_the_principal() {
+    let rig = Rig::new(&[]);
+    rig.desk.knock("telegram:9", "Nine");
+    for (call, tool) in [("c1", ACCESS_GRANT_TOOL), ("c2", ACCESS_REVOKE_TOOL)] {
+        let reply = done(rig.owner(call, tool, r#"{"person":"Nine"}"#));
+        for part in [r#""code":"person_unverified""#, "telegram:9", "telegram:2"] {
+            assert!(reply.contains(part), "{part} in {reply}");
+        }
+    }
+    assert!(rig.desk.writes().is_empty());
+    assert!(rig.audited("access.reject", "person_unverified"));
 }
 
 #[test]
@@ -533,12 +555,12 @@ fn asking_for_what_someone_has_is_an_answer_not_a_failure() {
 #[test]
 fn a_refused_change_cannot_consume_an_approval_opened_for_another() {
     let rig = Rig::new(&[]);
-    rig.desk.knock("telegram:9", "Nine");
+    rig.desk.knock("slack:home/U9ABCDE", "Nine");
     let args = r#"{"person":"Nine","role":"member"}"#;
     let nonce = awaiting(rig.owner("c1", ACCESS_GRANT_TOOL, args));
     rig.decide(&nonce, "local:owner").unwrap();
     // The name now points at two people, so the approved call can no longer say who was meant.
-    rig.desk.knock("telegram:8", "Nine");
+    rig.desk.knock("slack:home/U8ABCDE", "Nine");
     let got = rig.owner("c1", ACCESS_GRANT_TOOL, args);
     assert!(matches!(got, Err(Error::Denied)), "{got:?}");
     assert!(rig.desk.writes().is_empty());

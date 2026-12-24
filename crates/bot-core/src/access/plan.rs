@@ -2,16 +2,11 @@
 //!
 //! Pure, so the tools and the command line decide the same way, and an approval card can be worked out again.
 
-use super::{Book, Edit, Level, Person, apply_levels, held_scopes, manageable, overlay};
-use crate::{
-    id::PrincipalId,
-    identity::{display_name, identity_kind},
-    profile::Snapshot,
+use super::{
+    Action, Book, Edit, Level, Person, apply_levels, held_scopes, overlay, resolve::resolve,
 };
+use crate::{id::PrincipalId, identity::display_name, profile::Snapshot};
 use std::collections::{BTreeMap, BTreeSet};
-
-/// Most candidates listed when a name does not point at one person.
-const MAX_CANDIDATES: usize = 20;
 
 pub const CARD_PERSON: &str = "Person";
 pub const CARD_NAME: &str = "Name";
@@ -21,6 +16,8 @@ pub const CARD_ROLE: &str = "Role";
 pub const CARD_ACCESS: &str = "Access: ";
 /// Features whose standing changes without being asked for: a role does it, or rows left from before.
 pub const CARD_ALSO: &str = "Also: ";
+/// Features a level from before still holds beyond what the new role gives.
+pub const CARD_KEPT: &str = "Kept: ";
 const UNVERIFIED: &str = "chosen by them, not verified";
 
 /// What someone asks for, as the tools and the command line take it.
@@ -62,6 +59,8 @@ pub enum Refusal {
     Disabled,
     UnknownPerson(Vec<Candidate>),
     Ambiguous(Vec<Candidate>),
+    /// The name is one someone chose for themselves, and a member with no name on record could be meant.
+    NameUnverified(Vec<Candidate>),
     SuperAdmin,
     NotAPerson,
     UnknownFeature(Vec<String>),
@@ -80,6 +79,7 @@ impl Refusal {
             Refusal::Disabled => "access_disabled",
             Refusal::UnknownPerson(_) => "person_unknown",
             Refusal::Ambiguous(_) => "person_ambiguous",
+            Refusal::NameUnverified(_) => "person_unverified",
             Refusal::SuperAdmin => "super_admin",
             Refusal::NotAPerson => "not_a_person",
             Refusal::UnknownFeature(_) => "feature_unknown",
@@ -100,6 +100,10 @@ impl Refusal {
             }
             Refusal::Ambiguous(_) => {
                 "more than one person has that name; use one of these principals".to_owned()
+            }
+            Refusal::NameUnverified(_) => {
+                "that name is not verified and some members have no name on record; use one of these principals"
+                    .to_owned()
             }
             Refusal::SuperAdmin => {
                 "super admins are set in profile.yaml and cannot be changed here".to_owned()
@@ -126,7 +130,9 @@ impl Refusal {
 
     pub fn candidates(&self) -> Option<&[Candidate]> {
         match self {
-            Refusal::UnknownPerson(found) | Refusal::Ambiguous(found) => Some(found),
+            Refusal::UnknownPerson(found)
+            | Refusal::Ambiguous(found)
+            | Refusal::NameUnverified(found) => Some(found),
             _ => None,
         }
     }
@@ -144,6 +150,17 @@ pub struct Plan {
     /// Plain labels and values; `Ask::from_card` reads them back, so a card can be worked out again.
     pub card: BTreeMap<String, String>,
     pub edit: Edit,
+}
+
+impl Plan {
+    /// The card without the lines that name a base role: a model would quote the ID back to people.
+    pub fn without_roles(&self) -> BTreeMap<String, String> {
+        let mut shown = self.card.clone();
+        shown.retain(|label, value| {
+            label != CARD_ROLE && !(label == CARD_CHANGE && value.starts_with("role: "))
+        });
+        shown
+    }
 }
 
 impl Ask {
@@ -188,76 +205,6 @@ fn check_features(
     Ok(())
 }
 
-/// A principal as given, else the one person who has that name.
-fn resolve(book: &Book, person: &str) -> Result<PrincipalId, Refusal> {
-    // A principal is never looked up as a name, with or without the `@` people put before it.
-    let text = person.trim().trim_start_matches('@').trim();
-    if identity_kind(text).is_some() {
-        return Ok(PrincipalId(text.to_owned()));
-    }
-    let wanted = text.to_lowercase();
-    let everyone = candidates(book);
-    let found: Vec<&Candidate> = everyone
-        .iter()
-        .filter(|c| c.name.as_ref().is_some_and(|n| n.to_lowercase() == wanted))
-        .collect();
-    match found.as_slice() {
-        [one] => Ok(one.principal.clone()),
-        [] => Err(Refusal::UnknownPerson(
-            everyone.into_iter().take(MAX_CANDIDATES).collect(),
-        )),
-        many => Err(Refusal::Ambiguous(
-            many.iter()
-                .take(MAX_CANDIDATES)
-                .map(|c| (*c).clone())
-                .collect(),
-        )),
-    }
-}
-
-/// Everyone a name can point at: recent knocks first, then people the database holds, then profile members.
-fn candidates(book: &Book) -> Vec<Candidate> {
-    let mut out: Vec<Candidate> = Vec::new();
-    let mut seen: BTreeSet<&PrincipalId> = BTreeSet::new();
-    for knock in &book.knocks {
-        let stored = book.rows.people.get(&knock.principal);
-        if manageable(&book.declared, &knock.principal) && seen.insert(&knock.principal) {
-            let name = stored.and_then(|p| p.name.clone());
-            out.push(Candidate {
-                principal: knock.principal.clone(),
-                name: name.or_else(|| knock.name.clone()),
-                source: match stored {
-                    Some(_) => Source::Added,
-                    None => Source::Knock,
-                },
-            });
-        }
-    }
-    for (principal, person) in &book.rows.people {
-        if manageable(&book.declared, principal) && seen.insert(principal) {
-            out.push(Candidate {
-                principal: principal.clone(),
-                name: person.name.clone(),
-                source: if book.declared.members.contains_key(principal) {
-                    Source::Profile
-                } else {
-                    Source::Added
-                },
-            });
-        }
-    }
-    for principal in book.declared.members.keys() {
-        if manageable(&book.declared, principal) && seen.insert(principal) {
-            out.push(Candidate {
-                principal: principal.clone(),
-                name: None,
-                source: Source::Profile,
-            });
-        }
-    }
-    out
-}
-
 fn guard(declared: &Snapshot, principal: &PrincipalId) -> Result<(), Refusal> {
     if declared.is_super_admin(principal) {
         return Err(Refusal::SuperAdmin);
@@ -296,12 +243,7 @@ fn header(book: &Book, principal: &PrincipalId, name: Option<&String>) -> BTreeM
     let mut card = BTreeMap::from([(CARD_PERSON.to_owned(), principal.0.clone())]);
     if let Some(name) = name {
         card.insert(CARD_NAME.to_owned(), name.clone());
-        let stored = book
-            .rows
-            .people
-            .get(principal)
-            .and_then(|p| p.name.as_ref());
-        if stored.is_none() && knock_name(book, principal) == Some(name) {
+        if book.recorded_name(principal).is_none() && knock_name(book, principal) == Some(name) {
             card.insert(CARD_NAME_NOTE.to_owned(), UNVERIFIED.to_owned());
         }
     }
@@ -325,8 +267,21 @@ fn access_lines(
         held_scopes(current, principal),
         held_scopes(&after, principal),
     );
+    // A level left in place outlives a role change, so a card that changes the role says what it keeps.
+    let reroled = current
+        .members
+        .get(principal)
+        .zip(after.members.get(principal))
+        .is_some_and(|(old, new)| old != new);
+    let mut role_only = after.clone();
+    role_only.levels.remove(principal);
+    let by_role = held_scopes(&role_only, principal);
     for (id, feature) in &declared.features {
         let before = feature.standing(&held);
+        let kept = reroled
+            && feature
+                .scopes()
+                .any(|s| then.contains(s) && !by_role.contains(s));
         match asked.get(id) {
             Some(level) => card.insert(
                 format!("{CARD_ACCESS}{}", feature.title),
@@ -335,6 +290,10 @@ fn access_lines(
             None if before != feature.standing(&then) => card.insert(
                 format!("{CARD_ALSO}{}", feature.title),
                 format!("{before} → {}", feature.standing(&then)),
+            ),
+            None if kept => card.insert(
+                format!("{CARD_KEPT}{}", feature.title),
+                feature.standing(&then).to_owned(),
             ),
             None => None,
         };
@@ -345,7 +304,7 @@ fn access_lines(
 pub fn grant(book: &Book, ask: &Ask) -> Result<Plan, Refusal> {
     let declared = &*book.declared;
     check_features(declared, &ask.features, false)?;
-    let principal = resolve(book, &ask.person)?;
+    let principal = resolve(book, &ask.person, Action::Grant)?;
     guard(declared, &principal)?;
     let current = overlay(declared, &book.rows).unwrap_or_else(|| declared.clone());
     let row = book.rows.people.get(&principal);
@@ -373,14 +332,21 @@ pub fn grant(book: &Book, ask: &Ask) -> Result<Plan, Refusal> {
         },
     };
     let stored = row.and_then(|p| p.name.clone());
-    let given = ask.name.as_deref().and_then(display_name);
+    let listed_name = declared.member_names.get(&principal);
+    // Calling someone what profile.yaml already calls them records nothing.
+    let given = ask
+        .name
+        .as_deref()
+        .and_then(display_name)
+        .filter(|given| stored.is_some() || listed_name != Some(given));
+    // What the row keeps, never a copy of the profile's name, so that editing that one still shows.
     // A knock names only someone who is not a member; a member keeps the name they have.
-    let name = given.clone().or_else(|| stored.clone()).or_else(|| {
-        member
-            .is_none()
+    let kept = given.clone().or_else(|| stored.clone()).or_else(|| {
+        (member.is_none() && listed_name.is_none())
             .then(|| knock_name(book, &principal).cloned())
             .flatten()
     });
+    let name = kept.clone().or_else(|| listed_name.cloned());
 
     let held = held_scopes(&current, &principal);
     let same_levels = ask.features.iter().all(|(id, level)| {
@@ -418,10 +384,7 @@ pub fn grant(book: &Book, ask: &Ask) -> Result<Plan, Refusal> {
         (None, _) => row.and_then(|p| p.roles.clone()),
     };
     let write_person = role.is_some() || blocked || renamed || (row.is_none() && !listed);
-    let person = write_person.then(|| Person {
-        name: name.clone(),
-        roles,
-    });
+    let person = write_person.then_some(Person { name: kept, roles });
     let edit = Edit::Set {
         person,
         levels: ask.features.clone(),
@@ -439,7 +402,7 @@ pub fn grant(book: &Book, ask: &Ask) -> Result<Plan, Refusal> {
 pub fn revoke(book: &Book, ask: &Ask) -> Result<Plan, Refusal> {
     let declared = &*book.declared;
     check_features(declared, &ask.features, true)?;
-    let principal = resolve(book, &ask.person)?;
+    let principal = resolve(book, &ask.person, Action::Revoke)?;
     guard(declared, &principal)?;
     let current = overlay(declared, &book.rows).unwrap_or_else(|| declared.clone());
     let listed = declared.members.contains_key(&principal);
@@ -447,9 +410,10 @@ pub fn revoke(book: &Book, ask: &Ask) -> Result<Plan, Refusal> {
     if !listed && row.is_none() && !book.rows.levels.contains_key(&principal) {
         return Err(Refusal::NotAMember);
     }
-    let name = row
-        .and_then(|p| p.name.clone())
-        .or_else(|| knock_name(book, &principal).cloned());
+    let name = book
+        .recorded_name(&principal)
+        .or_else(|| knock_name(book, &principal))
+        .cloned();
     let mut card = header(book, &principal, name.as_ref());
     let edit = if ask.features.is_empty() {
         if listed {
