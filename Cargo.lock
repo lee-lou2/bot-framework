@@ -227,6 +227,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "hmac",
+ "rustix",
  "serde_json",
  "sha2",
  "tempfile",

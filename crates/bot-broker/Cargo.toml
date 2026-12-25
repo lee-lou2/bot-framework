@@ -15,6 +15,7 @@ bot-core.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 hmac.workspace = true
+rustix = { workspace = true, features = ["process"] }
 # Workspace serde_json enables float_roundtrip for deterministic canonical JSON and hashes.
 serde_json.workspace = true
 sha2.workspace = true

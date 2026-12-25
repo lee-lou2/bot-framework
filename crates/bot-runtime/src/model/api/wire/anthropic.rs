@@ -2,7 +2,8 @@
 
 use super::{
     Built, MAX_CALLS, anthropic_turn_content, args_object, checked_args, conversation, fail,
-    invalid, name_table, result_text, role_name, schema_of, token_usage,
+    invalid, mark_anthropic_history_cache, name_table, result_text, role_name, schema_of,
+    token_usage,
 };
 use crate::model::{
     ModelError, ModelRequest, ModelStep, PendingCall, ToolSpec,
@@ -185,6 +186,7 @@ pub(super) fn build(settings: &ApiSettings, request: &ModelRequest) -> Result<Bu
     if messages.is_empty() {
         return Err(fail("invalid_request", false));
     }
+    mark_anthropic_history_cache(&mut messages);
     let mut used: HashSet<String> = HashSet::new();
     let provider = settings.fingerprint();
     for (turn, exchange) in request.exchanges.iter().enumerate() {
@@ -228,7 +230,7 @@ pub(super) fn build(settings: &ApiSettings, request: &ModelRequest) -> Result<Bu
             messages.push(json!({"role": "user", "content": results}));
         }
     }
-    // Place at most 3 ephemeral KV-cache breakpoints (Anthropic cap is 4): tools tail, static system prefix, and multi-turn exchange tail.
+    // Place at most 4 ephemeral KV-cache breakpoints (Anthropic cap is 4): tools tail, static system prefix, prior history tail, and multi-turn exchange tail.
     if !request.exchanges.is_empty()
         && let Some(last_msg) = messages.last_mut()
         && last_msg["role"] == "user"
