@@ -124,7 +124,8 @@ pub trait CallLedger: Send + Sync {
     fn approval_context(&self, nonce: ApprovalId, actor: PrincipalId) -> Reply<'_, RunContext>;
     fn context(&self, attempt: Attempt) -> Reply<'_, RunContext>;
     /// `context` for deciding who calls and whether the claim still holds, without the run's documents: `work.input`,
-    /// `work.steps`, and the names and reply target `intake` reads from the input may be empty.
+    /// `work.steps`, and `intake.{sender_name,channel_name,reply_to_message_id}` may be empty, and any JSON-embedded
+    /// `intake.message_id` override falls back to the value parsed from the `request` ID (or `None`).
     fn caller(&self, attempt: Attempt) -> Reply<'_, RunContext> {
         self.context(attempt)
     }

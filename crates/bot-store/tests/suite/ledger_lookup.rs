@@ -253,6 +253,7 @@ fn identity(mut context: bot_core::state::RunContext) -> String {
     context.work.input = JsonPayload(String::new());
     context.work.steps.clear();
     context.intake.sender_name = None;
+    context.intake.channel_name = None;
     context.intake.reply_to_message_id = None;
     format!("{context:?}")
 }
@@ -333,4 +334,54 @@ async fn the_caller_is_the_context_without_the_documents_behind_the_same_fence()
             Err(Error::Stale)
         ));
     }
+}
+
+#[tokio::test]
+async fn caller_drops_channel_name_and_falls_back_to_request_message_id() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let mut slack = accept_as(
+        "personal",
+        "slack.C1.100",
+        "slack:home/U1",
+        bot_core::state::ConversationKind::Channel,
+        "C1",
+        "hi",
+    );
+    slack.reply_transport = Some(bot_core::intake::PushTransportId::SLACK);
+    slack.event.body =
+        JsonPayload(r#"{"channel_name":"general","sender_name":"Alex","text":"hi"}"#.into());
+    runs(&db).accept(slack).await.unwrap();
+    let slack_run = runs(&db).claim().await.unwrap().unwrap();
+    let slack_full = calls(&db).context(slack_run.attempt.clone()).await.unwrap();
+    let slack_caller = calls(&db).caller(slack_run.attempt.clone()).await.unwrap();
+    assert_eq!(slack_full.intake.channel_name.as_deref(), Some("general"));
+    assert_eq!(slack_full.intake.sender_name.as_deref(), Some("Alex"));
+    assert_eq!(slack_caller.intake.channel_name, None);
+    assert_eq!(slack_caller.intake.sender_name, None);
+    assert_eq!(identity(slack_caller), identity(slack_full));
+
+    let mut tg = accept_as(
+        "personal",
+        "tg.42.7",
+        "telegram:42",
+        bot_core::state::ConversationKind::Direct,
+        "42",
+        "hi",
+    );
+    tg.reply_transport = Some(bot_core::intake::PushTransportId::TELEGRAM);
+    tg.event.body = JsonPayload(
+        r#"{"message_id":"99","reply_to_message_id":"5","sender_name":"Alex","text":"hi"}"#.into(),
+    );
+    runs(&db).accept(tg).await.unwrap();
+    let tg_run = runs(&db).claim().await.unwrap().unwrap();
+    let tg_full = calls(&db).context(tg_run.attempt.clone()).await.unwrap();
+    let tg_caller = calls(&db).caller(tg_run.attempt.clone()).await.unwrap();
+    assert_eq!(tg_full.intake.message_id.as_deref(), Some("99"));
+    assert_eq!(tg_full.intake.reply_to_message_id.as_deref(), Some("5"));
+    assert_eq!(tg_caller.intake.message_id.as_deref(), Some("7"));
+    assert_eq!(tg_caller.intake.reply_to_message_id, None);
+    assert_eq!(tg_caller.intake.sender_name, None);
+    assert_eq!(tg_caller.intake.channel_name, None);
 }
