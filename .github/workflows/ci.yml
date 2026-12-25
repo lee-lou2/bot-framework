@@ -108,6 +108,8 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: *rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ strategy.job-index }} # one cache per half, or the smaller one could be saved for both
       - name: Check the test database and drop its crash safety
         run: |
           psql "$BOT_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
