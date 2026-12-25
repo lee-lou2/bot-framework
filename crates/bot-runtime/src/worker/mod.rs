@@ -183,6 +183,7 @@ impl Worker {
                     }
                 }
                 Some(finished) = tasks.join_next(), if !tasks.is_empty() => log_finished(finished),
+                () = self.deps.runs.ready() => {}
                 () = tokio::time::sleep(self.cfg.poll) => {}
             }
         }

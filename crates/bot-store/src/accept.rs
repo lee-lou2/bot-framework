@@ -259,6 +259,7 @@ impl Store {
         }
         audit::append_many(&mut tx, &audits).await?;
         tx.commit().await?;
+        self.ready.notify_one();
         Ok(RunId(run))
     }
 

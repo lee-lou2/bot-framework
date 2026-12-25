@@ -89,6 +89,8 @@ pub struct Store {
     pub(crate) pool: PgPool,
     pub(crate) cfg: Arc<Config>,
     pub(crate) activation: Option<Arc<std::sync::RwLock<bot_core::id::Revision>>>,
+    /// Shared by every clone of this handle; see `RunStore::ready`.
+    pub(crate) ready: Arc<tokio::sync::Notify>,
 }
 
 const MIGRATIONS: &[(i64, &str, &str)] = &[
@@ -306,6 +308,7 @@ impl Store {
             pool,
             cfg: Arc::new(cfg),
             activation: None,
+            ready: Arc::default(),
         }
     }
 

@@ -431,3 +431,36 @@ async fn progress_names_no_active_child_while_an_operator_hold_parks_it() {
         assert!(!progress.waiting_approval);
     }
 }
+
+#[tokio::test]
+async fn new_work_hints_an_idle_worker_and_a_redelivery_does_not() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    // The worker holds another handle to the same store.
+    let worker = db.store.for_activation(Revision("set-1".into()));
+    let hinted = async || {
+        let wait = std::time::Duration::from_millis(100);
+        tokio::time::timeout(wait, RunStore::ready(&worker))
+            .await
+            .is_ok()
+    };
+    assert!(!hinted().await);
+    runs(&db)
+        .accept(accept("personal", "r1", "hi"))
+        .await
+        .unwrap();
+    assert!(hinted().await, "kept for a worker that was busy");
+    assert!(!hinted().await, "one hint for one request");
+    runs(&db)
+        .accept(accept("personal", "r1", "hi"))
+        .await
+        .unwrap();
+    assert!(!hinted().await);
+    let asked = api::request("k1", "alice", "m", 1, 5);
+    api::accepted(api::admit(&db, asked).await);
+    assert!(hinted().await);
+    let asked = api::request("k1", "alice", "m", 1, 5);
+    api::admit(&db, asked).await;
+    assert!(!hinted().await);
+}

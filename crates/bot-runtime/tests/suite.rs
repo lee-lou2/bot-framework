@@ -10,6 +10,8 @@ mod api_runner;
 mod api_runner_keys;
 #[path = "suite/flows.rs"]
 mod flows;
+#[path = "suite/ready_wake.rs"]
+mod ready_wake;
 #[path = "suite/schedule.rs"]
 mod schedule;
 #[path = "suite/shutdown_release.rs"]
