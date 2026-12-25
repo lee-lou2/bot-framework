@@ -110,23 +110,32 @@ fn link(profile: &str, prev: &[u8], seq: i64, at_ms: i64, e: &Entry<'_>) -> [u8;
     h.finalize().into()
 }
 
+/// Locks the audit head and returns `(seq, hash, now)`. Every other audited commit waits from here until this one ends.
+async fn lock_head(tx: &mut Tx<'_>) -> R<(i64, Vec<u8>, i64)> {
+    const HEAD: &str =
+        "select seq, hash, bot_now_ms() as now_ms from bot_audit_head where singleton for update";
+    let head = match sqlx::query(HEAD).fetch_optional(&mut **tx).await? {
+        Some(head) => head,
+        None => {
+            sqlx::query("insert into bot_audit_head (singleton, seq, hash) values (true, 0, $1) on conflict do nothing")
+                .bind(GENESIS.as_slice())
+                .execute(&mut **tx)
+                .await?;
+            sqlx::query(HEAD).fetch_one(&mut **tx).await?
+        }
+    };
+    Ok((head.get("seq"), head.get("hash"), head.get("now_ms")))
+}
+
 /// Locks the audit head and appends one entry; call last in a transaction to keep head-lock duration short.
 pub(crate) async fn append(tx: &mut Tx<'_>, profile: &str, e: &Entry<'_>) -> R<i64> {
-    sqlx::query("insert into bot_audit_head (singleton, seq, hash) values (true, 0, $1) on conflict do nothing")
-        .bind(GENESIS.as_slice())
-        .execute(&mut **tx)
-        .await?;
-    let head = sqlx::query(
-        "select seq, hash, bot_now_ms() as now_ms from bot_audit_head where singleton for update",
-    )
-    .fetch_one(&mut **tx)
-    .await?;
-    let (prev_seq, prev, now_ms): (i64, Vec<u8>, i64) =
-        (head.get("seq"), head.get("hash"), head.get("now_ms"));
+    let (prev_seq, prev, now_ms) = lock_head(tx).await?;
     let seq = prev_seq + 1;
     let hash = link(profile, &prev, seq, now_ms, e);
+    // One statement, so the head is held for one round trip less.
     sqlx::query(
-        "insert into bot_audit (seq, profile, at_ms, actor, action, target, args_sha256, verdict, prev_hash, hash, run_command_id)
+        "with head as (update bot_audit_head set seq = $1, hash = $10 where singleton)
+         insert into bot_audit (seq, profile, at_ms, actor, action, target, args_sha256, verdict, prev_hash, hash, run_command_id)
          values ($1, nullif($2, ''), $3, $4, $5, $6, $7, $8, $9, $10, $11)",
     )
     .bind(seq)
@@ -142,11 +151,6 @@ pub(crate) async fn append(tx: &mut Tx<'_>, profile: &str, e: &Entry<'_>) -> R<i
     .bind(e.run_command_id)
     .execute(&mut **tx)
     .await?;
-    sqlx::query("update bot_audit_head set seq = $1, hash = $2 where singleton")
-        .bind(seq)
-        .bind(hash.as_slice())
-        .execute(&mut **tx)
-        .await?;
     Ok(seq)
 }
 
@@ -155,17 +159,7 @@ pub(crate) async fn append_many(tx: &mut Tx<'_>, entries: &[OwnedEntry]) -> R<()
     if entries.is_empty() {
         return Ok(());
     }
-    sqlx::query("insert into bot_audit_head (singleton, seq, hash) values (true, 0, $1) on conflict do nothing")
-        .bind(GENESIS.as_slice())
-        .execute(&mut **tx)
-        .await?;
-    let head = sqlx::query(
-        "select seq, hash, bot_now_ms() as now_ms from bot_audit_head where singleton for update",
-    )
-    .fetch_one(&mut **tx)
-    .await?;
-    let (mut seq, mut prev, now_ms): (i64, Vec<u8>, i64) =
-        (head.get("seq"), head.get("hash"), head.get("now_ms"));
+    let (mut seq, mut prev, now_ms) = lock_head(tx).await?;
     let count = entries.len();
     let mut seqs = Vec::with_capacity(count);
     let mut profiles = Vec::with_capacity(count);
@@ -195,7 +189,8 @@ pub(crate) async fn append_many(tx: &mut Tx<'_>, entries: &[OwnedEntry]) -> R<()
         prev = next;
     }
     sqlx::query(
-        "insert into bot_audit (seq, profile, at_ms, actor, action, target, args_sha256, verdict, prev_hash, hash, run_command_id)
+        "with head as (update bot_audit_head set seq = $12, hash = $13 where singleton)
+         insert into bot_audit (seq, profile, at_ms, actor, action, target, args_sha256, verdict, prev_hash, hash, run_command_id)
          select s, nullif(p, ''), $3, actor, action, target, args_sha256, verdict, prev_hash, hash, run_command_id
          from unnest($1::bigint[], $2::text[], $4::text[], $5::text[], $6::text[], $7::bytea[], $8::text[], $9::bytea[], $10::bytea[], $11::text[])
            as t(s, p, actor, action, target, args_sha256, verdict, prev_hash, hash, run_command_id)",
@@ -211,13 +206,10 @@ pub(crate) async fn append_many(tx: &mut Tx<'_>, entries: &[OwnedEntry]) -> R<()
     .bind(&prevs)
     .bind(&hashes)
     .bind(&commands)
+    .bind(seq)
+    .bind(&prev)
     .execute(&mut **tx)
     .await?;
-    sqlx::query("update bot_audit_head set seq = $1, hash = $2 where singleton")
-        .bind(seq)
-        .bind(&prev)
-        .execute(&mut **tx)
-        .await?;
     Ok(())
 }
 

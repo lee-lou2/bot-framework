@@ -389,3 +389,36 @@ async fn concurrent_approval_supersede_and_call_ops_never_deadlock() {
     }
     assert_eq!(db.store.verify().await.unwrap().first_bad, None);
 }
+
+#[tokio::test]
+async fn first_entries_written_at_the_same_time_still_make_one_chain() {
+    let Some(db) = TestDb::bare().await else {
+        return;
+    };
+    let heads = "select count(*) from bot_audit_head";
+    assert_eq!(db.scalar::<i64>(heads).await, 0);
+    let mut writers = tokio::task::JoinSet::new();
+    for n in 0..8 {
+        let store = db.store.clone();
+        writers.spawn(async move {
+            AuditLog::append(
+                &store,
+                AuditEntry {
+                    profile: profile(),
+                    actor: "local:owner".into(),
+                    action: "test.append".into(),
+                    target: format!("t{n}"),
+                    args_sha256: None,
+                    verdict: "ok".into(),
+                },
+            )
+            .await
+            .unwrap();
+        });
+    }
+    while let Some(written) = writers.join_next().await {
+        written.unwrap();
+    }
+    let report = AuditLog::verify(&db.store).await.unwrap();
+    assert_eq!((report.entries, report.first_bad), (8, None));
+}
