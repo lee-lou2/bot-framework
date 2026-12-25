@@ -2,7 +2,7 @@
 //! splits by `(agent, trigger, principal)`, and private-memory taint propagates via history.
 
 use crate::support::*;
-use bot_core::{command::*, id::*, intake::PushTransportId, state::*};
+use bot_core::{command::*, id::*, intake::PushTransportId, port::RunStore, state::*};
 use serde_json::json;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -180,5 +180,110 @@ async fn past_turns_carry_their_accept_time_and_only_telegram_names() {
         assert_eq!(turns[0].text, "hi");
         assert!(turns[1].from.is_none() && turns[1].name.is_none() && turns[1].at.is_none());
         finish(&db, &second, "bye").await;
+    }
+}
+
+fn threaded(request: &str, thread: Option<&str>) -> Accept {
+    let mut a = accept_as(
+        "personal",
+        request,
+        "slack:U1",
+        ConversationKind::Channel,
+        "C1",
+        request,
+    );
+    a.event.conversation.thread = thread.map(str::to_owned);
+    a
+}
+
+#[tokio::test]
+async fn threads_of_one_channel_and_the_channel_itself_keep_their_own_history() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    for (request, thread) in [
+        ("a1", Some("1.1")),
+        ("b1", Some("2.2")),
+        ("top1", None),
+        ("a2", Some("1.1")),
+        ("top2", None),
+    ] {
+        runs(&db).accept(threaded(request, thread)).await.unwrap();
+        let run = runs(&db).claim().await.unwrap().unwrap();
+        finish(&db, &run, "ok").await;
+    }
+    // The order must not depend on distinct times.
+    db.sql("update bot_runs set created_ms = 5").await;
+    db.sql("update bot_runs set created_ms = 4 where input like '%1\"%'")
+        .await;
+    for (request, thread, expected) in [
+        ("a3", Some("1.1"), vec!["a1", "ok", "a2", "ok"]),
+        ("b2", Some("2.2"), vec!["b1", "ok"]),
+        ("top3", None, vec!["top1", "ok", "top2", "ok"]),
+        ("c1", Some("3.3"), vec![]),
+    ] {
+        runs(&db).accept(threaded(request, thread)).await.unwrap();
+        let run = runs(&db).claim().await.unwrap().unwrap();
+        assert_eq!(history(&db, &run).await, expected, "{thread:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_long_conversation_is_not_read_in_full() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    // One backend, so its statistics can be flushed and its cached plans are the ones measured.
+    let options = (*db.store.pool().connect_options()).clone();
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    let one = bot_store::Store::from_pool(pool.clone(), db.store.config().clone());
+    let fetched = async || -> i64 {
+        sqlx::query("select pg_stat_force_next_flush()")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query_scalar(
+            "select idx_tup_fetch + seq_tup_read from pg_stat_user_tables where relid = 'bot_runs'::regclass",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    for thread in [Some("1.1"), None] {
+        let request = format!("open-{thread:?}");
+        runs(&db).accept(threaded(&request, thread)).await.unwrap();
+        let run = runs(&db).claim().await.unwrap().unwrap();
+        db.sql(&format!(
+            "insert into bot_runs (profile, id, root, agent, principal, revision, binding, conv_kind, conv_id, thread,
+                                   target, input, state, result, created_ms)
+             select profile, n.id, n.id, agent, principal, revision, binding, conv_kind, conv_id, n.thread,
+                    target, input, 'succeeded', '{{\"text\":\"ok\"}}', n.at
+             from bot_runs b, lateral (
+                 select b.id || '-' || g as id, case when g % 1000 = 0 then b.thread else {} end as thread, g as at
+                 from generate_series(1, 6000) g) n
+             where b.id = '{}'",
+            // Other threads for the first conversation; one long channel for the second.
+            if thread.is_some() { "g::text" } else { "null" },
+            run.attempt.run.0
+        ))
+        .await;
+        db.sql("analyze bot_runs").await;
+        // Past the point where the server may settle on a plan that ignores the conversation.
+        for _ in 0..8 {
+            let turns = RunStore::history(&one, run.attempt.clone(), 6)
+                .await
+                .unwrap();
+            assert_eq!(turns.len(), 12);
+        }
+        let before = fetched().await;
+        RunStore::history(&one, run.attempt.clone(), 6)
+            .await
+            .unwrap();
+        let read = fetched().await - before;
+        assert!(read < 100, "{thread:?}: read {read} runs for 6 turns");
     }
 }

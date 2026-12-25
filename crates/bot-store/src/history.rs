@@ -33,26 +33,35 @@ impl Store {
         .bind(&root)
         .fetch_one(&mut *tx)
         .await?;
+        let thread: Option<String> = me.get("thread");
+        // `is not distinct from` cannot use `bot_runs_conversation`; ordering by the fixed thread keeps its order.
+        let same_thread = if thread.is_some() {
+            "u.thread = $5"
+        } else {
+            "u.thread is null and $5::text is null"
+        };
         // Isolate HTTP turns by principal and scheduled turns by `(root_agent, trigger, principal)`.
         // A run told to stop never answers, though its worker may still be on the way out.
-        let rows = sqlx::query(
+        let rows = sqlx::query(&format!(
             "select u.id, u.principal, u.input, u.result, u.created_ms, u.run_origin, u.reply_transport, u.quiet,
                     case when u.cancel_requested and u.state not in ('succeeded', 'dead') then 'cancelled' else u.state end as state,
                     exists (select 1 from bot_runs t where t.profile = u.profile and t.id = u.root and t.private_memory_read) as tainted
              from bot_runs u
              where u.profile = $1 and u.binding = $2 and u.conv_kind = $3 and u.conv_id = $4
-               and u.thread is not distinct from $5 and u.parent is null and not u.private
+               and {same_thread} and u.parent is null and not u.private
                and (u.state = 'succeeded' or $3 in ('direct', 'channel', 'cli'))
                and u.target->>'kind' = 'agent' and u.id <> $6 and u.id <> $12 and u.created_ms <= $7
                and ($3 <> 'http' or u.principal = $8)
                and ($3 <> 'scheduled' or (u.agent = $9 and u.trigger is not distinct from $10 and u.principal = $8))
-             order by u.created_ms desc, u.id desc limit $11",
-        )
+             order by u.thread desc, u.created_ms desc, u.id desc limit $11"
+        ))
+        // A plan cached without the conversation's size would read and sort all of it.
+        .persistent(false)
         .bind(&at.profile.0)
         .bind(me.get::<String, _>("binding"))
         .bind(&kind)
         .bind(me.get::<String, _>("conv_id"))
-        .bind(me.get::<Option<String>, _>("thread"))
+        .bind(&thread)
         .bind(&at.run.0)
         .bind(me.get::<i64, _>("created_ms"))
         .bind(me.get::<String, _>("principal"))
