@@ -136,7 +136,7 @@ impl BrokerService {
         attempt: &Attempt,
         spec: &Tool,
     ) -> Result<Result<Gatekeep, &'static str>, Error> {
-        let ctx = self.parts.ledger.context(attempt.clone()).await?;
+        let ctx = self.parts.ledger.caller(attempt.clone()).await?;
         let current = self
             .parts
             .catalog
@@ -309,7 +309,7 @@ impl BrokerService {
         let gate = match self.gatekeep(&attempt, &spec).await? {
             Ok(gate) => gate,
             Err(word) => {
-                let ctx = self.parts.ledger.context(attempt.clone()).await?;
+                let ctx = self.parts.ledger.caller(attempt.clone()).await?;
                 return self.refuse_schedule(&attempt, &ctx, &tool, word).await;
             }
         };

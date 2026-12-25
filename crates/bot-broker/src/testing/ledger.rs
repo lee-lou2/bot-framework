@@ -273,6 +273,16 @@ impl CallLedger for MemLedger {
         })
     }
 
+    fn caller(&self, attempt: Attempt) -> Reply<'_, RunContext> {
+        let reply = self.context(attempt);
+        Box::pin(async move {
+            let mut context = reply.await?;
+            context.work.input = JsonPayload(String::new());
+            context.work.steps = Vec::new();
+            Ok(context)
+        })
+    }
+
     fn lookup(&self, attempt: Attempt, call: CallId) -> Reply<'_, Option<CallRecord>> {
         self.with(move |i, _| {
             i.fence(&attempt)?;

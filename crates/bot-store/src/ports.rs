@@ -4,6 +4,7 @@ use crate::{
     active::Extra,
     audit,
     db::{Fail, Store},
+    queue::Documents,
 };
 use bot_core::{
     access::{AccessStore, Change, Knock, Rows},
@@ -256,7 +257,11 @@ impl CallLedger for Store {
     }
 
     fn context(&self, attempt: Attempt) -> Reply<'_, RunContext> {
-        reply!(async move { self.call_context(&attempt).await })
+        reply!(async move { self.call_context(&attempt, Documents::Included).await })
+    }
+
+    fn caller(&self, attempt: Attempt) -> Reply<'_, RunContext> {
+        reply!(async move { self.call_context(&attempt, Documents::LeftOut).await })
     }
 
     fn begin(

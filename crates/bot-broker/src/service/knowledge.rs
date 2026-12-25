@@ -206,7 +206,7 @@ impl BrokerService {
         note.risk = Some(Risk::Read);
         note.revision = Some(REVISION.to_owned());
         let kb = self.knowledge.as_ref().ok_or(Error::Unavailable)?;
-        let ctx = self.parts.ledger.context(attempt.clone()).await?;
+        let ctx = self.parts.ledger.caller(attempt.clone()).await?;
         let current = self
             .parts
             .catalog

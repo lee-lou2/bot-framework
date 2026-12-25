@@ -280,7 +280,8 @@ impl Store {
         if !(current && live) {
             return Err(Error::Stale.into());
         }
-        let mut context = crate::queue::load(&mut tx, &profile, &run).await?;
+        let mut context =
+            crate::queue::load(&mut tx, &profile, &run, crate::queue::Documents::Included).await?;
         context.attempt.claim = None;
         tx.rollback().await?;
         Ok(context)

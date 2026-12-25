@@ -175,11 +175,15 @@ pub(crate) async fn lock_call(tx: &mut Tx<'_>, at: &Attempt, call: &CallId) -> R
 }
 
 impl Store {
-    pub(crate) async fn call_context(&self, at: &Attempt) -> R<RunContext> {
+    pub(crate) async fn call_context(
+        &self,
+        at: &Attempt,
+        documents: queue::Documents,
+    ) -> R<RunContext> {
         let mut tx = self.pool.begin().await?;
         self.check_pinned(&mut tx).await?;
         fence(&mut tx, at).await?;
-        let context = queue::load(&mut tx, &at.profile.0, &at.run.0).await?;
+        let context = queue::load(&mut tx, &at.profile.0, &at.run.0, documents).await?;
         tx.rollback().await?;
         Ok(context)
     }

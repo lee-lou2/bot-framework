@@ -135,7 +135,7 @@ impl BrokerService {
         let (ledger, memory) = (&self.parts.ledger, &self.parts.memory);
         note.risk = Some(Risk::Irreversible);
         note.revision = Some(SHARE_REVISION.to_owned());
-        let ctx = ledger.context(attempt.clone()).await?;
+        let ctx = ledger.caller(attempt.clone()).await?;
         let current = self
             .parts
             .catalog
@@ -192,7 +192,7 @@ impl BrokerService {
             }
         };
         // Re-read context because `preview` may have set the request tree's private-memory flag.
-        let ctx = ledger.context(attempt.clone()).await?;
+        let ctx = ledger.caller(attempt.clone()).await?;
         let sha256 = memory_share_hash(&id, &preview.sha256);
         let sealed = Sealed {
             canonical: format!("{{\"id\":{}}}", json_quote(&id.0)),

@@ -125,7 +125,7 @@ impl BrokerService {
         let spec = MEMORY_SEARCH.declaration();
         note.risk = Some(Risk::Read);
         note.revision = Some(REVISION.to_owned());
-        let ctx = self.parts.ledger.context(attempt.clone()).await?;
+        let ctx = self.parts.ledger.caller(attempt.clone()).await?;
         let current = self
             .parts
             .catalog
@@ -287,7 +287,7 @@ impl BrokerService {
         let spec = MEMORY_SAVE.declaration();
         note.risk = Some(Risk::Write);
         note.revision = Some(REVISION.to_owned());
-        let ctx = self.parts.ledger.context(attempt.clone()).await?;
+        let ctx = self.parts.ledger.caller(attempt.clone()).await?;
         let current = self
             .parts
             .catalog
@@ -445,7 +445,7 @@ impl BrokerService {
         let spec = MEMORY_FORGET.declaration();
         note.risk = Some(Risk::Write);
         note.revision = Some(REVISION.to_owned());
-        let ctx = self.parts.ledger.context(attempt.clone()).await?;
+        let ctx = self.parts.ledger.caller(attempt.clone()).await?;
         let current = self
             .parts
             .catalog

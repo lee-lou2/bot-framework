@@ -7,7 +7,7 @@ impl BrokerService {
     /// The run, when its agent is brief in the revision it started with or in the current one, so that tightening
     /// applies at once.
     pub(super) async fn brief_run(&self, attempt: &Attempt) -> Result<Option<RunContext>, Error> {
-        let ctx = self.parts.ledger.context(attempt.clone()).await?;
+        let ctx = self.parts.ledger.caller(attempt.clone()).await?;
         let catalog = &self.parts.catalog;
         let brief = [
             catalog.lookup(&attempt.profile, &ctx.work.revision),

@@ -78,7 +78,7 @@ impl BrokerService {
         } = req;
         note.risk = Some(Risk::Read);
         note.revision = Some(REVISION.to_owned());
-        let ctx = self.parts.ledger.context(attempt.clone()).await?;
+        let ctx = self.parts.ledger.caller(attempt.clone()).await?;
         let current = self
             .parts
             .catalog

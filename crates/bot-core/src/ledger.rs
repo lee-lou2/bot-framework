@@ -123,6 +123,11 @@ pub trait CallLedger: Send + Sync {
     /// Actor-bound, read-only policy context while parked. Returned attempt has no live claim.
     fn approval_context(&self, nonce: ApprovalId, actor: PrincipalId) -> Reply<'_, RunContext>;
     fn context(&self, attempt: Attempt) -> Reply<'_, RunContext>;
+    /// `context` for deciding who calls and whether the claim still holds, without the run's documents: `work.input`,
+    /// `work.steps`, and the names and reply target `intake` reads from the input may be empty.
+    fn caller(&self, attempt: Attempt) -> Reply<'_, RunContext> {
+        self.context(attempt)
+    }
     /// Reads an existing call after validating claim, generation, lease, and cancellation; read-only (no creation, consumption, or audit).
     fn lookup(&self, attempt: Attempt, call: CallId) -> Reply<'_, Option<CallRecord>>;
     /// Cancels the requester's earlier unfinished requests from this conversation, as `RunAdmin::cancel` does, and

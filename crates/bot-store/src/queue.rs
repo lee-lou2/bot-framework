@@ -55,11 +55,36 @@ async fn pick(
     }))
 }
 
-pub(crate) async fn load(tx: &mut Tx<'_>, profile: &str, id: &str) -> R<RunContext> {
+/// What `load` reads besides the run's identity, claim, and permissions.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Documents {
+    /// The input and every checkpoint, both of which can run to megabytes.
+    Included,
+    /// See `CallLedger::caller`.
+    LeftOut,
+}
+
+pub(crate) async fn load(
+    tx: &mut Tx<'_>,
+    profile: &str,
+    id: &str,
+    documents: Documents,
+) -> R<RunContext> {
+    let full = documents == Documents::Included;
+    let columns = crate::cols::prefixed(crate::cols::RUNS, "r");
+    // A root run is its own root, so its input is not sent twice.
+    let (columns, root_input) = if full {
+        (
+            columns,
+            "case when r.id = r.root then null else x.input end",
+        )
+    } else {
+        (columns.replace("r.input", "'' as input"), "null::text")
+    };
     let r = sqlx::query(&format!(
-        "select {}, x.private_memory_read as tree_private, x.agent as root_agent,
+        "select {columns}, x.private_memory_read as tree_private, x.agent as root_agent,
                 x.trigger as root_trigger, x.run_origin as root_origin,
-                x.attachments as root_attachments, x.input as root_input,
+                x.attachments as root_attachments, {root_input} as root_input,
                 x.reply_transport as root_reply_transport, x.quiet as root_quiet,
                 q.request as root_request,
                 q.api_endpoint as root_api_endpoint, q.api_model as root_api_model,
@@ -73,14 +98,13 @@ pub(crate) async fn load(tx: &mut Tx<'_>, profile: &str, id: &str) -> R<RunConte
                   order by created_ms asc
                   limit 1
               ) q on true
-         where r.profile = $1 and r.id = $2",
-        crate::cols::prefixed(crate::cols::RUNS, "r")
+         where r.profile = $1 and r.id = $2"
     ))
     .bind(profile)
     .bind(id)
     .fetch_one(&mut **tx)
     .await?;
-    let steps =
+    let steps = if full {
         sqlx::query("select key, body from bot_steps where profile = $1 and run = $2 order by seq")
             .bind(profile)
             .bind(id)
@@ -91,7 +115,10 @@ pub(crate) async fn load(tx: &mut Tx<'_>, profile: &str, id: &str) -> R<RunConte
                 key: s.get("key"),
                 body: JsonPayload(s.get("body")),
             })
-            .collect();
+            .collect()
+    } else {
+        Vec::new()
+    };
     let target: Value = r.get("target");
     let scopes: Vec<String> = r.get("scopes");
     let thread: Option<String> = r.get("thread");
@@ -118,7 +145,8 @@ pub(crate) async fn load(tx: &mut Tx<'_>, profile: &str, id: &str) -> R<RunConte
             r.get::<Option<&str>, _>("root_reply_transport"),
             root_origin,
             r.get::<Option<&str>, _>("root_request"),
-            r.get("root_input"),
+            r.get::<Option<&str>, _>("root_input")
+                .unwrap_or_else(|| r.get("input")),
         )
     };
     let own_attachments: Vec<String> = r.get("attachments");
@@ -194,7 +222,7 @@ impl Store {
             } else if reclaimed && attempts >= self.cfg.max_attempts as i32 {
                 End::Dead("lease_expired", attempts)
             } else {
-                match load(&mut tx, &run.profile, &run.id).await {
+                match load(&mut tx, &run.profile, &run.id, Documents::Included).await {
                     Ok(mut claimed) => {
                         if let Err(error) = self
                             .lease_run(&mut tx, &mut claimed.attempt, attempts)

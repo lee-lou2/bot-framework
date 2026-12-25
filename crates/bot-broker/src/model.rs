@@ -265,14 +265,19 @@ impl ModelProxy {
         found.next().is_none().then_some(first)
     }
 
-    /// Verifies that `attempt` still holds the active claim in the ledger.
+    /// Verifies that `attempt` still holds the active claim in the ledger; see `CallLedger::caller` for what is left out.
     pub async fn verify(&self, attempt: Attempt) -> Result<bot_core::state::RunContext, Error> {
+        self.ledger.caller(attempt).await
+    }
+
+    /// `verify` with the run's input and checkpoints.
+    pub async fn context(&self, attempt: Attempt) -> Result<bot_core::state::RunContext, Error> {
         self.ledger.context(attempt).await
     }
 
     async fn prepare(&self, req: ModelRequest, streaming: bool) -> Result<Prepared, Error> {
         let profile = req.attempt.profile.clone();
-        let ctx = self.ledger.context(req.attempt).await?;
+        let ctx = self.ledger.caller(req.attempt).await?;
         let (provider, model) = self.provider(&profile, &req.alias).ok_or(Error::Denied)?;
         let slot = self
             .limiter

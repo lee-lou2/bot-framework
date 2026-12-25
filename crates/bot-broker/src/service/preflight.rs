@@ -108,7 +108,7 @@ impl Preflight for BrokerService {
         args: JsonPayload,
     ) -> Reply<'_, Option<CliRefusal>> {
         Box::pin(async move {
-            let ctx = self.parts.ledger.context(attempt.clone()).await?;
+            let ctx = self.parts.ledger.caller(attempt.clone()).await?;
             // Host-reserved tool: always `UnknownTool` to models.
             if tool.0 == schedule::DELIVER_TOOL {
                 return Ok(Some(CliRefusal::UnknownTool));

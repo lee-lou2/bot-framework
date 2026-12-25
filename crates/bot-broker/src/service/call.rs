@@ -217,7 +217,7 @@ impl BrokerService {
             args,
         } = req;
         let ledger = &self.parts.ledger;
-        let ctx = ledger.context(attempt.clone()).await?;
+        let ctx = ledger.caller(attempt.clone()).await?;
         let Decl {
             resolved,
             current: snapshot,

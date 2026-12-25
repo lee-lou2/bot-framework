@@ -64,7 +64,7 @@ pub(super) async fn call(
     let Some((child, instruction)) = Delegate::parse_target(args) else {
         return Err(Error::Invalid);
     };
-    let ctx = shared.parts.model.verify(session.attempt.clone()).await?;
+    let ctx = shared.parts.model.context(session.attempt.clone()).await?;
     let profile = &session.attempt.profile;
     let current = shared.parts.catalog.current(profile).ok_or(Error::Denied)?;
     let pinned = shared
