@@ -233,7 +233,7 @@ pub struct SourceLink {
 
 /// Builds a canonical Slack permalink and `context` `mrkdwn` line for a channel-origin DM approval card.
 /// Returns `None` if `source.channel` is not a valid Slack channel ID (`C…` or `G…`).
-pub fn source_link(base_url: Option<&str>, source: &CardSource) -> Option<SourceLink> {
+pub fn source_link(base_url: Option<&str>, source: &CardSource, copy: &Copy) -> Option<SourceLink> {
     let channel = source.channel.as_str();
     if !((channel.starts_with('C') || channel.starts_with('G')) && is_slack_id(channel)) {
         return None;
@@ -241,6 +241,10 @@ pub fn source_link(base_url: Option<&str>, source: &CardSource) -> Option<Source
     let base = base_url
         .and_then(slack_base_url)
         .unwrap_or_else(|| DEFAULT_SLACK_BASE.to_owned());
+    let place = copy.fill(
+        "Requested in {channel}",
+        &[("channel", &format!("<#{channel}>"))],
+    );
     let thread_ts = source.thread_ts.as_deref().filter(|ts| is_ts(ts));
     let message_ts = source.message_ts.as_deref().filter(|ts| is_ts(ts));
     match thread_ts {
@@ -255,7 +259,7 @@ pub fn source_link(base_url: Option<&str>, source: &CardSource) -> Option<Source
                     format!("{base}archives/{channel}/p{p}")
                 }
             };
-            let mrkdwn = format!("Requested in <#{channel}> · <{url}|View thread>");
+            let mrkdwn = format!("{place} · <{url}|{}>", copy.say("View thread"));
             let fallback = format!("Thread: {url}");
             Some(SourceLink {
                 url,
@@ -265,11 +269,10 @@ pub fn source_link(base_url: Option<&str>, source: &CardSource) -> Option<Source
         }
         None => {
             let url = format!("{base}archives/{channel}");
-            let mrkdwn = format!("Requested in <#{channel}>");
             let fallback = format!("Channel: {url}");
             Some(SourceLink {
                 url,
-                mrkdwn,
+                mrkdwn: place,
                 fallback,
             })
         }
@@ -289,8 +292,11 @@ fn card_parts(card: &View, source_mrkdwn: Option<&str>) -> Vec<Value> {
     if let Some(mrkdwn) = source_mrkdwn {
         blocks.push(context_block(mrkdwn));
     }
+    // Slack joins the lines of a `plain_text` section; rich text keeps them and still reads no markup.
     blocks.extend(pieces(&card.body, SECTION_LIMIT).into_iter().map(|piece| {
-        json!({"type": "section", "text": {"type": "plain_text", "text": piece, "emoji": false}})
+        json!({"type": "rich_text", "elements": [
+            {"type": "rich_text_section", "elements": [{"type": "text", "text": piece}]}
+        ]})
     }));
     blocks
 }
@@ -353,12 +359,12 @@ mod tests {
     }
 
     #[test]
-    fn cards_use_plain_text_and_carry_the_nonce_on_both_buttons() {
+    fn cards_keep_their_lines_as_literal_text_and_carry_the_nonce_on_both_buttons() {
         let blocks = card_blocks(&card(), "n-1", None, &Copy::default());
         assert_eq!(blocks[0]["type"], "header");
-        assert_eq!(blocks[1]["text"]["type"], "plain_text");
+        assert_eq!(blocks[1]["type"], "rich_text");
         assert!(
-            blocks[1]["text"]["text"]
+            blocks[1]["elements"][0]["elements"][0]["text"]
                 .as_str()
                 .unwrap()
                 .contains("<!channel>")
@@ -490,7 +496,7 @@ mod tests {
             thread_ts: Some("1700000000.000100".into()),
             message_ts: Some("1700000000.000100".into()),
         };
-        let got = source_link(Some("https://acme.slack.com/"), &root).unwrap();
+        let got = source_link(Some("https://acme.slack.com/"), &root, &Copy::default()).unwrap();
         assert_eq!(
             got.url,
             "https://acme.slack.com/archives/C12345/p1700000000000100"
@@ -510,7 +516,7 @@ mod tests {
             thread_ts: Some("1700000000.000100".into()),
             message_ts: Some("1700000000.000250".into()),
         };
-        let got = source_link(None, &reply).unwrap();
+        let got = source_link(None, &reply, &Copy::default()).unwrap();
         assert_eq!(
             got.url,
             "https://slack.com/archives/G999/p1700000000000250?thread_ts=1700000000.000100&cid=G999"
@@ -526,10 +532,25 @@ mod tests {
             thread_ts: None,
             message_ts: Some("1700000000.000250".into()),
         };
-        let got = source_link(Some("https://evil.example/"), &channel_only).unwrap();
+        let got = source_link(
+            Some("https://evil.example/"),
+            &channel_only,
+            &Copy::default(),
+        )
+        .unwrap();
         assert_eq!(got.url, "https://slack.com/archives/C12345");
         assert_eq!(got.mrkdwn, "Requested in <#C12345>");
         assert_eq!(got.fallback, "Channel: https://slack.com/archives/C12345");
+
+        let own: Copy = serde_json::from_value(
+            json!({"Requested in {channel}": "{channel}에서 부탁", "View thread": "스레드 보기"}),
+        )
+        .unwrap();
+        assert!(own.validate().is_ok());
+        assert_eq!(
+            source_link(None, &root, &own).unwrap().mrkdwn,
+            "<#C12345>에서 부탁 · <https://slack.com/archives/C12345/p1700000000000100|스레드 보기>"
+        );
 
         // DMs and malformed channel IDs never produce links.
         for bad in ["D12345", "C1|evil", "c12345", "", "T1/C1"] {
@@ -539,26 +560,27 @@ mod tests {
                 message_ts: None,
             };
             assert!(
-                source_link(Some("https://acme.slack.com/"), &src).is_none(),
+                source_link(Some("https://acme.slack.com/"), &src, &Copy::default()).is_none(),
                 "{bad}"
             );
         }
 
-        // Source context sits under header while untrusted card lines remain plain_text on both active and resolved cards.
-        let link = source_link(Some("https://acme.slack.com/"), &root).unwrap();
+        // Source context sits under header while untrusted card lines stay literal text on both active and resolved cards.
+        let link = source_link(Some("https://acme.slack.com/"), &root, &Copy::default()).unwrap();
         let active = card_blocks(&card(), "n-1", Some(&link.mrkdwn), &Copy::default());
         assert_eq!(active.len(), 4);
         assert_eq!(active[0]["type"], "header");
         assert_eq!(active[1]["type"], "context");
         assert_eq!(active[1]["elements"][0]["type"], "mrkdwn");
         assert_eq!(active[1]["elements"][0]["text"], link.mrkdwn);
-        assert_eq!(active[2]["text"]["type"], "plain_text");
+        let body = json!([{"type": "rich_text_section", "elements": [{"type": "text", "text": card().body}]}]);
+        assert_eq!(active[2]["elements"], body);
         assert_eq!(active[3]["type"], "actions");
 
         let resolved = resolved_blocks(&card(), Some(&link.mrkdwn), "✅ Approved");
         assert_eq!(resolved.len(), 4);
         assert_eq!(resolved[1]["elements"][0]["text"], link.mrkdwn);
-        assert_eq!(resolved[2]["text"]["type"], "plain_text");
+        assert_eq!(resolved[2]["elements"], body);
         assert_eq!(resolved[3]["elements"][0]["text"], "✅ Approved");
     }
 }

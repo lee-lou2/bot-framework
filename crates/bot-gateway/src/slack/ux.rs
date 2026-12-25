@@ -18,7 +18,7 @@ use bot_core::{
     port::{RunAdmin, RunStore},
     state::RunState,
 };
-use cards::{STOP_ACK, STOP_FINISHED, describe_progress, stop_card_blocks};
+use cards::{STOP_ACK, STOP_FINISHED, describe_progress, stopped_blocks};
 use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
@@ -70,7 +70,6 @@ pub(super) struct RunUxState {
     pub(super) stop_in_flight: bool,
     pub(super) stop_confirmed: bool,
     pub(super) stop_ts: String,
-    pub(super) stopped_snapshot: Option<(usize, String, u64)>,
 }
 
 pub(super) struct ActiveRun {
@@ -249,7 +248,6 @@ impl SlackUx {
                 stop_in_flight: false,
                 stop_confirmed: false,
                 stop_ts: String::new(),
-                stopped_snapshot: None,
             }),
         });
         {
@@ -380,18 +378,7 @@ impl SlackUx {
             }
             Some(RunState::Cancelled) => {
                 self.settle_stop_notice(&active, STOP_ACK).await;
-                let (step, doing, elapsed_s) = {
-                    let mut st = active.st.lock().unwrap_or_else(|e| e.into_inner());
-                    st.stopped_snapshot.take().unwrap_or_else(|| {
-                        (
-                            st.step,
-                            st.doing.clone(),
-                            active.started.elapsed().as_secs(),
-                        )
-                    })
-                };
-                let (blocks, fallback) =
-                    stop_card_blocks(step, &doing, elapsed_s, true, None, &self.creds.host().copy);
+                let (blocks, fallback) = stopped_blocks(&self.creds.host().copy);
                 self.post_blocks(
                     &info.profile,
                     &info.workspace,

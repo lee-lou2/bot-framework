@@ -432,7 +432,7 @@ impl SlackGateway {
             .delivery
             .as_ref()
             .and_then(|receipt| receipt.source.as_ref())
-            .and_then(|source| source_link(auth.url.as_deref(), source))
+            .and_then(|source| source_link(auth.url.as_deref(), source, copy))
             .map(|link| link.mrkdwn);
         let card = serde_json::from_str::<Value>(&stored.card.0)
             .ok()
