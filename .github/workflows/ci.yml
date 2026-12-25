@@ -76,7 +76,12 @@ jobs:
         run: scripts/release-check.sh --strict --only clippy
 
   test:
-    name: Workspace tests
+    name: Workspace tests (${{ matrix.packages }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # `bot-store` spends about half of all test time; the second half is everything else, so a new crate is always tested.
+        packages: ['-p bot-store', '--workspace --exclude bot-store']
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     services: &test-services
@@ -108,6 +113,8 @@ jobs:
           psql "$BOT_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
             -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET full_page_writes = off" -c "SELECT pg_reload_conf()"
       - name: Run the workspace tests
+        env:
+          RELEASE_CHECK_TEST_PACKAGES: ${{ matrix.packages }}
         run: scripts/release-check.sh --strict --only test
 
   tool-sandbox:
@@ -177,8 +184,9 @@ jobs:
       - name: Run the SDK suites against the contract stub
         run: |
           sdk="$RUNNER_TEMP/openai-sdk"
-          crates/bot-cli/tests/openai_sdk/run_stub.sh "$sdk/venv/bin/python"
+          crates/bot-cli/tests/openai_sdk/run_stub.sh "$sdk/venv/bin/python" & python=$!
           crates/bot-cli/tests/openai_sdk/run_node_stub.sh "$sdk/venv/bin/python" "$sdk/node"
+          wait "$python"
       - name: The runners must refuse skipped, missing and untouched tests (broken examples)
         run: |
           sdk="$RUNNER_TEMP/openai-sdk"

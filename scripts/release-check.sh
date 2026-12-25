@@ -9,6 +9,7 @@
 # Environment variables:
 #   BOT_PRIVATE_TERMS_FILE      Private terms list outside the repository (missing -> skip).
 #   BOT_TEST_DATABASE_URL       Enables PostgreSQL tests when set; required in --strict (sets BOT_TEST_REQUIRE_DB=1).
+#   RELEASE_CHECK_TEST_PACKAGES  cargo package flags for `test` (default: "--workspace"). CI sets it to run the workspace in two halves.
 #   RELEASE_CHECK_OFFLINE=1     Run offline (cargo and cargo-deny make no network requests).
 #   RELEASE_CHECK_EMAIL_DOMAIN  Allowed author/tagger email domain (default: users.noreply.github.com).
 #   RELEASE_CHECK_REFS          Publishable refs (default: "refs/heads/* refs/tags/*"). History steps pin these refs and HEAD in a full mirror.
@@ -246,7 +247,8 @@ step_test() {
     note="PostgreSQL tests skipped (BOT_TEST_DATABASE_URL not set)"
   fi
   # Run all targets without stopping on the first failure so every failure surfaces in one run.
-  x cargo test --workspace --locked --no-fail-fast
+  # shellcheck disable=SC2086
+  x cargo test ${RELEASE_CHECK_TEST_PACKAGES:---workspace} --locked --no-fail-fast
 }
 
 # Required local integration tests (real claude CLI, srt sandbox, Apple container VM, secret sweep, official OpenAI SDK).

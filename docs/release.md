@@ -15,7 +15,7 @@ scripts/release-check.sh --list             # Print step names
 
 ## Gate Steps
 
-CI runs the steps in parallel jobs: `gates` (every step that compiles nothing), `clippy`, and `test`. The required check `verify` only collects them and fails unless all three succeed (`scripts/test_check_contracts.py` checks that no step is lost). Pull requests and pushes to `main` run CI; a newer push to a pull request cancels the run it replaces.
+CI runs the steps in parallel jobs: `gates` (every step that compiles nothing), `clippy`, and `test` (two halves: `bot-store`, and every other crate). The required check `verify` only collects them and fails unless all three succeed (`scripts/test_check_contracts.py` checks that no step is lost). Pull requests and pushes to `main` run CI; a newer push to a pull request cancels the run it replaces.
 
 | Step | What it verifies | CI counterpart |
 |---|---|---|
@@ -45,7 +45,7 @@ Verifies the OpenAI-compatible HTTP entrance end-to-end with the official `opena
 
 - **Wire & schema checks:** A transparent proxy counts actual requests (including SDK retries) and validates every JSON and SSE response against the pinned official OpenAPI spec (`openai/openai-openapi`, commit `498c71ddf6f1c45b983f972ccabca795da211a3e`, pinned SHA-256, including 3.0 `nullable`/`$ref`). The PG call ledger and fake upstream count runs, model calls, and tool executions.
 - **Pinned test environment:** `scripts/openai-sdk-setup.sh` installs hash-pinned dependencies under `target/` (never inside the repo; includes 2 test-only MPL-2.0 wheels `certifi` and `tqdm`), verifies SDK versions and schema commit/SHA-256, and reuses intact installs offline. Passing `BOT_OPENAI_SPEC` also checks that `schema/openai-subset.json` matches the pinned `openapi.yaml`.
-- **Anti-bypass enforcement:** `crates/bot-cli/tests/openai_sdk/sdk_run.py` requires every test in `expected.json` to pass exactly once — failing on any skip, expected failure, unexpected success, todo, cancel, missing/extra test, zero passes, zero proxied requests, or unvalidated expected schema. Pre-run source checks reject `skip`, `todo`, `only`, `expectedFailure`, and `skipTest`; `contracts` verifies `pin.json`, Python `--hash=sha256`, npm `sha512`/registry/no-install-scripts, and that CI's `openai-sdk` job invokes `sdk_run.py manifest`, `run_stub.sh`, `run_node_stub.sh`, and `check_runners.sh` without `if`, `continue-on-error`, `shell`, pipes, `|| true`, or raw `unittest`/`node --test`/`pytest`. Broken-example fixtures (`check_runners.sh` and `scripts/test_openai_sdk_results.py`) lock these rules.
+- **Anti-bypass enforcement:** `crates/bot-cli/tests/openai_sdk/sdk_run.py` requires every test in `expected.json` to pass exactly once — failing on any skip, expected failure, unexpected success, todo, cancel, missing/extra test, zero passes, zero proxied requests, or unvalidated expected schema. Pre-run source checks reject `skip`, `todo`, `only`, `expectedFailure`, and `skipTest`; `contracts` verifies `pin.json`, Python `--hash=sha256`, npm `sha512`/registry/no-install-scripts, and that CI's `openai-sdk` job invokes `sdk_run.py manifest`, `run_stub.sh`, `run_node_stub.sh`, and `check_runners.sh` without `if`, `continue-on-error`, `shell`, pipes, `|| true`, or raw `unittest`/`node --test`/`pytest`; a runner in the background needs a `wait` that returns its exit code. Broken-example fixtures (`check_runners.sh` and `scripts/test_openai_sdk_results.py`) lock these rules.
 - **CI vs local `--strict`:** CI's `OpenAI SDK harness` job tests pins, negative runners, and a contract stub only — **green CI does not exercise the real gateway**. Running local `--strict` (`integration` / `openai_compat`) is required before release.
 
 ## Pre-Release Checklist
@@ -60,6 +60,7 @@ Verifies the OpenAI-compatible HTTP entrance end-to-end with the official `opena
 |---|---|
 | `BOT_PRIVATE_TERMS_FILE` | Path to private terms list outside the repo (missing → `SKIP`; rejected if inside repo). |
 | `BOT_TEST_DATABASE_URL` | Disposable PostgreSQL test DB (tests create/drop temp schemas). Required in `--strict` with `psql`; URL is never printed. |
+| `RELEASE_CHECK_TEST_PACKAGES` | Cargo package flags for `test` (default `--workspace`). CI uses it for the two halves; leave it unset for a release. |
 | `RELEASE_CHECK_OFFLINE=1` | Disables network access for `cargo` and `cargo deny` (uses cached `~/.cargo/advisory-dbs`; run online `deny` before release). |
 | `RELEASE_CHECK_EMAIL_DOMAIN` | Allowed email domain for `identity` (default `users.noreply.github.com`). |
 | `RELEASE_CHECK_REFS` | Publishable ref patterns fetched into the pinned mirror (default `refs/heads/* refs/tags/*`). |

@@ -15,7 +15,7 @@ scripts/release-check.sh --list             # 단계 이름 출력
 
 ## 게이트 단계
 
-CI는 단계를 병렬 작업으로 나눠 실행합니다: `gates`(컴파일이 필요 없는 모든 단계), `clippy`, `test`. 필수 체크 `verify`는 이 작업들의 결과만 모으며 셋이 모두 성공하지 않으면 실패합니다(`scripts/test_check_contracts.py`가 빠진 단계가 없는지 검사). CI는 풀 리퀘스트와 `main` 푸시에서 실행되며, 풀 리퀘스트에 새로 푸시하면 이전 실행은 취소됩니다.
+CI는 단계를 병렬 작업으로 나눠 실행합니다: `gates`(컴파일이 필요 없는 모든 단계), `clippy`, `test`(`bot-store`와 나머지 모든 크레이트의 두 묶음). 필수 체크 `verify`는 이 작업들의 결과만 모으며 셋이 모두 성공하지 않으면 실패합니다(`scripts/test_check_contracts.py`가 빠진 단계가 없는지 검사). CI는 풀 리퀘스트와 `main` 푸시에서 실행되며, 풀 리퀘스트에 새로 푸시하면 이전 실행은 취소됩니다.
 
 | 단계 | 검증 내용 | CI 대응 작업 |
 |---|---|---|
@@ -45,7 +45,7 @@ CI는 단계를 병렬 작업으로 나눠 실행합니다: `gates`(컴파일이
 
 - **와이어 및 스키마 검증:** 투명 프록시가 실제 요청 수(SDK 재시도 포함)를 세고 모든 JSON과 SSE 응답을 고정된 공식 OpenAPI 명세(`openai/openai-openapi`, 커밋 `498c71ddf6f1c45b983f972ccabca795da211a3e`, 고정 SHA-256, 3.0 `nullable`/`$ref` 포함)로 검증합니다. PG 호출 원장과 가짜 업스트림이 실행, 모델 호출, 도구 실행 횟수를 집계합니다.
 - **고정 테스트 환경:** `scripts/openai-sdk-setup.sh`가 `target/` 아래(저장소 내부 금지, 테스트 전용 MPL-2.0 휠 `certifi`·`tqdm` 2개 포함)에 해시 고정 의존성을 설치하고 SDK 버전과 스키마 커밋/SHA-256을 검증하며 온전한 설치는 오프라인으로 재사용합니다. `BOT_OPENAI_SPEC`을 전달하면 `schema/openai-subset.json`이 고정 `openapi.yaml`과 일치하는지도 검사합니다.
-- **우회 방지 강제:** `crates/bot-cli/tests/openai_sdk/sdk_run.py`는 `expected.json`의 모든 테스트가 정확히 1회 통과할 것을 요구하며 건너뛰기, 예상 실패, 예기치 않은 성공, todo, 취소, 누락/추가 테스트, 통과 0건, 프록시 요청 0건, 미검증 기대 스키마가 있으면 실패합니다. 실행 전 소스 검사가 `skip`, `todo`, `only`, `expectedFailure`, `skipTest`를 거부합니다. `contracts`는 `pin.json`, Python `--hash=sha256`, npm `sha512`/레지스트리/설치 스크립트 금지, 그리고 CI의 `openai-sdk` 작업이 `if`, `continue-on-error`, `shell`, 파이프, `|| true`, 직접 `unittest`/`node --test`/`pytest` 없이 `sdk_run.py manifest`, `run_stub.sh`, `run_node_stub.sh`, `check_runners.sh`를 호출하는지 검증합니다. 고장 예제 픽스처(`check_runners.sh`와 `scripts/test_openai_sdk_results.py`)가 이 규칙을 고정합니다.
+- **우회 방지 강제:** `crates/bot-cli/tests/openai_sdk/sdk_run.py`는 `expected.json`의 모든 테스트가 정확히 1회 통과할 것을 요구하며 건너뛰기, 예상 실패, 예기치 않은 성공, todo, 취소, 누락/추가 테스트, 통과 0건, 프록시 요청 0건, 미검증 기대 스키마가 있으면 실패합니다. 실행 전 소스 검사가 `skip`, `todo`, `only`, `expectedFailure`, `skipTest`를 거부합니다. `contracts`는 `pin.json`, Python `--hash=sha256`, npm `sha512`/레지스트리/설치 스크립트 금지, 그리고 CI의 `openai-sdk` 작업이 `if`, `continue-on-error`, `shell`, 파이프, `|| true`, 직접 `unittest`/`node --test`/`pytest` 없이 `sdk_run.py manifest`, `run_stub.sh`, `run_node_stub.sh`, `check_runners.sh`를 호출하는지 검증합니다. 백그라운드로 실행한 러너에는 종료 코드를 돌려주는 `wait`가 있어야 합니다. 고장 예제 픽스처(`check_runners.sh`와 `scripts/test_openai_sdk_results.py`)가 이 규칙을 고정합니다.
 - **CI 대 로컬 `--strict`:** CI의 `OpenAI SDK harness` 작업은 고정 값, 네거티브 러너, 계약 스텁만 테스트하므로 **CI 통과만으로는 실제 게이트웨이를 실행하지 않습니다**. 릴리스 전 로컬 `--strict`(`integration` / `openai_compat`) 실행이 필수입니다.
 
 ## 릴리스 전 체크리스트
@@ -60,6 +60,7 @@ CI는 단계를 병렬 작업으로 나눠 실행합니다: `gates`(컴파일이
 |---|---|
 | `BOT_PRIVATE_TERMS_FILE` | 저장소 외부의 비공개 용어 목록 경로(누락 시 `SKIP`, 저장소 내부 경로는 거부). |
 | `BOT_TEST_DATABASE_URL` | 일회용 PostgreSQL 테스트 DB(테스트가 임시 스키마 생성/삭제). `--strict`에서는 `psql`과 함께 필수, URL은 출력하지 않음. |
+| `RELEASE_CHECK_TEST_PACKAGES` | `test`에 넘길 cargo 패키지 플래그(기본 `--workspace`). CI가 두 묶음으로 나눌 때 사용하며, 릴리스 때는 설정하지 않습니다. |
 | `RELEASE_CHECK_OFFLINE=1` | `cargo`와 `cargo deny`의 네트워크 접근 비활성화(캐시된 `~/.cargo/advisory-dbs` 사용, 릴리스 전 온라인 `deny` 실행 필요). |
 | `RELEASE_CHECK_EMAIL_DOMAIN` | `identity`에서 허용할 이메일 도메인(기본값 `users.noreply.github.com`). |
 | `RELEASE_CHECK_REFS` | 고정 미러로 fetch할 배포 가능 ref 패턴(기본값 `refs/heads/* refs/tags/*`). |
