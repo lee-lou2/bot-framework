@@ -12,7 +12,7 @@ use crate::{
     pii::{CompiledPii, PiiConfig},
     required::{CompiledRequiredRule, RequiredRule, evaluate_required},
     reviewer::{CompiledReviewer, CompiledReviewerDecision, CompiledReviewerPlan, ReviewerConfig},
-    structure::{StructureConfig, near_duplicate, scan_structure_for_output, strip_mild_markdown},
+    structure::{StructureConfig, Wording, scan_structure_for_output, strip_mild_markdown},
 };
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -258,7 +258,12 @@ impl GuardPipeline {
 
         // Preserve blank-line (`\n\n`) bubble breaks and single-line (`\n`) breaks while deduplicating prose units.
         let normalized_nl = cleaned.replace("\r\n", "\n");
-        let mut seen_all: Vec<String> = Vec::new();
+        let mut seen_all: Vec<Wording> = Vec::new();
+        let cards: Vec<Wording> = card_texts
+            .iter()
+            .filter(|card| !card.is_empty())
+            .map(|card| Wording::new(card))
+            .collect();
         let mut kept_paragraphs: Vec<String> = Vec::new();
         for para in normalized_nl.split("\n\n") {
             if para.trim().is_empty() {
@@ -282,28 +287,28 @@ impl GuardPipeline {
                 let units = split_units(line);
                 let mut keep = vec![true; units.len()];
                 for (unit, keep) in units.iter().zip(&mut keep) {
-                    let short = unit.text.chars().count() < 6;
-                    if !unit.is_list_block && !short {
-                        let dup_of_prev = seen_all.iter().any(|k| {
-                            near_duplicate(k, &unit.text, self.cfg.structure.near_dup_jaccard)
+                    if unit.text.chars().count() < 6 {
+                        continue;
+                    }
+                    let wording = Wording::new(&unit.text);
+                    if !unit.is_list_block {
+                        let dup_of_prev = seen_all.iter().any(|seen| {
+                            seen.near_duplicate(&wording, self.cfg.structure.near_dup_jaccard)
                         });
                         if dup_of_prev {
                             applied.push("near_duplicate".to_owned());
                             *keep = false;
                             continue;
                         }
-                        let card_echo = card_texts
-                            .iter()
-                            .any(|card| !card.is_empty() && near_duplicate(card, &unit.text, 0.72));
+                        let card_echo =
+                            cards.iter().any(|card| card.near_duplicate(&wording, 0.72));
                         if card_echo {
                             applied.push("card_echo".to_owned());
                             *keep = false;
                             continue;
                         }
                     }
-                    if !short {
-                        seen_all.push(unit.text.clone());
-                    }
+                    seen_all.push(wording);
                 }
                 let kept_line = join_kept(line, &units, &keep);
                 if !kept_line.is_empty() {

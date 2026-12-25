@@ -1,9 +1,10 @@
 //! Scrub and salvage tests: surviving text stays byte-identical, URLs are never split, and near-duplicate removal keeps differing facts.
 
 use crate::{
-    GuardConfig, GuardPipeline, PatternRule, Severity, StructureConfig, TrustedCorpus,
-    split_sentences, strip_mild_markdown,
+    GuardConfig, GuardPipeline, NormalizedText, PatternRule, Severity, StructureConfig,
+    TrustedCorpus, split_sentences, strip_mild_markdown, structure::Wording,
 };
+use std::collections::BTreeSet;
 
 fn pipeline(cfg: GuardConfig) -> GuardPipeline {
     GuardPipeline::compile(cfg).unwrap()
@@ -216,4 +217,81 @@ fn a_reply_with_a_new_figure_does_not_repeat_the_previous_reply() {
     assert!(check("오늘 오전 기준으로 담당자 답변을 기다리는 고객 문의는 모두 5건입니다.").ok);
     let repeated = check(&previous[0]);
     assert_eq!(repeated.violations[0].code, "near_duplicate_reply");
+}
+
+/// The plain definition of similarity, against which the prepared comparison is checked.
+fn jaccard_of_sets(a: &str, b: &str) -> f64 {
+    let grams = |text: &str| -> BTreeSet<String> {
+        let chars: Vec<char> = NormalizedText::from_raw(text).compact.chars().collect();
+        match chars.len() {
+            0 => BTreeSet::new(),
+            1 | 2 => BTreeSet::from([chars.iter().collect()]),
+            _ => chars.windows(3).map(|w| w.iter().collect()).collect(),
+        }
+    };
+    let (a, b) = (grams(a), grams(b));
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    a.intersection(&b).count() as f64 / a.union(&b).count() as f64
+}
+
+#[test]
+fn prepared_wordings_compare_exactly_like_sets_of_trigrams() {
+    let mut texts: Vec<String> = [
+        "",
+        " ",
+        "a",
+        "ab",
+        "ba",
+        "abc",
+        "ab ab ab",
+        "aaaaaa",
+        "환불",
+        "환불은 7일 이내에 됩니다.",
+        "환불은 8일 이내에 됩니다.",
+        "Refunds take 7 days.",
+        "Refunds take seven days.",
+        "ＲＥＦＵＮＤＳ take 7 days.",
+        "\u{10ffff}\u{10ffff}\u{10ffff}",
+        "🙂🙂🙂🙂",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let words = [
+        "refund",
+        "order",
+        "배송",
+        "SKU-9X",
+        "https://a.example/b",
+        "7",
+        "is",
+        "late",
+    ];
+    let mut seed = 7usize;
+    for length in 1..40 {
+        let mut text = String::new();
+        for _ in 0..length % 9 + 1 {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) % (1 << 31);
+            text.push_str(words[seed / 65_536 % words.len()]);
+            text.push(' ');
+        }
+        texts.push(text);
+    }
+    for a in &texts {
+        for b in &texts {
+            let expected = jaccard_of_sets(a, b);
+            let (left, right) = (Wording::new(a), Wording::new(b));
+            assert_eq!(left.similarity(&right), expected, "{a:?} / {b:?}");
+            // The length shortcut must never decide differently.
+            let same_facts = left.near_duplicate(&right, -1.0);
+            for threshold in [0.0, 0.3, 0.72, 0.78, 1.0, 1.5] {
+                assert_eq!(
+                    left.near_duplicate(&right, threshold),
+                    expected >= threshold && same_facts,
+                    "{a:?} / {b:?} at {threshold}"
+                );
+            }
+        }
+    }
 }

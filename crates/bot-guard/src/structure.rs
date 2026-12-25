@@ -6,7 +6,7 @@ use crate::{
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, sync::OnceLock};
+use std::{cell::OnceCell, collections::BTreeSet, sync::OnceLock};
 
 fn bold_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -127,19 +127,54 @@ fn strip_outside_urls(re: &Regex, line: &str) -> String {
 
 /// Computes character-trigram Jaccard similarity on compact normalized strings.
 pub fn trigram_jaccard(a: &str, b: &str) -> f64 {
-    let ga = trigrams(&NormalizedText::from_raw(a).compact);
-    let gb = trigrams(&NormalizedText::from_raw(b).compact);
-    if ga.is_empty() || gb.is_empty() {
-        return 0.0;
-    }
-    let inter = ga.intersection(&gb).count() as f64;
-    let union = ga.union(&gb).count() as f64;
-    if union == 0.0 { 0.0 } else { inter / union }
+    Wording::new(a).similarity(&Wording::new(b))
 }
 
-/// Similar wording that also states the same facts; similar texts naming different ones are never duplicates.
-pub(crate) fn near_duplicate(a: &str, b: &str, threshold: f64) -> bool {
-    trigram_jaccard(a, b) >= threshold && fact_tokens(a) == fact_tokens(b)
+/// One text prepared for comparison with many others.
+pub(crate) struct Wording {
+    /// Sorted distinct character trigrams, 21 bits per character.
+    grams: Vec<u64>,
+    clean: String,
+    facts: OnceCell<Vec<String>>,
+}
+
+impl Wording {
+    pub(crate) fn new(text: &str) -> Self {
+        let norm = NormalizedText::from_raw(text);
+        Self {
+            grams: trigrams(&norm.compact),
+            clean: norm.clean,
+            facts: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn similarity(&self, other: &Self) -> f64 {
+        if self.grams.is_empty() || other.grams.is_empty() {
+            return 0.0;
+        }
+        let (mut i, mut j, mut inter) = (0, 0, 0usize);
+        while let (Some(a), Some(b)) = (self.grams.get(i), other.grams.get(j)) {
+            inter += usize::from(a == b);
+            (i, j) = (i + usize::from(a <= b), j + usize::from(b <= a));
+        }
+        inter as f64 / (self.grams.len() + other.grams.len() - inter) as f64
+    }
+
+    /// Similar wording that also states the same facts; similar texts naming different ones are never duplicates.
+    pub(crate) fn near_duplicate(&self, other: &Self, threshold: f64) -> bool {
+        let (short, long) = if self.grams.len() <= other.grams.len() {
+            (self.grams.len(), other.grams.len())
+        } else {
+            (other.grams.len(), self.grams.len())
+        };
+        // The similarity is at most `short / long`, so texts of very different length need no comparison.
+        let reachable = short == 0 || short as f64 / long as f64 >= threshold;
+        reachable && self.similarity(other) >= threshold && self.facts() == other.facts()
+    }
+
+    fn facts(&self) -> &[String] {
+        self.facts.get_or_init(|| facts_in(&self.clean))
+    }
 }
 
 fn token_re() -> &'static Regex {
@@ -150,11 +185,10 @@ fn token_re() -> &'static Regex {
 }
 
 /// URLs, numbers, and identifiers (`SKU-9X`, `api.example.com`, `KRW`) in order of appearance.
-fn fact_tokens(text: &str) -> Vec<String> {
-    let clean = NormalizedText::from_raw(text).clean;
+fn facts_in(clean: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut from = 0usize;
-    for url in url_spans(&clean) {
+    for url in url_spans(clean) {
         tokens.extend(identifiers(&clean[from..url.start]));
         tokens.push(clean[url.clone()].to_owned());
         from = url.end;
@@ -177,16 +211,24 @@ fn identifiers(prose: &str) -> impl Iterator<Item = String> + '_ {
         .map(str::to_owned)
 }
 
-fn trigrams(s: &str) -> BTreeSet<String> {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() < 3 {
-        return if chars.is_empty() {
-            BTreeSet::new()
-        } else {
-            BTreeSet::from([s.to_owned()])
-        };
+/// Distinct trigrams in ascending order; a text of one or two characters counts as a single gram.
+fn trigrams(s: &str) -> Vec<u64> {
+    /// Above every `char`, so a padded short text never equals a real trigram.
+    const PAD: u64 = 0x1f_ffff;
+    let mut chars: Vec<u64> = s.chars().map(|c| u64::from(u32::from(c))).collect();
+    if chars.is_empty() {
+        return Vec::new();
     }
-    chars.windows(3).map(|w| w.iter().collect()).collect()
+    while chars.len() < 3 {
+        chars.push(PAD);
+    }
+    let mut grams: Vec<u64> = chars
+        .windows(3)
+        .map(|w| w[0] << 42 | w[1] << 21 | w[2])
+        .collect();
+    grams.sort_unstable();
+    grams.dedup();
+    grams
 }
 
 /// Scans structural limits, heavy markdown, target script ratio, near-duplicate turns, and answered-slot loops.
@@ -284,8 +326,10 @@ pub(crate) fn scan_structure_for_output(
         // Intra-reply exact sentence repetition.
         let mut seen_sents: BTreeSet<(String, Vec<String>)> = BTreeSet::new();
         for s in &sentences {
-            let compact = NormalizedText::from_raw(s).compact;
-            if compact.chars().count() >= 10 && !seen_sents.insert((compact, fact_tokens(s))) {
+            let norm = NormalizedText::from_raw(s);
+            if norm.compact.chars().count() >= 10
+                && !seen_sents.insert((norm.compact, facts_in(&norm.clean)))
+            {
                 out.push(Violation {
                     code: "repeat_sentence".to_owned(),
                     severity: Severity::Salvageable,
@@ -297,17 +341,19 @@ pub(crate) fn scan_structure_for_output(
         }
 
         // Near-duplicate check against recent assistant turns.
-        for prev in &cfg.recent_bot_turns {
-            if near_duplicate(&joined, prev, cfg.near_dup_jaccard) {
+        if !cfg.recent_bot_turns.is_empty() {
+            let reply = Wording::new(&joined);
+            let mut recent = cfg.recent_bot_turns.iter().map(|prev| Wording::new(prev));
+            if let Some(prev) = recent.find(|prev| reply.near_duplicate(prev, cfg.near_dup_jaccard))
+            {
                 out.push(Violation {
                     code: "near_duplicate_reply".to_owned(),
                     severity: Severity::Salvageable,
-                    detail: format!("jaccard={:.2}", trigram_jaccard(&joined, prev)),
+                    detail: format!("jaccard={:.2}", reply.similarity(&prev)),
                     rewrite_hint:
                         "Avoid repeating the previous reply; answer the new detail directly."
                             .to_owned(),
                 });
-                break;
             }
         }
     }
