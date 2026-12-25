@@ -3,7 +3,7 @@
 use crate::{
     loader::{doc_validity, scope_allows, validate_query_scope},
     model::*,
-    tokens::{estimate_tokens, ko_grams},
+    tokens::{GramCoverage, estimate_tokens, ko_grams},
 };
 use std::collections::BTreeSet;
 
@@ -76,9 +76,9 @@ pub fn evaluate_strategy(
 }
 
 /// Compiles an `InlinePack` strictly enforcing `spec.scope_policy` and excluding non-active documents.
-pub fn compile_inline(
+pub fn compile_inline<'a>(
     spec: &CollectionSpec,
-    docs: &[Document],
+    docs: impl IntoIterator<Item = &'a Document>,
     scope: Option<&str>,
     as_of_date: &str,
 ) -> Result<InlinePack, KnowledgeError> {
@@ -159,9 +159,9 @@ pub fn compile_inline(
 }
 
 /// Validates an existing `InlinePack` at `as_of_date`, returning `StaleInlinePack` if any embedded doc expired.
-pub fn verify_freshness(
+pub fn verify_freshness<'a>(
     pack: &InlinePack,
-    source_docs: &[Document],
+    source_docs: impl IntoIterator<Item = &'a Document>,
     as_of_date: &str,
 ) -> Result<(), KnowledgeError> {
     if !pack.is_stale_at(as_of_date) {
@@ -169,7 +169,7 @@ pub fn verify_freshness(
     }
     let embedded: BTreeSet<&str> = pack.active_doc_ids.iter().map(String::as_str).collect();
     let expired_ids: Vec<String> = source_docs
-        .iter()
+        .into_iter()
         .filter(|d| embedded.contains(d.id.as_str()))
         .filter(|d| {
             !doc_validity(
@@ -189,13 +189,14 @@ pub fn verify_freshness(
 }
 
 /// Queries an `inline_cached` collection with mandatory scope isolation and live expiry filtering.
-pub fn search_inline(
+pub fn search_inline<'a>(
     spec: &CollectionSpec,
-    docs: &[Document],
+    docs: impl IntoIterator<Item = &'a Document>,
     req: &QueryRequest,
 ) -> Result<Vec<SearchHit>, KnowledgeError> {
     validate_query_scope(spec, req.scope.as_deref())?;
-    let q_grams: BTreeSet<String> = ko_grams(&req.query).into_iter().collect();
+    let q_grams = ko_grams(&req.query);
+    let coverage = GramCoverage::new(&q_grams);
     let mut hits = Vec::new();
     for doc in docs {
         if !scope_allows(
@@ -228,16 +229,13 @@ pub fn search_inline(
         let score = if q_grams.is_empty() {
             1.0
         } else {
-            let d_grams: BTreeSet<String> = ko_grams(&format!(
+            let matched = coverage.matched(&format!(
                 "{} {} {} {}",
                 doc.title,
                 doc.aliases.join(" "),
                 doc.summary,
                 doc.body
-            ))
-            .into_iter()
-            .collect();
-            let matched = q_grams.intersection(&d_grams).count();
+            ));
             if matched == 0 {
                 continue;
             }

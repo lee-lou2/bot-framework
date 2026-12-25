@@ -137,24 +137,18 @@ impl KnowledgeEngine {
         auto_recompile: bool,
     ) -> Result<InlinePack, KnowledgeError> {
         let spec = self.spec(collection)?;
-        let coll_docs: Vec<Document> = self
-            .docs
-            .iter()
-            .filter(|d| d.collection == spec.id)
-            .cloned()
-            .collect();
         let key = (spec.id.clone(), scope.map(str::to_owned));
 
         if let Ok(cache) = self.inline_cache.read()
             && let Some(existing) = cache.get(&key)
         {
-            match verify_freshness(existing, &coll_docs, as_of_date) {
+            match verify_freshness(existing, self.docs_of(spec), as_of_date) {
                 Ok(()) if existing.compiled_as_of == as_of_date => return Ok(existing.clone()),
                 Err(stale) if !auto_recompile => return Err(stale),
                 _ => {}
             }
         }
-        let fresh = compile_inline(spec, &coll_docs, scope, as_of_date)?;
+        let fresh = compile_inline(spec, self.docs_of(spec), scope, as_of_date)?;
         if let Ok(mut cache) = self.inline_cache.write() {
             cache.insert(key, fresh.clone());
         }
@@ -191,13 +185,7 @@ impl KnowledgeEngine {
 
             match strat {
                 ResolvedStrategy::InlineCached => {
-                    let coll_docs: Vec<Document> = self
-                        .docs
-                        .iter()
-                        .filter(|d| d.collection == spec.id)
-                        .cloned()
-                        .collect();
-                    all_hits.extend(search_inline(spec, &coll_docs, req)?);
+                    all_hits.extend(search_inline(spec, self.docs_of(spec), req)?);
                 }
                 ResolvedStrategy::IndexedGraph | ResolvedStrategy::SyncedSource => {
                     if let Some(idx) = &self.index {
@@ -296,6 +284,10 @@ impl KnowledgeEngine {
                     .to_owned()
             }),
         }))
+    }
+
+    fn docs_of(&self, spec: &CollectionSpec) -> impl Iterator<Item = &Document> {
+        self.docs.iter().filter(|d| d.collection == spec.id)
     }
 
     fn spec(&self, collection: &str) -> Result<&CollectionSpec, KnowledgeError> {

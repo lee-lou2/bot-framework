@@ -10,7 +10,7 @@ use super::{
 use crate::{
     loader::{doc_validity, scope_allows, validate_query_scope},
     model::*,
-    tokens::{alias_key, compact_sku, ko_grams, korean_only_grams},
+    tokens::{GramCoverage, alias_key, compact_sku, ko_grams, korean_only_grams},
 };
 use rusqlite::{Connection, params};
 use std::collections::{BTreeMap, BTreeSet};
@@ -279,6 +279,7 @@ impl KnowledgeIndex {
             .collect::<Vec<_>>()
             .join(" OR ");
         let ko_q = korean_only_grams(&req.query);
+        let coverage = GramCoverage::new(&ko_q);
         let candidate_limit = (limit * 16).max(128) as i64;
         let sql = format!(
             "SELECT d.doc_id, d.kind, d.category, d.title, d.summary, c.text, d.status, d.valid_from, d.valid_until, d.scope, d.authority, d.is_mirror,
@@ -317,13 +318,10 @@ impl KnowledgeIndex {
             }
             let mut score = bm25_score;
             if !ko_q.is_empty() {
-                let haystack: BTreeSet<String> = ko_grams(&format!(
+                let matched = coverage.matched(&format!(
                     "{} {} {} {} {}",
                     doc.title, doc.summary, heading, doc.body, alias_meta
-                ))
-                .into_iter()
-                .collect();
-                let matched = ko_q.iter().filter(|g| haystack.contains(*g)).count();
+                ));
                 let passes = if ko_q.len() <= 6 {
                     matched * 2 >= ko_q.len()
                 } else {
