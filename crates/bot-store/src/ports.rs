@@ -64,6 +64,10 @@ impl RunStore for Store {
         reply!(self.claim_run())
     }
 
+    fn ready(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(self.ready.notified())
+    }
+
     fn release_for_shutdown(&self, attempt: Attempt) -> Reply<'_, ()> {
         reply!(async move { self.release_for_shutdown_run(&attempt).await })
     }

@@ -54,6 +54,11 @@ pub trait RunStore: Send + Sync {
     /// On lease-expiry handover, preserves attempt count only when previous and current active sets both exist and differ.
     /// Handover bumps generation and invalidates prior approvals; resuming from voluntary approval wait preserves generation.
     fn claim(&self) -> Reply<'_, Option<RunContext>>;
+    /// Resolves when a run may have become claimable since the last call. Only a hint to `claim` sooner: it can be early,
+    /// and work another process made ready never resolves it, so callers keep polling.
+    fn ready(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(std::future::pending())
+    }
     /// Called after shutdown grace once child processes and sessions for this claim are reaped.
     /// Returns a non-cancelled run to ready without spending an attempt if lease, generation, and `claim_epoch` still match;
     /// bumps generation and invalidates old approvals in one commit (next claim preserves generation), or returns `Stale`.

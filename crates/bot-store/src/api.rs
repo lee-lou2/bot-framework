@@ -247,7 +247,10 @@ impl Store {
         entry.args = Some(req.digest);
         audit::append(&mut tx, profile, &entry).await?;
         match tx.commit().await {
-            Ok(()) => Ok(ApiAdmission::Accepted(created)),
+            Ok(()) => {
+                self.ready.notify_one();
+                Ok(ApiAdmission::Accepted(created))
+            }
             Err(error) if commit_unknown(&error) => Ok(ApiAdmission::Unknown),
             Err(error) => Err(error.into()),
         }

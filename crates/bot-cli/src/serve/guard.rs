@@ -100,6 +100,10 @@ impl RunStore for GuardedRuns {
         })
     }
 
+    fn ready(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        self.inner.ready()
+    }
+
     // Shutdown release bypasses staleness checks so a stale worker still hands back its claim promptly.
     fn release_for_shutdown(&self, attempt: Attempt) -> Reply<'_, ()> {
         self.inner.release_for_shutdown(attempt)

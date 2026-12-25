@@ -398,6 +398,7 @@ impl Store {
         entry.args = Some(to32(row.get("args_sha256"))?);
         audit::append(&mut tx, &profile, &entry).await?;
         tx.commit().await?;
+        self.ready.notify_one();
         Ok(next)
     }
 
