@@ -3,6 +3,10 @@
 //! A group whose remaining members are all zombies (`Z`) counts as `Gone`; probe failures return `Unknown`, never `Gone`.
 
 use super::HostTools;
+use rustix::{
+    io::Errno,
+    process::{Pid, Signal, kill_process_group},
+};
 use std::{
     io::Write,
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
@@ -12,7 +16,20 @@ use std::{
 };
 use tokio::{process::Command, time::sleep};
 
-pub(super) type Tools = HostTools;
+#[derive(Clone, Debug)]
+pub(super) struct Tools {
+    pub kill: PathBuf,
+    pub pgrep: PathBuf,
+    pub ps: PathBuf,
+    /// Uses direct `kill_process_group` syscalls instead of spawning `kill` unless custom `host_tools` are injected.
+    pub use_direct_kill: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum KillOutcome {
+    Signaled,
+    Gone,
+}
 
 pub(super) fn find_tool(candidates: &[&str]) -> Option<PathBuf> {
     candidates.iter().map(PathBuf::from).find(|p| p.is_file())
@@ -42,13 +59,37 @@ pub(super) fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 impl Tools {
-    pub(super) async fn kill_group(&self, pgid: u32) {
+    pub(super) fn from_host_tools(tools: HostTools) -> Self {
+        Self {
+            kill: tools.kill,
+            pgrep: tools.pgrep,
+            ps: tools.ps,
+            use_direct_kill: false,
+        }
+    }
+
+    pub(super) async fn kill_group(&self, pgid: u32) -> KillOutcome {
+        if self.use_direct_kill {
+            // Never signal pgid 0 (caller's group), 1 (all processes), or values that overflow i32.
+            let Some(pid) = i32::try_from(pgid)
+                .ok()
+                .filter(|&raw| raw > 1)
+                .and_then(Pid::from_raw)
+            else {
+                return KillOutcome::Signaled;
+            };
+            return match kill_process_group(pid, Signal::KILL) {
+                Err(Errno::SRCH) => KillOutcome::Gone,
+                Ok(()) | Err(_) => KillOutcome::Signaled,
+            };
+        }
         let _ = Command::new(&self.kill)
             .args(["-s", "KILL", "--", &format!("-{pgid}")])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
             .await;
+        KillOutcome::Signaled
     }
 
     /// Probes `pgid` via `pgrep -g` and `ps`: returns `Gone` on exit 1 or when all listed PIDs are zombies (`Z`)
@@ -110,7 +151,9 @@ impl Tools {
     /// Callers must keep the group leader unreaped while this runs so the kernel cannot recycle `pgid`.
     pub(super) async fn kill_until_gone(&self, pgid: u32, wait: Duration) -> bool {
         let deadline = tokio::time::Instant::now() + wait;
-        self.kill_group(pgid).await;
+        if self.kill_group(pgid).await == KillOutcome::Gone {
+            return true;
+        }
         let mut pause = Duration::from_millis(5);
         loop {
             match self.probe(pgid).await {
@@ -119,7 +162,9 @@ impl Tools {
                     if tokio::time::Instant::now() >= deadline {
                         return false;
                     }
-                    self.kill_group(pgid).await;
+                    if self.kill_group(pgid).await == KillOutcome::Gone {
+                        return true;
+                    }
                 }
                 Group::Unknown => {
                     if tokio::time::Instant::now() >= deadline {

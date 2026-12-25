@@ -164,6 +164,8 @@ pub(crate) struct Turn {
     pub images: Vec<bot_core::media::ImagePart>,
 }
 
+const MIN_HISTORY_CACHE_BYTES: usize = 2048;
+
 pub(crate) fn anthropic_turn_content(turn: &Turn) -> Value {
     if turn.images.is_empty() {
         return Value::String(turn.text.clone());
@@ -186,6 +188,49 @@ pub(crate) fn anthropic_turn_content(turn: &Turn) -> Value {
         blocks.push(json!({"type": "text", "text": turn.text}));
     }
     Value::Array(blocks)
+}
+
+/// Marks the last content block before the current turn as an ephemeral Anthropic cache breakpoint
+/// once prior history holds at least `MIN_HISTORY_CACHE_BYTES` of text.
+pub(crate) fn mark_anthropic_history_cache(messages: &mut [Value]) {
+    let conv_len = messages.len();
+    if conv_len < 2 {
+        return;
+    }
+    let history_bytes: usize = messages[..conv_len - 1]
+        .iter()
+        .map(|msg| match &msg["content"] {
+            Value::String(text) => text.len(),
+            Value::Array(blocks) => blocks
+                .iter()
+                .filter_map(|block| block.get("text").and_then(Value::as_str))
+                .map(str::len)
+                .sum(),
+            _ => 0,
+        })
+        .sum();
+    if history_bytes < MIN_HISTORY_CACHE_BYTES {
+        return;
+    }
+    let Some(content) = messages[conv_len - 2].get_mut("content") else {
+        return;
+    };
+    match content {
+        Value::String(text) if !text.is_empty() => {
+            let text = std::mem::take(text);
+            *content = json!([{
+                "type": "text",
+                "text": text,
+                "cache_control": {"type": "ephemeral"},
+            }]);
+        }
+        Value::Array(blocks) => {
+            if let Some(last) = blocks.last_mut().and_then(Value::as_object_mut) {
+                last.insert("cache_control".to_owned(), json!({"type": "ephemeral"}));
+            }
+        }
+        _ => {}
+    }
 }
 
 pub(crate) fn role_name(role: Role) -> &'static str {
@@ -270,6 +315,7 @@ pub(crate) fn args_object(payload: &JsonPayload) -> Value {
 }
 
 /// Ensures the tool schema is a JSON object with `type: "object"` as required by upstream APIs.
+/// Drops a root `description` only when it duplicates the non-empty top-level `tool.description`.
 pub(crate) fn schema_of(tool: &ToolSpec) -> Value {
     let mut schema = match serde_json::from_str::<Value>(&tool.input.0) {
         Ok(Value::Object(map)) => map,
@@ -278,6 +324,11 @@ pub(crate) fn schema_of(tool: &ToolSpec) -> Value {
     schema
         .entry("type")
         .or_insert_with(|| Value::String("object".to_owned()));
+    if !tool.description.is_empty()
+        && schema.get("description").and_then(Value::as_str) == Some(tool.description.as_str())
+    {
+        schema.remove("description");
+    }
     Value::Object(schema)
 }
 

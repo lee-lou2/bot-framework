@@ -144,11 +144,12 @@ pub fn settings(spec: &SandboxSpec, work: &Path, install: &Path, cfg: &SrtConfig
 impl SrtSandbox {
     pub async fn open(cfg: SrtConfig, entropy: Arc<dyn Entropy>) -> Result<Self, Error> {
         let tools = match cfg.host_tools.clone() {
-            Some(tools) => tools,
+            Some(tools) => Tools::from_host_tools(tools),
             None => Tools {
                 kill: find_tool(&["/bin/kill", "/usr/bin/kill"]).ok_or(Error::Unavailable)?,
                 pgrep: find_tool(&["/usr/bin/pgrep", "/bin/pgrep"]).ok_or(Error::Unavailable)?,
                 ps: find_tool(&["/bin/ps", "/usr/bin/ps"]).ok_or(Error::Unavailable)?,
+                use_direct_kill: true,
             },
         };
         let output = timeout(

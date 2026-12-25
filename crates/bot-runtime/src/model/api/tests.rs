@@ -1,12 +1,13 @@
 //! Pure unit tests for direct API runner endpoints, tool aliasing, request building, and response parsing.
 
 mod anthropic;
+mod anthropic_cache;
 mod endpoint;
 mod names;
 mod openai;
 mod strict;
 
-use super::{ApiEndpoint, ApiKind, ApiSettings};
+use super::{ApiEndpoint, ApiKind, ApiSettings, wire};
 use crate::model::{
     CallEnd, DoneCall, Exchange, Limits, Message, ModelRequest, Role, ToolKind, ToolSpec,
 };
@@ -172,4 +173,44 @@ fn multimodal_images_serialize_for_all_four_api_dialects() {
             }
         }
     }
+}
+
+#[test]
+fn schema_of_drops_only_duplicate_root_description_and_preserves_top_level_and_nested() {
+    let dup = tool(
+        "agenda.list",
+        "List agenda events",
+        r#"{"type":"object","description":"List agenda events","properties":{"day":{"type":"string","description":"List agenda events"}}}"#,
+    );
+    let distinct = tool(
+        "agenda.find",
+        "Find agenda events",
+        r#"{"type":"object","description":"Search parameters","properties":{"q":{"type":"string"}}}"#,
+    );
+    let empty_top = tool(
+        "agenda.raw",
+        "",
+        r#"{"type":"object","description":"Schema only description"}"#,
+    );
+    let dup_schema = wire::schema_of(&dup);
+    assert!(dup_schema.get("description").is_none());
+    assert_eq!(
+        dup_schema["properties"]["day"]["description"],
+        "List agenda events"
+    );
+    assert_eq!(
+        wire::schema_of(&distinct)["description"],
+        "Search parameters"
+    );
+    assert_eq!(
+        wire::schema_of(&empty_top)["description"],
+        "Schema only description"
+    );
+    let req = request(vec![user("check")], vec![dup, distinct], vec![]);
+    let body = body_of(ApiKind::Anthropic, &req);
+    let tools = body["tools"].as_array().unwrap();
+    assert_eq!(tools[0]["description"], "List agenda events");
+    assert!(tools[0]["input_schema"].get("description").is_none());
+    assert_eq!(tools[1]["description"], "Find agenda events");
+    assert_eq!(tools[1]["input_schema"]["description"], "Search parameters");
 }
