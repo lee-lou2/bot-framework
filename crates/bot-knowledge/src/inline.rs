@@ -76,7 +76,16 @@ pub fn evaluate_strategy(
 }
 
 /// Compiles an `InlinePack` strictly enforcing `spec.scope_policy` and excluding non-active documents.
-pub fn compile_inline<'a>(
+pub fn compile_inline(
+    spec: &CollectionSpec,
+    docs: &[Document],
+    scope: Option<&str>,
+    as_of_date: &str,
+) -> Result<InlinePack, KnowledgeError> {
+    compile_inline_iter(spec, docs.iter(), scope, as_of_date)
+}
+
+pub(crate) fn compile_inline_iter<'a>(
     spec: &CollectionSpec,
     docs: impl IntoIterator<Item = &'a Document>,
     scope: Option<&str>,
@@ -159,7 +168,15 @@ pub fn compile_inline<'a>(
 }
 
 /// Validates an existing `InlinePack` at `as_of_date`, returning `StaleInlinePack` if any embedded doc expired.
-pub fn verify_freshness<'a>(
+pub fn verify_freshness(
+    pack: &InlinePack,
+    source_docs: &[Document],
+    as_of_date: &str,
+) -> Result<(), KnowledgeError> {
+    verify_freshness_iter(pack, source_docs.iter(), as_of_date)
+}
+
+pub(crate) fn verify_freshness_iter<'a>(
     pack: &InlinePack,
     source_docs: impl IntoIterator<Item = &'a Document>,
     as_of_date: &str,
@@ -189,7 +206,15 @@ pub fn verify_freshness<'a>(
 }
 
 /// Queries an `inline_cached` collection with mandatory scope isolation and live expiry filtering.
-pub fn search_inline<'a>(
+pub fn search_inline(
+    spec: &CollectionSpec,
+    docs: &[Document],
+    req: &QueryRequest,
+) -> Result<Vec<SearchHit>, KnowledgeError> {
+    search_inline_iter(spec, docs.iter(), req)
+}
+
+pub(crate) fn search_inline_iter<'a>(
     spec: &CollectionSpec,
     docs: impl IntoIterator<Item = &'a Document>,
     req: &QueryRequest,
@@ -270,4 +295,33 @@ pub fn search_inline<'a>(
     });
     hits.truncate(req.limit);
     Ok(hits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_inline_functions_accept_untyped_empty_slice() {
+        let spec = CollectionSpec {
+            id: "policies".to_owned(),
+            path: "policies".to_owned(),
+            strategy: Strategy::InlineCached,
+            authority: AuthorityTier::Policy,
+            scope_policy: ScopePolicy::Unscoped,
+            inline_token_limit: DEFAULT_INLINE_TOKEN_LIMIT,
+            relation_hops: DEFAULT_RELATION_HOPS,
+            on_expired: ExpiredPolicy::Exclude,
+            jsonl_catalogs: Vec::new(),
+            tree_nodes_path: None,
+            tree_items_path: None,
+            kind_default: None,
+        };
+        let pack = compile_inline(&spec, &[], None, "2026-12-25").unwrap();
+        assert!(pack.active_doc_ids.is_empty());
+        assert!(verify_freshness(&pack, &[], "2026-12-25").is_ok());
+        let req = QueryRequest::new("shipping", "2026-12-25");
+        let hits = search_inline(&spec, &[], &req).unwrap();
+        assert!(hits.is_empty());
+    }
 }
