@@ -127,7 +127,7 @@ class Strict(unittest.TestCase):
         self.assertNotIn("127.0.0.1:1", everything(done))
 
 
-def run_with_recorder(case, *args, then="", only="test", repo=None):
+def run_with_recorder(case, *args, then="", only="test", repo=None, env=None):
     """Replace `cargo test` with a recorder shim (no DB or build). `then` simulates repo mutations during the run."""
     repo = repo or committed(case)
     shim = Path(tempfile.mkdtemp(prefix="gate-shim-"))
@@ -141,8 +141,8 @@ def run_with_recorder(case, *args, then="", only="test", repo=None):
         (shim / name).write_text(body)
         (shim / name).chmod(0o755)
     url = "postgres://nobody-quokka@127.0.0.1:1/none"
-    env = {"BOT_TEST_DATABASE_URL": url, "PATH": f"{shim}:{os.environ['PATH']}"}
-    return repo.gate(*args, "--only", only, env=env)
+    shimmed = {"BOT_TEST_DATABASE_URL": url, "PATH": f"{shim}:{os.environ['PATH']}", **(env or {})}
+    return repo.gate(*args, "--only", only, env=shimmed)
 
 
 class StrictRunsCargoTest(unittest.TestCase):
@@ -158,6 +158,11 @@ class StrictRunsCargoTest(unittest.TestCase):
         self.assertIn("+ cargo test --workspace --locked --no-fail-fast", done.stdout, "must not stop at first failure")
         for secret in ("nobody-quokka", "127.0.0.1:1"):
             self.assertNotIn(secret, everything(done))
+
+    def test_the_tests_can_run_in_halves_but_cover_the_workspace_by_default(self):
+        half = run_with_recorder(self, "--strict", env={"RELEASE_CHECK_TEST_PACKAGES": "-p bot-store"})
+        self.assertIn("+ cargo test -p bot-store --locked --no-fail-fast", half.stdout)
+        self.assertIn("+ cargo test --workspace --locked", run_with_recorder(self, "--strict").stdout)
 
     def test_a_failing_test_run_still_fails_the_step_even_though_it_does_not_stop_at_the_first_failure(self):
         done = run_with_recorder(self, "--strict", then="exit 101")

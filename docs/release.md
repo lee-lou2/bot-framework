@@ -15,6 +15,8 @@ scripts/release-check.sh --list             # Print step names
 
 ## Gate Steps
 
+CI runs the steps in parallel jobs: `gates` (every step that compiles nothing), `clippy`, and `test` (two halves: `bot-store`, and every other crate). The required check `verify` only collects them and fails unless all three succeed (`scripts/test_check_contracts.py` checks that no step is lost). Pull requests and pushes to `main` run CI; a newer push to a pull request cancels the run it replaces.
+
 | Step | What it verifies | CI counterpart |
 |---|---|---|
 | `clean` | Working tree and index match `HEAD`. Dirty state is `SKIP` (fails under `--strict`). | Local only (excluded from CI `--only`) |
@@ -43,7 +45,7 @@ Verifies the OpenAI-compatible HTTP entrance end-to-end with the official `opena
 
 - **Wire & schema checks:** A transparent proxy counts actual requests (including SDK retries) and validates every JSON and SSE response against the pinned official OpenAPI spec (`openai/openai-openapi`, commit `498c71ddf6f1c45b983f972ccabca795da211a3e`, pinned SHA-256, including 3.0 `nullable`/`$ref`). The PG call ledger and fake upstream count runs, model calls, and tool executions.
 - **Pinned test environment:** `scripts/openai-sdk-setup.sh` installs hash-pinned dependencies under `target/` (never inside the repo; includes 2 test-only MPL-2.0 wheels `certifi` and `tqdm`), verifies SDK versions and schema commit/SHA-256, and reuses intact installs offline. Passing `BOT_OPENAI_SPEC` also checks that `schema/openai-subset.json` matches the pinned `openapi.yaml`.
-- **Anti-bypass enforcement:** `crates/bot-cli/tests/openai_sdk/sdk_run.py` requires every test in `expected.json` to pass exactly once — failing on any skip, expected failure, unexpected success, todo, cancel, missing/extra test, zero passes, zero proxied requests, or unvalidated expected schema. Pre-run source checks reject `skip`, `todo`, `only`, `expectedFailure`, and `skipTest`; `contracts` verifies `pin.json`, Python `--hash=sha256`, npm `sha512`/registry/no-install-scripts, and that CI's `openai-sdk` job invokes `sdk_run.py manifest`, `run_stub.sh`, `run_node_stub.sh`, and `check_runners.sh` without `if`, `continue-on-error`, `shell`, pipes, `|| true`, or raw `unittest`/`node --test`/`pytest`. Broken-example fixtures (`check_runners.sh` and `scripts/test_openai_sdk_results.py`) lock these rules.
+- **Anti-bypass enforcement:** `crates/bot-cli/tests/openai_sdk/sdk_run.py` requires every test in `expected.json` to pass exactly once — failing on any skip, expected failure, unexpected success, todo, cancel, missing/extra test, zero passes, zero proxied requests, or unvalidated expected schema. Pre-run source checks reject `skip`, `todo`, `only`, `expectedFailure`, and `skipTest`; `contracts` verifies `pin.json`, Python `--hash=sha256`, npm `sha512`/registry/no-install-scripts, and that CI's `openai-sdk` job invokes `sdk_run.py manifest`, `run_stub.sh`, `run_node_stub.sh`, and `check_runners.sh` without `if`, `continue-on-error`, `shell`, pipes, `|| true`, or raw `unittest`/`node --test`/`pytest`; a runner in the background needs a `wait` that returns its exit code. Broken-example fixtures (`check_runners.sh` and `scripts/test_openai_sdk_results.py`) lock these rules.
 - **CI vs local `--strict`:** CI's `OpenAI SDK harness` job tests pins, negative runners, and a contract stub only — **green CI does not exercise the real gateway**. Running local `--strict` (`integration` / `openai_compat`) is required before release.
 
 ## Pre-Release Checklist
@@ -58,6 +60,7 @@ Verifies the OpenAI-compatible HTTP entrance end-to-end with the official `opena
 |---|---|
 | `BOT_PRIVATE_TERMS_FILE` | Path to private terms list outside the repo (missing → `SKIP`; rejected if inside repo). |
 | `BOT_TEST_DATABASE_URL` | Disposable PostgreSQL test DB (tests create/drop temp schemas). Required in `--strict` with `psql`; URL is never printed. |
+| `RELEASE_CHECK_TEST_PACKAGES` | Cargo package flags for `test` (default `--workspace`). CI uses it for the two halves; leave it unset for a release. |
 | `RELEASE_CHECK_OFFLINE=1` | Disables network access for `cargo` and `cargo deny` (uses cached `~/.cargo/advisory-dbs`; run online `deny` before release). |
 | `RELEASE_CHECK_EMAIL_DOMAIN` | Allowed email domain for `identity` (default `users.noreply.github.com`). |
 | `RELEASE_CHECK_REFS` | Publishable ref patterns fetched into the pinned mirror (default `refs/heads/* refs/tags/*`). |
@@ -88,7 +91,7 @@ Verified 2026-11-24 on macOS (Homebrew: `brew install gitleaks cargo-deny action
 | Tool | Version | Notes |
 |---|---|---|
 | `gitleaks` | `8.30.1` | CI pulls the digest-pinned [official image](https://github.com/gitleaks/gitleaks/pkgs/container/gitleaks) `v8.30.1` and checks binary version. |
-| `cargo-deny` | `0.21.0` | CI installs `0.21.0` and checks binary version. Online runs refresh RustSec DB in `~/.cargo/advisory-dbs`. |
+| `cargo-deny` | `0.21.0` | CI downloads the official `0.21.0` release binary, checks its pinned SHA-256 and its version. Online runs refresh RustSec DB in `~/.cargo/advisory-dbs`. |
 | Python modules | `jsonschema 4.25.1`, `PyYAML 6.0.2` | Pinned in CI; other versions may run without identical guarantees. |
 | Official `openai` SDK (test only) | Python `2.29.0`, Node `6.29.0` | Hash-pinned outside repo; includes 2 MPL-2.0 wheels (`certifi`, `tqdm`) outside the distribution/Rust allowlist. Python lock allows CPython 3.12 Linux x86_64 and macOS arm64 wheels only. |
 
@@ -98,7 +101,10 @@ Verified 2026-11-24 on macOS (Homebrew: `brew install gitleaks cargo-deny action
 |---|---|---|
 | Rust | Root `rust-toolchain.toml` `channel` (`1.98.1`, with `rustfmt` + `clippy`); CI runs `rustup toolchain install --no-self-update`. Enforced by `contracts`. | Update `channel` and verify `scripts/release-check.sh --strict`. |
 | Node (`tool-sandbox`, `openai-sdk`) | Exact `setup-node` version (`24.22.3`). Enforced by `contracts`. | Update version string. |
+| `cargo-deny` | Version and `CARGO_DENY_SHA256` in the `gates` job. | Update both together (digest from the GitHub release asset). |
 | Service DB image | `postgres:16@sha256:...` with `# 16.16` comment. Enforced by `contracts`. | Update digest and version comment together. |
-| Linux sandbox tools | `srt` `0.0.83` exact; Ubuntu 22.04 apt **upstream globs** `bubblewrap=0.6.1-*`, `socat=1.7.4.1-*`, `ripgrep=13.0.0-*` (versions logged on install). Human-maintained (along with `srt`, `cargo-deny`, `gitleaks`). | Update glob and run `srt_canary`. |
+| Linux sandbox tools | `srt` `0.0.83` exact; Ubuntu 22.04 apt **upstream globs** `bubblewrap=0.6.1-*`, `socat=1.7.4.1-*`, `ripgrep=13.0.0-*` (versions logged on install). Human-maintained (along with `srt`, `gitleaks`). | Update glob and run `srt_canary`. |
+
+Compiled dependencies are cached per job (`Swatinem/rust-cache`, keyed by toolchain and `Cargo.lock`); workspace crates are always rebuilt. The `test` job turns off `fsync` and `full_page_writes` in its throwaway PostgreSQL service, which changes speed only.
 
 Apt packages pin upstream versions without distro revision suffixes (e.g., `-1ubuntu0.3`) so security updates superseding old `.deb` revisions do not break CI without code changes. Global `srt` npm installation has no lockfile; `--ignore-scripts` blocks lifecycle scripts.

@@ -279,6 +279,28 @@ class Folder(unittest.TestCase):
         self.assertIn("a.yml", message)
         self.assertIn("b.yml", message)
 
+    def test_verify_collects_every_release_gate_job(self):
+        """`verify` is the required check: it must fail when a job it collects fails or is skipped, and the split jobs must still run every gate step."""
+        jobs = checker.yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]
+        verify, steps = jobs["verify"], []
+        for job_id, job in jobs.items():
+            runs = [step["run"] for step in job["steps"] if "release-check.sh" in step.get("run", "")]
+            if runs:
+                self.assertIn(job_id, verify["needs"])
+                self.assertFalse({"if", "continue-on-error"} & set(job), job_id)
+            for run in runs:
+                self.assertRegex(run, r"^scripts/release-check\.sh --strict --only ('[a-z -]+'|[a-z-]+)$")
+                steps += run.split("--only ", 1)[1].strip("'").split()
+        self.assertEqual(sorted(steps), sorted("fmt clippy test contracts deny secrets-tree secrets-history selftest".split()))
+        halves = jobs["test"]["strategy"]["matrix"]["packages"]
+        self.assertEqual(halves, ["-p bot-store", "--workspace --exclude bot-store"], "together the halves must cover the whole workspace")
+        (run,) = [step for step in jobs["test"]["steps"] if "release-check.sh" in step.get("run", "")]
+        self.assertEqual(run["env"], {"RELEASE_CHECK_TEST_PACKAGES": "${{ matrix.packages }}"})
+        self.assertEqual(verify["if"], "always()", "a job skipped because a needed job failed counts as passed")
+        (step,) = verify["steps"]
+        self.assertEqual(step["env"], {"RESULTS": "${{ join(needs.*.result, ' ') }}"})
+        self.assertIn(f'test "$RESULTS" = "{" ".join(["success"] * len(verify["needs"]))}"', step["run"])
+
     def test_the_repositorys_own_workflows_keep_the_rules(self):
         workflows = ROOT / ".github/workflows"
         files = sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")])
@@ -483,6 +505,16 @@ class SdkJob(unittest.TestCase):
         for tail in (" || true", " | tee out.log", "; true", " ; :"):
             found = sdk_job(swap('run_stub.sh "$py"', f'run_stub.sh "$py"{tail}', SDK_GOOD))
             self.assertTrue(any("swallows" in p for p in found), (tail, found))
+
+    def test_a_runner_in_the_background_needs_a_wait_that_returns_its_exit_code(self):
+        def background(tail, after=""):
+            return sdk_job(swap('run_stub.sh "$py"\n', f'run_stub.sh "$py" {tail}\n', SDK_GOOD).replace('"$node"\n      - name: Broken', f'"$node"\n{after}      - name: Broken'))
+
+        wait = '          wait "$python"\n'
+        self.assertEqual(background("& python=$!", wait), [])
+        self.assertEqual(background("2>&1"), [], "a redirect is not a background job")
+        for tail, after in (("&", ""), ("&", "          wait\n"), ("& python=$!", ""), ("& other=$!", wait), ("& echo ok", wait), ("& python=$!", '          wait "$python" || echo no\n')):
+            self.assertTrue(any("background" in p for p in background(tail, after)), (tail, after))
 
     def test_running_the_sdk_tests_without_the_runners_is_refused(self):
         for raw in ("python -m unittest discover -s py", "node --test main.test.mjs", "pytest py"):

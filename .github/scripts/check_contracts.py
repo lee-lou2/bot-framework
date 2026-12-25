@@ -253,6 +253,7 @@ def check_workflows():
 SDK_JOB = "openai-sdk"
 SDK_RUNNERS = ("sdk_run.py", "run_stub.sh", "run_node_stub.sh", "check_runners.sh")
 RAW_RUNNER = re.compile(r"-m\s+unittest\b|\bnode\s+--test\b|\bpytest\b")
+BACKGROUND = re.compile(r"(?<![&>])&(?![&>])(?:\s*(\w+)=\$!\s*$)?")
 SWALLOW = re.compile(r"\|\||(?<!\|)\|(?!\|)|;\s*(?:true\b|:)")
 
 
@@ -286,6 +287,9 @@ def sdk_job_problems(text):
             for line in active_run_lines(step):
                 if runner in line and SWALLOW.search(line):
                     problems.append(f"job {SDK_JOB}: `{line.strip()[:70]}` swallows the runner's exit code")
+                background = BACKGROUND.search(line) if runner in line else None
+                if background and f'wait "${background.group(1)}"' not in [code.strip() for code in active_run_lines(step)]:
+                    problems.append(f"job {SDK_JOB}: `{runner}` runs in the background and no `wait` line returns its exit code")
     if any(RAW_RUNNER.search(line) for step in steps for line in active_run_lines(step)):
         problems.append(f"job {SDK_JOB}: run the SDK tests only through the runners, not `unittest`, `node --test` or `pytest` directly")
     return problems

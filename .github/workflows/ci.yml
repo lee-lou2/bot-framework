@@ -1,11 +1,89 @@
 name: Contracts
-on: [push, pull_request]
+# A pull request is checked once (its merge commit), not a second time for the branch push.
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 jobs:
+  # Required check. It only collects the jobs below, so a failed, cancelled or skipped job fails it.
   verify:
+    needs: [gates, clippy, test]
+    if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 5
+    steps:
+      - name: Every release check job must have succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "gates clippy test: $RESULTS"
+          test "$RESULTS" = "success success success"
+
+  gates:
+    name: Fast release gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install jsonschema==4.25.1 PyYAML==6.0.2
+      - name: Install the pinned Rust toolchain
+        run: &rust-toolchain |
+          rustup toolchain install --no-self-update
+          rustc --version
+          cargo --version
+      - name: Install pinned release tools
+        env:
+          CARGO_DENY_SHA256: a2170b854ff697e79e39c4c538981c9c1bdd803addbae6719a4cb66b4585a903
+        run: |
+          deny=cargo-deny-0.21.0-x86_64-unknown-linux-musl
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/cargo-deny.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.21.0/$deny.tar.gz"
+          echo "$CARGO_DENY_SHA256  $RUNNER_TEMP/cargo-deny.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/cargo-deny.tar.gz" -C "$RUNNER_TEMP" --strip-components=1 "$deny/cargo-deny"
+          gitleaks_image=ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          container_id=$(docker create "$gitleaks_image")
+          trap 'docker rm "$container_id" >/dev/null' EXIT
+          docker cp "$container_id:/usr/bin/gitleaks" "$RUNNER_TEMP/gitleaks"
+          chmod +x "$RUNNER_TEMP/gitleaks"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          test "$("$RUNNER_TEMP/gitleaks" version | sed 's/^v//')" = "8.30.1"
+          test "$("$RUNNER_TEMP/cargo-deny" --version)" = "cargo-deny 0.21.0"
+      - name: Run the gates that compile nothing
+        run: scripts/release-check.sh --strict --only 'fmt contracts deny secrets-tree secrets-history selftest'
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: *rust-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Run clippy
+        run: scripts/release-check.sh --strict --only clippy
+
+  test:
+    name: Workspace tests (${{ matrix.packages }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # `bot-store` spends about half of all test time; the second half is everything else, so a new crate is always tested.
+        packages: ['-p bot-store', '--workspace --exclude bot-store']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     services: &test-services
       postgres:
         image: postgres:16@sha256:820b1558a744efeda508506fd85bff573cec8b6941ff4790ef4884a526dd6e86 # 16.16
@@ -21,35 +99,25 @@ jobs:
       BOT_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:55432/bot_test
       BOT_TEST_REQUIRE_DB: '1'
       BOT_REQUIRE_NODE: '1'
+      # Keeps file and line in backtraces but skips the variable info that slows every link.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: '3.12'
-      - run: python -m pip install jsonschema==4.25.1 PyYAML==6.0.2
       - name: Install the pinned Rust toolchain
+        run: *rust-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ strategy.job-index }} # one cache per half, or the smaller one could be saved for both
+      - name: Check the test database and drop its crash safety
         run: |
-          rustup toolchain install --no-self-update
-          rustc --version
-          cargo --version
-      - name: Install pinned release tools
-        run: |
-          cargo install --locked --version 0.21.0 cargo-deny
-          gitleaks_image=ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
-          container_id=$(docker create "$gitleaks_image")
-          trap 'docker rm "$container_id" >/dev/null' EXIT
-          docker cp "$container_id:/usr/bin/gitleaks" "$RUNNER_TEMP/gitleaks"
-          chmod +x "$RUNNER_TEMP/gitleaks"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-          test "$("$RUNNER_TEMP/gitleaks" version | sed 's/^v//')" = "8.30.1"
-          test "$(cargo-deny --version)" = "cargo-deny 0.21.0"
-      - name: Check the test database
-        run: psql "$BOT_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "SELECT 1"
-      - name: Run public release checks
-        run: scripts/release-check.sh --strict --only 'fmt clippy test contracts deny secrets-tree secrets-history selftest'
+          psql "$BOT_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET full_page_writes = off" -c "SELECT pg_reload_conf()"
+      - name: Run the workspace tests
+        env:
+          RELEASE_CHECK_TEST_PACKAGES: ${{ matrix.packages }}
+        run: scripts/release-check.sh --strict --only test
 
   tool-sandbox:
     name: Linux tool sandbox
@@ -65,10 +133,8 @@ jobs:
         with:
           node-version: '24.22.3'
       - name: Install the pinned Rust toolchain
-        run: |
-          rustup toolchain install --no-self-update
-          rustc --version
-          cargo --version
+        run: *rust-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install the tool sandbox
         run: |
           sudo apt-get update -qq
@@ -120,8 +186,9 @@ jobs:
       - name: Run the SDK suites against the contract stub
         run: |
           sdk="$RUNNER_TEMP/openai-sdk"
-          crates/bot-cli/tests/openai_sdk/run_stub.sh "$sdk/venv/bin/python"
+          crates/bot-cli/tests/openai_sdk/run_stub.sh "$sdk/venv/bin/python" & python=$!
           crates/bot-cli/tests/openai_sdk/run_node_stub.sh "$sdk/venv/bin/python" "$sdk/node"
+          wait "$python"
       - name: The runners must refuse skipped, missing and untouched tests (broken examples)
         run: |
           sdk="$RUNNER_TEMP/openai-sdk"
