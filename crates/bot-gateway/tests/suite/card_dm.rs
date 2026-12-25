@@ -67,7 +67,7 @@ async fn the_whole_card_goes_to_the_owners_dm_once_and_the_receipt_is_what_slack
     let blocks = posted[0].body["blocks"].as_array().unwrap();
     assert_eq!(blocks[0]["text"]["text"], "Scheduled delivery approval");
     assert_eq!(
-        blocks[1]["text"]["text"],
+        blocks[1]["elements"][0]["elements"][0]["text"],
         "Recipient: Team channel\n\nInstruction: Notify when data arrives"
     );
     let buttons = blocks.last().unwrap()["elements"].as_array().unwrap();
@@ -384,7 +384,7 @@ async fn channel_origin_dm_card_includes_a_validated_thread_link_using_workspace
         blocks[1]["elements"][0]["text"],
         format!("Requested in <#C2> · <{expected_url}|View thread>")
     );
-    assert_eq!(blocks[2]["text"]["type"], "plain_text");
+    assert_eq!(blocks[2]["type"], "rich_text");
     assert_eq!(blocks[3]["type"], "actions");
     assert!(
         sent.body["text"]

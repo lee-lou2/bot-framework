@@ -37,6 +37,8 @@ pub const TEXTS: &[&str] = &[
     "Already done and not undone: {tools}. Ask if that should be undone, too.",
     // Approval cards
     "Approval request",
+    "Requested in {channel}",
+    "View thread",
     "Memory share approval",
     "Approve",
     "Deny",

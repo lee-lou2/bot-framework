@@ -110,8 +110,7 @@ impl SlackUx {
             step,
             &doing,
             active.started.elapsed().as_secs(),
-            false,
-            Some(&active.info.run.0),
+            &active.info.run.0,
             &self.creds.host().copy,
         );
         match self
@@ -314,18 +313,13 @@ impl SlackUx {
     /// Commits cancellation in storage before marking confirmed and posting `STOP_ACK`.
     /// Returns `false` on `Error::Unavailable` so Slack does not ack and redelivers.
     async fn confirm_stop(&self, active: &ActiveRun, actor: PrincipalId) -> bool {
-        let snapshot = {
+        {
             let mut st = active.st.lock().unwrap_or_else(|e| e.into_inner());
             if st.stop_confirmed || st.stop_in_flight {
                 return true;
             }
             st.stop_in_flight = true;
-            (
-                st.step,
-                st.doing.clone(),
-                active.started.elapsed().as_secs(),
-            )
-        };
+        }
         let _guard = InFlightGuard(&active.st);
         let cancelled = self
             .cancel(&active.info.profile, &active.info.run, actor)
@@ -334,7 +328,6 @@ impl SlackUx {
             {
                 let mut st = active.st.lock().unwrap_or_else(|e| e.into_inner());
                 st.stop_confirmed = true;
-                st.stopped_snapshot = Some(snapshot);
             }
             drop(_guard);
             self.settle_stop_notice(active, STOP_ACK).await;

@@ -65,7 +65,7 @@ async fn approval_cards_carry_buttons_and_a_card_that_would_be_cut_does_not() {
     rig.deliverer.tick().await.unwrap();
     let blocks = posts(&rig)[0].body["blocks"].as_array().unwrap().clone();
     let types: Vec<_> = blocks.iter().map(|b| b["type"].as_str().unwrap()).collect();
-    assert_eq!(types, ["markdown", "header", "section", "actions"]);
+    assert_eq!(types, ["markdown", "header", "rich_text", "actions"]);
     let buttons = blocks[3]["elements"].as_array().unwrap();
     assert_eq!(buttons[0]["action_id"], "bot_approve");
     assert_eq!(buttons[1]["action_id"], "bot_deny");
@@ -578,7 +578,7 @@ async fn trailing_note_lines_render_in_a_context_block_without_truncation() {
         .collect();
     assert_eq!(
         card_types,
-        ["markdown", "context", "header", "section", "actions"]
+        ["markdown", "context", "header", "rich_text", "actions"]
     );
 
     // Oversized notes stay intact inside the main markdown block; format rejections still fall back whole.

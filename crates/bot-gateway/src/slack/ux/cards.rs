@@ -28,8 +28,7 @@ fn elapsed_label(secs: u64, copy: &Copy) -> String {
     copy.fill(text, &[("minutes", &minutes), ("seconds", &seconds)])
 }
 
-fn stepper(step: usize, stopped: bool, copy: &Copy) -> String {
-    let now = if stopped { "🟥" } else { "🟨" };
+fn stepper(step: usize, copy: &Copy) -> String {
     STEPS
         .iter()
         .enumerate()
@@ -37,7 +36,7 @@ fn stepper(step: usize, stopped: bool, copy: &Copy) -> String {
             let mark = if i < step {
                 "🟩"
             } else if i == step {
-                now
+                "🟨"
             } else {
                 "⬜"
             };
@@ -51,33 +50,20 @@ pub(super) fn stop_card_blocks(
     step: usize,
     doing: &str,
     elapsed_s: u64,
-    stopped: bool,
-    run_id: Option<&str>,
+    run_id: &str,
     copy: &Copy,
 ) -> (Vec<Value>, String) {
-    let bar = stepper(step, stopped, copy);
+    let bar = stepper(step, copy);
     let time = elapsed_label(elapsed_s, copy);
     let state = copy.fill(
         "{doing} · {time} elapsed",
         &[("doing", doing), ("time", &time)],
     );
-    let (title, note) = if stopped {
-        (
-            "🛑 Stopped",
-            "Nothing was posted. Ask again if you still need it.",
-        )
-    } else {
-        ("⏳ Task in progress", "Stopping now discards the reply.")
-    };
-    let title = copy.say(title);
-    let mut blocks = vec![
+    let title = copy.say("⏳ Task in progress");
+    let blocks = vec![
         json!({"type": "header", "text": {"type": "plain_text", "text": title, "emoji": true}}),
         json!({"type": "section", "text": {"type": "mrkdwn", "text": format!("{bar}\n\n{state}")}}),
-    ];
-    if let Some(id) = run_id
-        && !stopped
-    {
-        blocks.push(json!({
+        json!({
             "type": "actions",
             "elements": [
                 {
@@ -85,22 +71,33 @@ pub(super) fn stop_card_blocks(
                     "action_id": STOP_CONFIRM,
                     "style": "danger",
                     "text": {"type": "plain_text", "text": copy.say("Stop here"), "emoji": true},
-                    "value": id
+                    "value": run_id
                 },
                 {
                     "type": "button",
                     "action_id": STOP_CONTINUE,
                     "text": {"type": "plain_text", "text": copy.say("Continue"), "emoji": true},
-                    "value": id
+                    "value": run_id
                 }
             ]
-        }));
-    }
-    blocks.push(json!({
-        "type": "context",
-        "elements": [{"type": "mrkdwn", "text": copy.say(note)}]
-    }));
+        }),
+        json!({
+            "type": "context",
+            "elements": [{"type": "mrkdwn", "text": copy.say("Stopping now discards the reply.")}]
+        }),
+    ];
     (blocks, format!("{title} — {doing}"))
+}
+
+/// A stopped run is over: the notice says so and never what the run was doing.
+pub(super) fn stopped_blocks(copy: &Copy) -> (Vec<Value>, String) {
+    let title = copy.say("🛑 Stopped");
+    let note = copy.say("Nothing was posted. Ask again if you still need it.");
+    let blocks = vec![
+        json!({"type": "section", "text": {"type": "plain_text", "text": title, "emoji": true}}),
+        json!({"type": "context", "elements": [{"type": "mrkdwn", "text": note}]}),
+    ];
+    (blocks, format!("{title} {note}"))
 }
 
 /// Maps `RunProgress` to `(step, whether a progress card shows it, activity)`.
@@ -149,15 +146,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stepper_marks_done_current_and_stopped() {
+    fn stepper_marks_done_and_current() {
         assert_eq!(
-            stepper(2, false, &Copy::default()),
+            stepper(2, &Copy::default()),
             "🟩 Request received  ›  🟩 Loading context  ›  🟨 Drafting reply  ›  ⬜ Sending"
         );
+    }
+
+    #[test]
+    fn a_stopped_run_is_not_shown_as_still_working() {
+        let (blocks, fallback) = stopped_blocks(&Copy::default());
         assert_eq!(
-            stepper(2, true, &Copy::default()),
-            "🟩 Request received  ›  🟩 Loading context  ›  🟥 Drafting reply  ›  ⬜ Sending"
+            fallback,
+            "🛑 Stopped Nothing was posted. Ask again if you still need it."
         );
+        let shown = serde_json::to_string(&blocks).unwrap();
+        for step in STEPS {
+            assert!(!shown.contains(step), "{step}");
+        }
+        assert!(blocks.iter().all(|b| b["type"] != "actions"));
     }
 
     #[test]

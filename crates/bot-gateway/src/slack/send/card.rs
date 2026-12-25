@@ -86,7 +86,7 @@ impl SlackSender {
             },
             raw => return open_failed(raw),
         };
-        let link = source.and_then(|src| source_link(auth.url.as_deref(), src));
+        let link = source.and_then(|src| source_link(auth.url.as_deref(), src, copy));
         let text = match &link {
             Some(link) => format!("{}\n{}", neutralize(&shown.text()), link.fallback),
             None => neutralize(&shown.text()),
