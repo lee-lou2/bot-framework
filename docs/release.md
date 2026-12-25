@@ -15,6 +15,8 @@ scripts/release-check.sh --list             # Print step names
 
 ## Gate Steps
 
+CI runs the steps in parallel jobs: `gates` (every step that compiles nothing), `clippy`, and `test`. The required check `verify` only collects them and fails unless all three succeed (`scripts/test_check_contracts.py` checks that no step is lost). Pull requests and pushes to `main` run CI; a newer push to a pull request cancels the run it replaces.
+
 | Step | What it verifies | CI counterpart |
 |---|---|---|
 | `clean` | Working tree and index match `HEAD`. Dirty state is `SKIP` (fails under `--strict`). | Local only (excluded from CI `--only`) |
@@ -88,7 +90,7 @@ Verified 2026-11-24 on macOS (Homebrew: `brew install gitleaks cargo-deny action
 | Tool | Version | Notes |
 |---|---|---|
 | `gitleaks` | `8.30.1` | CI pulls the digest-pinned [official image](https://github.com/gitleaks/gitleaks/pkgs/container/gitleaks) `v8.30.1` and checks binary version. |
-| `cargo-deny` | `0.21.0` | CI installs `0.21.0` and checks binary version. Online runs refresh RustSec DB in `~/.cargo/advisory-dbs`. |
+| `cargo-deny` | `0.21.0` | CI downloads the official `0.21.0` release binary, checks its pinned SHA-256 and its version. Online runs refresh RustSec DB in `~/.cargo/advisory-dbs`. |
 | Python modules | `jsonschema 4.25.1`, `PyYAML 6.0.2` | Pinned in CI; other versions may run without identical guarantees. |
 | Official `openai` SDK (test only) | Python `2.29.0`, Node `6.29.0` | Hash-pinned outside repo; includes 2 MPL-2.0 wheels (`certifi`, `tqdm`) outside the distribution/Rust allowlist. Python lock allows CPython 3.12 Linux x86_64 and macOS arm64 wheels only. |
 
@@ -98,7 +100,10 @@ Verified 2026-11-24 on macOS (Homebrew: `brew install gitleaks cargo-deny action
 |---|---|---|
 | Rust | Root `rust-toolchain.toml` `channel` (`1.98.1`, with `rustfmt` + `clippy`); CI runs `rustup toolchain install --no-self-update`. Enforced by `contracts`. | Update `channel` and verify `scripts/release-check.sh --strict`. |
 | Node (`tool-sandbox`, `openai-sdk`) | Exact `setup-node` version (`24.22.3`). Enforced by `contracts`. | Update version string. |
+| `cargo-deny` | Version and `CARGO_DENY_SHA256` in the `gates` job. | Update both together (digest from the GitHub release asset). |
 | Service DB image | `postgres:16@sha256:...` with `# 16.16` comment. Enforced by `contracts`. | Update digest and version comment together. |
-| Linux sandbox tools | `srt` `0.0.83` exact; Ubuntu 22.04 apt **upstream globs** `bubblewrap=0.6.1-*`, `socat=1.7.4.1-*`, `ripgrep=13.0.0-*` (versions logged on install). Human-maintained (along with `srt`, `cargo-deny`, `gitleaks`). | Update glob and run `srt_canary`. |
+| Linux sandbox tools | `srt` `0.0.83` exact; Ubuntu 22.04 apt **upstream globs** `bubblewrap=0.6.1-*`, `socat=1.7.4.1-*`, `ripgrep=13.0.0-*` (versions logged on install). Human-maintained (along with `srt`, `gitleaks`). | Update glob and run `srt_canary`. |
+
+Compiled dependencies are cached per job (`Swatinem/rust-cache`, keyed by toolchain and `Cargo.lock`); workspace crates are always rebuilt. The `test` job turns off `fsync` and `full_page_writes` in its throwaway PostgreSQL service, which changes speed only.
 
 Apt packages pin upstream versions without distro revision suffixes (e.g., `-1ubuntu0.3`) so security updates superseding old `.deb` revisions do not break CI without code changes. Global `srt` npm installation has no lockfile; `--ignore-scripts` blocks lifecycle scripts.

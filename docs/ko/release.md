@@ -15,6 +15,8 @@ scripts/release-check.sh --list             # 단계 이름 출력
 
 ## 게이트 단계
 
+CI는 단계를 병렬 작업으로 나눠 실행합니다: `gates`(컴파일이 필요 없는 모든 단계), `clippy`, `test`. 필수 체크 `verify`는 이 작업들의 결과만 모으며 셋이 모두 성공하지 않으면 실패합니다(`scripts/test_check_contracts.py`가 빠진 단계가 없는지 검사). CI는 풀 리퀘스트와 `main` 푸시에서 실행되며, 풀 리퀘스트에 새로 푸시하면 이전 실행은 취소됩니다.
+
 | 단계 | 검증 내용 | CI 대응 작업 |
 |---|---|---|
 | `clean` | 작업 트리와 인덱스가 `HEAD`와 일치하는지 확인. 변경사항이 있으면 `SKIP`(`--strict`에서는 실패). | 로컬 전용 (CI `--only`에서 제외) |
@@ -88,7 +90,7 @@ scripts/release-check.sh --list             # 단계 이름 출력
 | 도구 | 버전 | 비고 |
 |---|---|---|
 | `gitleaks` | `8.30.1` | CI는 다이제스트 고정 [공식 이미지](https://github.com/gitleaks/gitleaks/pkgs/container/gitleaks) `v8.30.1`을 풀하고 바이너리 버전을 검사합니다. |
-| `cargo-deny` | `0.21.0` | CI는 `0.21.0`을 설치하고 바이너리 버전을 검사합니다. 온라인 실행 시 `~/.cargo/advisory-dbs`의 RustSec DB를 갱신합니다. |
+| `cargo-deny` | `0.21.0` | CI는 공식 `0.21.0` 릴리스 바이너리를 내려받아 고정된 SHA-256과 버전을 검사합니다. 온라인 실행 시 `~/.cargo/advisory-dbs`의 RustSec DB를 갱신합니다. |
 | Python 모듈 | `jsonschema 4.25.1`, `PyYAML 6.0.2` | CI에 고정됨. 다른 버전은 동일한 보장을 제공하지 않을 수 있습니다. |
 | 공식 `openai` SDK (테스트 전용) | Python `2.29.0`, Node `6.29.0` | 저장소 외부에 해시 고정. 배포/Rust 허용 목록 외 MPL-2.0 휠 2개(`certifi`, `tqdm`) 포함. Python 락은 CPython 3.12 Linux x86_64 및 macOS arm64 휠만 허용. |
 
@@ -98,7 +100,10 @@ scripts/release-check.sh --list             # 단계 이름 출력
 |---|---|---|
 | Rust | 루트 `rust-toolchain.toml` `channel`(`1.98.1`, `rustfmt` + `clippy` 포함). CI는 `rustup toolchain install --no-self-update` 실행. `contracts`가 강제. | `channel` 수정 후 `scripts/release-check.sh --strict` 검증. |
 | Node (`tool-sandbox`, `openai-sdk`) | 정확한 `setup-node` 버전(`24.22.3`). `contracts`가 강제. | 버전 문자열 수정. |
+| `cargo-deny` | `gates` 작업의 버전과 `CARGO_DENY_SHA256`. | 둘을 함께 수정(다이제스트는 GitHub 릴리스 자산에서 확인). |
 | 서비스 DB 이미지 | `# 16.16` 주석이 붙은 `postgres:16@sha256:...`. `contracts`가 강제. | 다이제스트와 버전 주석을 함께 수정. |
-| Linux 샌드박스 도구 | `srt` `0.0.83` 정확 고정, Ubuntu 22.04 apt **업스트림 글롭** `bubblewrap=0.6.1-*`, `socat=1.7.4.1-*`, `ripgrep=13.0.0-*`(설치 시 버전 로깅). 사람이 유지보수(`srt`, `cargo-deny`, `gitleaks` 포함). | 글롭 수정 후 `srt_canary` 실행. |
+| Linux 샌드박스 도구 | `srt` `0.0.83` 정확 고정, Ubuntu 22.04 apt **업스트림 글롭** `bubblewrap=0.6.1-*`, `socat=1.7.4.1-*`, `ripgrep=13.0.0-*`(설치 시 버전 로깅). 사람이 유지보수(`srt`, `gitleaks` 포함). | 글롭 수정 후 `srt_canary` 실행. |
+
+컴파일된 의존성은 작업별로 캐시됩니다(`Swatinem/rust-cache`, 툴체인과 `Cargo.lock` 기준 키). 워크스페이스 크레이트는 항상 다시 빌드합니다. `test` 작업은 일회용 PostgreSQL 서비스에서 `fsync`와 `full_page_writes`를 끄며, 이는 속도에만 영향을 줍니다.
 
 apt 패키지는 배포판 리비전 접미사(예: `-1ubuntu0.3`) 없이 업스트림 버전을 고정하여, 이전 `.deb` 리비전을 대체하는 보안 업데이트가 코드 변경 없이 CI를 깨뜨리지 않게 합니다. 전역 `srt` npm 설치에는 락파일이 없으며 `--ignore-scripts`로 수명 주기 스크립트를 차단합니다.
