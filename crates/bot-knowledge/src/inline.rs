@@ -3,7 +3,7 @@
 use crate::{
     loader::{doc_validity, scope_allows, validate_query_scope},
     model::*,
-    tokens::{estimate_tokens, ko_grams},
+    tokens::{GramCoverage, estimate_tokens, ko_grams},
 };
 use std::collections::BTreeSet;
 
@@ -79,6 +79,15 @@ pub fn evaluate_strategy(
 pub fn compile_inline(
     spec: &CollectionSpec,
     docs: &[Document],
+    scope: Option<&str>,
+    as_of_date: &str,
+) -> Result<InlinePack, KnowledgeError> {
+    compile_inline_iter(spec, docs.iter(), scope, as_of_date)
+}
+
+pub(crate) fn compile_inline_iter<'a>(
+    spec: &CollectionSpec,
+    docs: impl IntoIterator<Item = &'a Document>,
     scope: Option<&str>,
     as_of_date: &str,
 ) -> Result<InlinePack, KnowledgeError> {
@@ -164,12 +173,20 @@ pub fn verify_freshness(
     source_docs: &[Document],
     as_of_date: &str,
 ) -> Result<(), KnowledgeError> {
+    verify_freshness_iter(pack, source_docs.iter(), as_of_date)
+}
+
+pub(crate) fn verify_freshness_iter<'a>(
+    pack: &InlinePack,
+    source_docs: impl IntoIterator<Item = &'a Document>,
+    as_of_date: &str,
+) -> Result<(), KnowledgeError> {
     if !pack.is_stale_at(as_of_date) {
         return Ok(());
     }
     let embedded: BTreeSet<&str> = pack.active_doc_ids.iter().map(String::as_str).collect();
     let expired_ids: Vec<String> = source_docs
-        .iter()
+        .into_iter()
         .filter(|d| embedded.contains(d.id.as_str()))
         .filter(|d| {
             !doc_validity(
@@ -194,8 +211,17 @@ pub fn search_inline(
     docs: &[Document],
     req: &QueryRequest,
 ) -> Result<Vec<SearchHit>, KnowledgeError> {
+    search_inline_iter(spec, docs.iter(), req)
+}
+
+pub(crate) fn search_inline_iter<'a>(
+    spec: &CollectionSpec,
+    docs: impl IntoIterator<Item = &'a Document>,
+    req: &QueryRequest,
+) -> Result<Vec<SearchHit>, KnowledgeError> {
     validate_query_scope(spec, req.scope.as_deref())?;
-    let q_grams: BTreeSet<String> = ko_grams(&req.query).into_iter().collect();
+    let q_grams = ko_grams(&req.query);
+    let coverage = GramCoverage::new(&q_grams);
     let mut hits = Vec::new();
     for doc in docs {
         if !scope_allows(
@@ -228,16 +254,13 @@ pub fn search_inline(
         let score = if q_grams.is_empty() {
             1.0
         } else {
-            let d_grams: BTreeSet<String> = ko_grams(&format!(
+            let matched = coverage.matched(&format!(
                 "{} {} {} {}",
                 doc.title,
                 doc.aliases.join(" "),
                 doc.summary,
                 doc.body
-            ))
-            .into_iter()
-            .collect();
-            let matched = q_grams.intersection(&d_grams).count();
+            ));
             if matched == 0 {
                 continue;
             }
@@ -272,4 +295,33 @@ pub fn search_inline(
     });
     hits.truncate(req.limit);
     Ok(hits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_inline_functions_accept_untyped_empty_slice() {
+        let spec = CollectionSpec {
+            id: "policies".to_owned(),
+            path: "policies".to_owned(),
+            strategy: Strategy::InlineCached,
+            authority: AuthorityTier::Policy,
+            scope_policy: ScopePolicy::Unscoped,
+            inline_token_limit: DEFAULT_INLINE_TOKEN_LIMIT,
+            relation_hops: DEFAULT_RELATION_HOPS,
+            on_expired: ExpiredPolicy::Exclude,
+            jsonl_catalogs: Vec::new(),
+            tree_nodes_path: None,
+            tree_items_path: None,
+            kind_default: None,
+        };
+        let pack = compile_inline(&spec, &[], None, "2026-12-25").unwrap();
+        assert!(pack.active_doc_ids.is_empty());
+        assert!(verify_freshness(&pack, &[], "2026-12-25").is_ok());
+        let req = QueryRequest::new("shipping", "2026-12-25");
+        let hits = search_inline(&spec, &[], &req).unwrap();
+        assert!(hits.is_empty());
+    }
 }
