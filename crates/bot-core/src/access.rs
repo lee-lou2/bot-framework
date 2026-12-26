@@ -18,7 +18,6 @@ pub mod directory;
 pub mod plan;
 mod resolve;
 
-pub const MAX_FEATURES: usize = 32;
 pub const MAX_TITLE_CHARS: usize = 40;
 /// A profile keeps the latest knocks of this many people, for this many days.
 pub const MAX_KNOCKS: usize = 100;

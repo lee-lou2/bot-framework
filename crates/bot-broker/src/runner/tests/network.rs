@@ -1,6 +1,7 @@
 //! Tests for egress proxy enforcement and effect-journal callback channels.
 
 use super::*;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 /// Fake server probing `CONNECT` targets through `HTTPS_PROXY` and returning status lines.
 fn probing(targets: &'static [&'static str], with_credentials: bool) -> Server {
@@ -23,7 +24,7 @@ fn probing(targets: &'static [&'static str], with_credentials: bool) -> Server {
                 let header = if with_credentials {
                     format!(
                         "Proxy-Authorization: Basic {}\r\n",
-                        crate::proxy::base64_encode(auth.as_bytes())
+                        STANDARD.encode(auth.as_bytes())
                     )
                 } else {
                     String::new()
@@ -293,7 +294,7 @@ fn effect_client(frames: &'static [&'static str], auth_ok: bool, path: &'static 
             let mut seen = Vec::new();
             for frame in frames {
                 let Ok(mut stream) = TcpStream::connect(addr).await else { seen.push("no proxy".to_owned()); continue };
-                let header = if auth_ok { format!("Proxy-Authorization: Basic {}\r\n", crate::proxy::base64_encode(auth.as_bytes())) } else { String::new() };
+                let header = if auth_ok { format!("Proxy-Authorization: Basic {}\r\n", STANDARD.encode(auth.as_bytes())) } else { String::new() };
                 let target = target.replace("/effect", path);
                 let request = format!("POST {target} HTTP/1.1\r\nHost: bot-effects.invalid\r\n{header}Content-Length: {}\r\n\r\n{frame}", frame.len());
                 stream.write_all(request.as_bytes()).await.unwrap();
