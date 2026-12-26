@@ -3,7 +3,7 @@
 use super::{
     Worker,
     control::Control,
-    guard_evidence::{build_evidence, format_tool_evidence},
+    guard_evidence::{build_evidence, format_tool_evidence, normalize_structured_json},
     span::RunSpan,
 };
 use crate::{
@@ -256,6 +256,7 @@ impl Worker {
         let evidence = build_evidence(ctx, assembled, exchanges, extra_tool_results);
 
         // 1. Deterministic pre-verify scrub + first-pass L1 check.
+        let structured = guard.structured_output(profile, rev, agent);
         let mut candidate = guard.scrub(profile, rev, agent, &working_text).text;
         let mut report = guard.check_draft(profile, rev, agent, &candidate, &evidence);
         let mut rewrote = false;
@@ -283,9 +284,23 @@ impl Worker {
             && let Some(clean_revised) =
                 sanitize_enveloped_rewrite(guard.as_ref(), ctx, envelope_nonce, revised)
         {
-            rewrote = true;
-            candidate = guard.scrub(profile, rev, agent, &clean_revised).text;
-            report = guard.check_draft(profile, rev, agent, &candidate, &evidence);
+            let scrubbed = guard.scrub(profile, rev, agent, &clean_revised).text;
+            let normalized = if structured {
+                normalize_structured_json(&scrubbed)
+            } else {
+                Some(scrubbed)
+            };
+            if let Some(next_candidate) = normalized {
+                rewrote = true;
+                candidate = next_candidate;
+                report = guard.check_draft(profile, rev, agent, &candidate, &evidence);
+            } else {
+                tracing::warn!(
+                    profile = %profile.0,
+                    agent = %agent.0,
+                    "l1 guided rewrite broke structured JSON; keeping original draft"
+                );
+            }
         }
 
         // 3. Optional cross-family L2 reviewer when L1 passes (runs for both Step and VM Loop primary turns).
@@ -374,10 +389,17 @@ impl Worker {
                                             } else {
                                                 issues.join(",")
                                             };
-                                            let repair = format!(
-                                                "Revise the draft to fix these independent review findings:\n- [{issue_tag}] {fix_hint}\n\n\
-                                                 Output ONLY the revised customer-facing reply itself — no preamble, explanation, or notes about what was changed."
-                                            );
+                                            let repair = if structured {
+                                                format!(
+                                                    "Revise the JSON draft to fix these independent review findings:\n- [{issue_tag}] {fix_hint}\n\n\
+                                                     Output ONLY the revised valid JSON matching the exact original schema — no markdown fences, no preamble, no explanation, and NEVER convert the JSON into plain prose."
+                                                )
+                                            } else {
+                                                format!(
+                                                    "Revise the draft to fix these independent review findings:\n- [{issue_tag}] {fix_hint}\n\n\
+                                                     Output ONLY the revised customer-facing reply itself — no preamble, explanation, or notes about what was changed."
+                                                )
+                                            };
                                             if let Some(revised) = self
                                                 .run_guided_rewrite(
                                                     ctx,
@@ -401,15 +423,33 @@ impl Worker {
                                                 let scrubbed = guard
                                                     .scrub(profile, rev, agent, &clean_revised)
                                                     .text;
-                                                let recheck = guard.check_draft(
-                                                    profile, rev, agent, &scrubbed, &evidence,
-                                                );
-                                                if recheck.ok || !recheck.has_hard_violation {
-                                                    candidate = scrubbed;
-                                                    report = recheck;
-                                                    reviewer_revised = true;
-                                                    reviewer_status = Some("revised");
+                                                let normalized = if structured {
+                                                    normalize_structured_json(&scrubbed)
                                                 } else {
+                                                    Some(scrubbed)
+                                                };
+                                                if let Some(next_candidate) = normalized {
+                                                    let recheck = guard.check_draft(
+                                                        profile,
+                                                        rev,
+                                                        agent,
+                                                        &next_candidate,
+                                                        &evidence,
+                                                    );
+                                                    if recheck.ok || !recheck.has_hard_violation {
+                                                        candidate = next_candidate;
+                                                        report = recheck;
+                                                        reviewer_revised = true;
+                                                        reviewer_status = Some("revised");
+                                                    } else {
+                                                        reviewer_status = Some("revise_rejected");
+                                                    }
+                                                } else {
+                                                    tracing::warn!(
+                                                        profile = %profile.0,
+                                                        agent = %agent.0,
+                                                        "l2 reviewer rewrite broke structured JSON; keeping verified draft"
+                                                    );
                                                     reviewer_status = Some("revise_rejected");
                                                 }
                                             } else {

@@ -66,9 +66,15 @@ fn structured_output_preserves_multi_item_json_through_scrub_and_checks() {
     );
 
     // Security invariant: structured_output must STILL fail-closed on secrets/leaks and refuse line-dropping salvage.
+    assert!(pipe.structured_output());
     let leaked_json = r#"{"reasoning":"ok","reply_text":"Bearer sk-secret-token-1234567890"}"#;
     let leaked_report = pipe.check_draft(&[leaked_json], &TrustedCorpus::default());
     assert!(!leaked_report.ok && leaked_report.has_hard_violation());
+    let repair = pipe.format_repair(&leaked_report);
+    assert!(
+        repair.contains("ONLY valid JSON"),
+        "structured_output repair prompt must preserve JSON schema: {repair}"
+    );
     assert_eq!(
         pipe.salvage_with_context(leaked_json, &TrustedCorpus::default(), &[]),
         None

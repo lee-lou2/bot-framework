@@ -341,6 +341,10 @@ impl GuardPort for HostGuard {
         })
     }
 
+    fn structured_output(&self, profile: &ProfileId, revision: &Revision, agent: &AgentId) -> bool {
+        matches!(self.resolve(profile, revision, agent), Resolved::Ready(pipe) if pipe.structured_output())
+    }
+
     fn envelope_namespace(
         &self,
         profile: &ProfileId,

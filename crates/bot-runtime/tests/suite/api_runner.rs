@@ -136,7 +136,7 @@ async fn a_tool_call_comes_back_with_the_tool_id_restored_and_a_made_up_name_is_
 }
 
 #[tokio::test]
-async fn http_statuses_are_classified_and_nothing_is_ever_resent() {
+async fn http_statuses_are_classified_and_only_transient_ones_retry() {
     for kind in KINDS {
         for (status, code, transient) in [
             (400, "upstream_rejected", false),
@@ -151,13 +151,20 @@ async fn http_statuses_are_classified_and_nothing_is_ever_resent() {
             (529, "overloaded", true),
         ] {
             let api = FakeApi::start().await;
-            api.script(Reply::Json(
-                status,
-                r#"{"error":{"message":"reason"}}"#.into(),
-            ));
+            let expected_attempts = if transient { 3 } else { 1 };
+            for _ in 0..expected_attempts {
+                api.script(Reply::Json(
+                    status,
+                    r#"{"error":{"message":"reason"}}"#.into(),
+                ));
+            }
             let result = step(&api_runner(kind, &api), request()).await;
             assert_eq!(result, Err(failed(code, transient)), "{kind:?} {status}");
-            assert_eq!(api.seen().len(), 1, "{kind:?} {status}: must not retry");
+            assert_eq!(
+                api.seen().len(),
+                expected_attempts,
+                "{kind:?} {status}: unexpected attempt count"
+            );
         }
     }
 }
@@ -193,10 +200,17 @@ async fn a_429_that_says_the_quota_is_used_up_is_permanent_and_any_other_429_sta
             ),
         ] {
             let api = FakeApi::start().await;
-            api.script(Reply::Json(429, body));
+            let expected_attempts = if transient { 3 } else { 1 };
+            for _ in 0..expected_attempts {
+                api.script(Reply::Json(429, body.clone()));
+            }
             let result = step(&api_runner(kind, &api), request()).await;
             assert_eq!(result, Err(failed(code, transient)), "{kind:?}");
-            assert_eq!(api.seen().len(), 1, "{kind:?}: must not retry");
+            assert_eq!(
+                api.seen().len(),
+                expected_attempts,
+                "{kind:?}: unexpected attempt count"
+            );
         }
     }
 }

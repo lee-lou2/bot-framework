@@ -10,6 +10,7 @@ use std::time::Duration;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const KEEPALIVE: Duration = Duration::from_secs(30);
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(5);
 pub(crate) const MAX_BODY: usize = 8 << 20;
 /// Cap for reading non-2xx error bodies used only for fixed-code classification.
 pub(crate) const ERROR_BODY_MAX: usize = 16 << 10;
@@ -48,7 +49,11 @@ impl Fault {
 pub(crate) struct Answer {
     pub status: u16,
     pub body: Vec<u8>,
+    pub retry_after: Option<Duration>,
 }
+
+/// Reusable zero-copy POST template backed by a refcounted in-memory body.
+pub(crate) struct PreparedPost(reqwest::Request);
 
 #[derive(Clone, Debug)]
 pub struct ApiClient {
@@ -75,32 +80,39 @@ impl ApiClient {
         Ok(Self { client })
     }
 
-    pub(crate) async fn post(
+    pub(crate) fn prepare_post(&self, url: &str, body: Vec<u8>) -> Result<PreparedPost, Fault> {
+        self.client
+            .post(url)
+            .body(body)
+            .build()
+            .map(PreparedPost)
+            .map_err(|_| Fault::Request)
+    }
+
+    pub(crate) async fn post_prepared(
         &self,
-        url: &str,
+        prepared: &PreparedPost,
         headers: Vec<Header>,
-        body: Vec<u8>,
         idle: Duration,
     ) -> Result<Answer, Fault> {
-        let mut map = HeaderMap::new();
+        let mut req = prepared.0.try_clone().ok_or(Fault::Request)?;
+        let map = req.headers_mut();
         for (name, value, secret) in headers {
             let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| Fault::Request)?;
             let mut value = HeaderValue::from_str(&value).map_err(|_| Fault::Request)?;
             value.set_sensitive(secret);
             map.append(name, value);
         }
-        let mut response = self
-            .client
-            .post(url)
-            .headers(map)
-            .body(body)
-            .send()
-            .await
-            .map_err(|e| fault(&e))?;
+        let mut response = self.client.execute(req).await.map_err(|e| fault(&e))?;
         let status = response.status().as_u16();
+        let retry_after = parse_retry_after(response.headers());
         if !(200..300).contains(&status) {
             let body = read_prefix(&mut response, idle, ERROR_BODY_MAX).await;
-            return Ok(Answer { status, body });
+            return Ok(Answer {
+                status,
+                body,
+                retry_after,
+            });
         }
         let mut out = Vec::new();
         loop {
@@ -116,8 +128,29 @@ impl ApiClient {
                 }
             }
         }
-        Ok(Answer { status, body: out })
+        Ok(Answer {
+            status,
+            body: out,
+            retry_after,
+        })
     }
+
+    pub(crate) async fn post(
+        &self,
+        url: &str,
+        headers: Vec<Header>,
+        body: Vec<u8>,
+        idle: Duration,
+    ) -> Result<Answer, Fault> {
+        let prepared = self.prepare_post(url, body)?;
+        self.post_prepared(&prepared, headers, idle).await
+    }
+}
+
+fn parse_retry_after(headers: &HeaderMap) -> Option<Duration> {
+    let raw = headers.get("retry-after")?.to_str().ok()?.trim();
+    let secs = raw.parse::<u64>().ok()?;
+    Some(Duration::from_secs(secs).min(MAX_RETRY_AFTER))
 }
 
 async fn read_prefix(response: &mut reqwest::Response, idle: Duration, max: usize) -> Vec<u8> {
@@ -139,10 +172,10 @@ fn fault(error: &reqwest::Error) -> Fault {
         Fault::Request
     } else if error.is_timeout() {
         Fault::Timeout
-    } else if error.is_body() || error.is_decode() {
-        Fault::Body
-    } else {
+    } else if error.is_connect() {
         Fault::Connect
+    } else {
+        Fault::Body
     };
     tracing::warn!(kind = ?fault, "upstream model request failed");
     fault
