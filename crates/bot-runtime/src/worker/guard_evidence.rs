@@ -222,3 +222,27 @@ pub(super) fn build_evidence(
         user_messages,
     }
 }
+
+/// Extracts a clean valid JSON object/array from a structured-output rewrite (tolerating a single
+/// surrounding markdown code fence). Returns `None` if the rewrite broke JSON into plain prose.
+pub(super) fn normalize_structured_json(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let candidate = if let Some(rest) = trimmed.strip_prefix("```") {
+        let after_lang = rest.split_once('\n').map(|(_, body)| body).unwrap_or(rest);
+        after_lang
+            .strip_suffix("```")
+            .map(str::trim)
+            .unwrap_or(trimmed)
+    } else {
+        trimmed
+    };
+    let parsed: serde_json::Value = serde_json::from_str(candidate).ok()?;
+    if matches!(
+        parsed,
+        serde_json::Value::Object(_) | serde_json::Value::Array(_)
+    ) {
+        Some(candidate.to_owned())
+    } else {
+        None
+    }
+}

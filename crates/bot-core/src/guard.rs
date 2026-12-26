@@ -192,6 +192,17 @@ pub trait GuardPort: Send + Sync {
         Ok(raw.to_owned())
     }
 
+    /// Returns true if `(profile, revision, agent)` emits structured JSON/YAML output that
+    /// rewrites must preserve verbatim without converting to plain customer-facing prose.
+    fn structured_output(
+        &self,
+        _profile: &ProfileId,
+        _revision: &Revision,
+        _agent: &AgentId,
+    ) -> bool {
+        false
+    }
+
     /// Configured fail-closed fallback message when a guard blocks outside `check_pre_send` (e.g. envelope or fail-closed reviewer).
     fn fallback_message(
         &self,

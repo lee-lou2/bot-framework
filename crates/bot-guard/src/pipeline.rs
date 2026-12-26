@@ -213,6 +213,11 @@ impl GuardPipeline {
         evaluate_input_routes(input, &self.compiled_input_routes)
     }
 
+    /// Returns true when this guard is configured for structured (JSON/YAML) outputs.
+    pub fn structured_output(&self) -> bool {
+        self.cfg.structured_output
+    }
+
     /// Returns the configured L2 reviewer model alias if enabled.
     pub fn reviewer_model(&self) -> Option<&str> {
         self.compiled_reviewer.as_ref().map(CompiledReviewer::model)
@@ -399,6 +404,12 @@ impl GuardPipeline {
                 continue;
             }
             lines.push(format!("- [{}] {}", v.code, v.rewrite_hint));
+        }
+        if self.cfg.structured_output {
+            lines.push(
+                "Preserve the exact required JSON output schema; output ONLY valid JSON with no markdown fences or prose."
+                    .to_owned(),
+            );
         }
         lines.join("\n")
     }

@@ -398,7 +398,10 @@ async fn upstream_trouble_is_reported_with_fixed_codes_and_the_worker_policy_dec
                 return;
             };
             let api = FakeApi::start().await;
-            api.script(Reply::Json(status, r#"{"error":"reason"}"#.into()));
+            let expected_attempts = if transient { 3 } else { 1 };
+            for _ in 0..expected_attempts {
+                api.script(Reply::Json(status, r#"{"error":"reason"}"#.into()));
+            }
             let request = format!("req-{status}");
             let run = w.accept(&request, "Show today's agenda").await;
             let worker = w.worker(&w.pg.store, models(kind, &api), config());
@@ -419,8 +422,8 @@ async fn upstream_trouble_is_reported_with_fixed_codes_and_the_worker_policy_dec
             }
             assert_eq!(
                 api.seen().len(),
-                1,
-                "{kind:?} {status}: runner must not retry"
+                expected_attempts,
+                "{kind:?} {status}: unexpected attempt count"
             );
         }
     }

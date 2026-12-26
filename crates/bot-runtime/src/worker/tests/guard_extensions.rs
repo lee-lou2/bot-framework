@@ -252,3 +252,214 @@ async fn l2_reviewer_respects_timeout_and_trips_circuit_breaker_after_transient_
     // Reviewer request limits must honor ReviewerPlan::timeout_secs (12s).
     assert_eq!(reqs[1].limits.total, std::time::Duration::from_secs(12));
 }
+
+struct StructuredGuard {
+    reviewer_reply: Option<ReviewerDecision>,
+    hard_token: &'static str,
+    fallback: &'static str,
+}
+
+impl GuardPort for StructuredGuard {
+    fn enabled(&self, _: &ProfileId, _: &Revision, _: &AgentId) -> bool {
+        true
+    }
+    fn structured_output(&self, _: &ProfileId, _: &Revision, _: &AgentId) -> bool {
+        true
+    }
+    fn scrub(&self, _: &ProfileId, _: &Revision, _: &AgentId, raw: &str) -> GuardScrub {
+        GuardScrub {
+            text: raw.to_owned(),
+            applied_codes: Vec::new(),
+        }
+    }
+    fn check_draft(
+        &self,
+        _: &ProfileId,
+        _: &Revision,
+        _: &AgentId,
+        text: &str,
+        _: &GuardEvidence,
+    ) -> GuardCheckResult {
+        let bad = !self.hard_token.is_empty() && text.contains(self.hard_token);
+        GuardCheckResult {
+            ok: !bad,
+            has_hard_violation: bad,
+            violation_codes: if bad {
+                vec!["hard_tok".into()]
+            } else {
+                Vec::new()
+            },
+            repair_prompt: if bad {
+                "Revise the draft to remove forbidden token.\nPreserve the exact required JSON output schema; output ONLY valid JSON with no markdown fences or prose.".into()
+            } else {
+                String::new()
+            },
+        }
+    }
+    fn salvage(
+        &self,
+        _: &ProfileId,
+        _: &Revision,
+        _: &AgentId,
+        _: &str,
+        _: &GuardEvidence,
+    ) -> Option<String> {
+        None
+    }
+    fn reviewer_plan(
+        &self,
+        _: &ProfileId,
+        _: &Revision,
+        _: &AgentId,
+        _: &str,
+        _: &GuardEvidence,
+        _: bool,
+    ) -> Option<ReviewerPlan> {
+        self.reviewer_reply.as_ref().map(|_| ReviewerPlan {
+            model: "assistant".into(),
+            system: "Review".into(),
+            prompt: "Audit".into(),
+            timeout_secs: 15,
+            on_error: bot_core::guard::ReviewerOnError::FailOpen,
+        })
+    }
+    fn parse_reviewer_reply(
+        &self,
+        _: &ProfileId,
+        _: &Revision,
+        _: &AgentId,
+        _: &str,
+    ) -> Option<ReviewerDecision> {
+        self.reviewer_reply.clone()
+    }
+    fn check_pre_send(
+        &self,
+        _: &ProfileId,
+        _: &Revision,
+        _: &AgentId,
+        text: &str,
+        _: &GuardEvidence,
+    ) -> GuardVerdict {
+        if !self.hard_token.is_empty() && text.contains(self.hard_token) {
+            GuardVerdict::Block {
+                fallback: self.fallback.to_owned(),
+                violation_codes: vec!["hard_tok".into()],
+            }
+        } else {
+            GuardVerdict::Allow(text.to_owned())
+        }
+    }
+}
+
+#[tokio::test]
+async fn l1_guided_rewrite_preserves_structured_json_and_rejects_prose_rewrites() {
+    let invalid_draft = r#"{"mode":"draft_needs_edit","suggestions":[{"reply_text":"FORBIDDEN"}]}"#;
+    let fenced_fixed = "```json\n{\"mode\":\"draft_needs_edit\",\"suggestions\":[{\"reply_text\":\"clean\"}]}\n```";
+    let model = ScriptedModel::new(vec![say(invalid_draft), say(fenced_fixed)]);
+    let mut r = rig(model);
+    r.worker = r.worker.with_guard(Arc::new(StructuredGuard {
+        reviewer_reply: None,
+        hard_token: "FORBIDDEN",
+        fallback: r#"{"mode":"cannot_recommend","suggestions":[]}"#,
+    }));
+    assert_eq!(
+        r.worker.execute(agent_run("l1s1")).await,
+        Outcome::Succeeded
+    );
+    assert_eq!(
+        finished_text(&r),
+        r#"{"mode":"draft_needs_edit","suggestions":[{"reply_text":"clean"}]}"#
+    );
+    {
+        let spans = lock(&r.spans.0);
+        let guard_span = spans.iter().find(|s| s.name == "worker.guard").unwrap();
+        assert!(guard_span.attrs.iter().any(|(k, v)| {
+            *k == key::BOT_GUARD_OUTCOME && *v == Val::Str("rewritten_ok".into())
+        }));
+    }
+
+    // If the L1 rewrite drops JSON structure into plain prose (even without the forbidden token),
+    // reject it so check_pre_send fails closed with the structured JSON fallback instead of shipping prose.
+    let model2 = ScriptedModel::new(vec![
+        say(invalid_draft),
+        say("Hello, we are checking your shipping schedule."),
+    ]);
+    let mut r2 = rig(model2);
+    r2.worker = r2.worker.with_guard(Arc::new(StructuredGuard {
+        reviewer_reply: None,
+        hard_token: "FORBIDDEN",
+        fallback: r#"{"mode":"cannot_recommend","suggestions":[]}"#,
+    }));
+    assert_eq!(
+        r2.worker.execute(agent_run("l1s2")).await,
+        Outcome::Succeeded
+    );
+    assert_eq!(
+        finished_text(&r2),
+        r#"{"mode":"cannot_recommend","suggestions":[]}"#
+    );
+    {
+        let spans = lock(&r2.spans.0);
+        let guard_span = spans.iter().find(|s| s.name == "worker.guard").unwrap();
+        assert!(
+            guard_span
+                .attrs
+                .iter()
+                .any(|(k, v)| *k == key::BOT_GUARD_OUTCOME && *v == Val::Str("blocked".into()))
+        );
+    }
+}
+
+#[tokio::test]
+async fn l2_reviewer_preserves_structured_json_and_rejects_prose_rewrites() {
+    let valid_draft = r#"{"mode":"draft_needs_edit","suggestions":[{"reply_text":"initial"}]}"#;
+    let fenced_revised = "```json\n{\"mode\":\"draft_needs_edit\",\"suggestions\":[{\"reply_text\":\"revised\"}]}\n```";
+    let model = ScriptedModel::new(vec![
+        say(valid_draft),
+        say(r#"{"verdict":"revise","issues":["date"],"fix_hint":"Remove unconfirmed date"}"#),
+        say(fenced_revised),
+    ]);
+    let model_ref = model.clone();
+    let mut r = rig(model);
+    r.worker = r.worker.with_guard(Arc::new(StructuredGuard {
+        reviewer_reply: Some(ReviewerDecision::Revise {
+            issues: vec!["date".into()],
+            fix_hint: "Remove unconfirmed date".into(),
+        }),
+        hard_token: "",
+        fallback: r#"{"mode":"cannot_recommend","suggestions":[]}"#,
+    }));
+    assert_eq!(r.worker.execute(agent_run("sr1")).await, Outcome::Succeeded);
+    assert_eq!(
+        finished_text(&r),
+        r#"{"mode":"draft_needs_edit","suggestions":[{"reply_text":"revised"}]}"#
+    );
+    let rewrite_req = &model_ref.requests()[2];
+    let repair_msg = &rewrite_req.conversation.last().unwrap().text;
+    assert!(
+        repair_msg.contains("valid JSON") && !repair_msg.contains("customer-facing reply itself"),
+        "structured_output repair prompt must demand JSON: {repair_msg}"
+    );
+
+    // If the model still ignores instructions and outputs plain prose, reject the rewrite
+    // fail-safe and preserve the original L1-verified JSON draft.
+    let model2 = ScriptedModel::new(vec![
+        say(valid_draft),
+        say(r#"{"verdict":"revise","issues":["date"],"fix_hint":"Remove unconfirmed date"}"#),
+        say("Hello, we are checking your shipping schedule."),
+    ]);
+    let mut r2 = rig(model2);
+    r2.worker = r2.worker.with_guard(Arc::new(StructuredGuard {
+        reviewer_reply: Some(ReviewerDecision::Revise {
+            issues: vec!["date".into()],
+            fix_hint: "Remove unconfirmed date".into(),
+        }),
+        hard_token: "",
+        fallback: r#"{"mode":"cannot_recommend","suggestions":[]}"#,
+    }));
+    assert_eq!(
+        r2.worker.execute(agent_run("sr2")).await,
+        Outcome::Succeeded
+    );
+    assert_eq!(finished_text(&r2), valid_draft);
+}

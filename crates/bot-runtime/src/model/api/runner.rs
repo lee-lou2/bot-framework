@@ -3,7 +3,7 @@
 use super::{
     endpoint::ApiEndpoint,
     scan::Needles,
-    transport::ApiClient,
+    transport::{ApiClient, Fault, PreparedPost},
     wire::{self, ApiKind, Built, fail},
 };
 use crate::model::{
@@ -24,6 +24,10 @@ use tokio::time::{Instant, timeout_at};
 /// Minimum length for a provider key so response leak scanning avoids false positives.
 const MIN_KEY_BYTES: usize = 8;
 const GATE_WAIT: Duration = Duration::from_secs(10);
+/// Maximum retries on transient non-timeout HTTP/connect failures before falling back.
+const MAX_TRANSIENT_RETRIES: usize = 2;
+const RETRY_BASE_DELAYS_MS: [u64; MAX_TRANSIENT_RETRIES] = [400, 1_200];
+const MIN_RETRY_HEADROOM: Duration = Duration::from_secs(2);
 
 /// Token limit field name for OpenAI-compatible requests (Anthropic always uses `max_tokens`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -216,26 +220,24 @@ impl ApiRunner {
     }
 
     /// Double-checks activation before reading auth and again right before POST so stale workers neither read nor transmit keys.
-    async fn send(&self, request: &ModelRequest, body: Vec<u8>) -> Result<Sent, ModelError> {
-        self.confirm().await?;
+    async fn send(&self, request: &ModelRequest, prepared: &PreparedPost) -> Result<Sent, SendErr> {
+        self.confirm().await.map_err(SendErr::Model)?;
         let (mode, key, extra, scan) = match self.settings.auth_source() {
             Some(source) => {
                 let mode = self.header_mode(&source);
-                let (key, extra, scan) =
-                    self.resolve_auth(&request.attempt.profile, source).await?;
-                self.confirm().await?;
+                let (key, extra, scan) = self
+                    .resolve_auth(&request.attempt.profile, source)
+                    .await
+                    .map_err(SendErr::Model)?;
+                self.confirm().await.map_err(SendErr::Model)?;
                 (Some(mode), Some(key), extra, scan)
             }
             None => (None, None, Vec::new(), Vec::new()),
         };
         let headers = self.settings.kind.headers(mode, key.as_deref(), &extra);
-        let url = self
-            .settings
-            .endpoint
-            .url(&self.settings.kind.path(&self.settings.model));
         match self
             .client
-            .post(&url, headers, body, request.limits.idle)
+            .post_prepared(prepared, headers, request.limits.idle)
             .await
         {
             Ok(answer) => Ok(Sent {
@@ -243,8 +245,9 @@ impl ApiRunner {
                 scan,
                 status: answer.status,
                 body: answer.body,
+                retry_after: answer.retry_after,
             }),
-            Err(fault) => Err(fault.into_error()),
+            Err(fault) => Err(SendErr::Transport(fault)),
         }
     }
 
@@ -257,28 +260,65 @@ impl ApiRunner {
             return Err(fail("unsupported_builtin", false));
         }
         let Built { body, names } = self.settings.kind.build(&self.settings, &request)?;
+        let url = self
+            .settings
+            .endpoint
+            .url(&self.settings.kind.path(&self.settings.model));
+        let prepared = self
+            .client
+            .prepare_post(&url, body)
+            .map_err(Fault::into_error)?;
         let mut cancel = request.cancel.clone();
         let deadline = Instant::now() + request.limits.total;
-        let sent = tokio::select! {
-            biased;
-            () = cancelled(&mut cancel) => return Err(ModelError::Cancelled),
-            sent = timeout_at(deadline, self.send(&request, body)) => match sent {
-                Ok(sent) => sent?,
-                Err(_) => return Err(ModelError::Timeout),
-            },
-        };
-        if let Some(error) = status_error(sent.status, &sent.body) {
-            if let ModelError::Failed { code, transient } = &error {
-                tracing::warn!(
-                    code,
-                    transient,
-                    status = sent.status,
-                    error_type = known_error_type(&sent.body),
-                    "upstream model returned error status"
-                );
+        let mut sent = None;
+        for attempt in 0..=MAX_TRANSIENT_RETRIES {
+            let outcome = tokio::select! {
+                biased;
+                () = cancelled(&mut cancel) => return Err(ModelError::Cancelled),
+                res = timeout_at(deadline, self.send(&request, &prepared)) => match res {
+                    Ok(res) => res,
+                    Err(_) => return Err(ModelError::Timeout),
+                },
+            };
+            match outcome {
+                Ok(answer) => {
+                    let Some(error) = status_error(answer.status, &answer.body) else {
+                        sent = Some(answer);
+                        break;
+                    };
+                    if let ModelError::Failed { code, transient } = &error {
+                        tracing::warn!(
+                            code,
+                            transient,
+                            attempt,
+                            status = answer.status,
+                            error_type = known_error_type(&answer.body),
+                            "upstream model returned error status"
+                        );
+                    }
+                    if attempt < MAX_TRANSIENT_RETRIES && is_retryable_status(&error) {
+                        let wait = retry_delay(attempt, answer.retry_after);
+                        if wait_for_retry(&mut cancel, deadline, wait).await? {
+                            continue;
+                        }
+                    }
+                    return Err(error);
+                }
+                Err(SendErr::Model(error)) => return Err(error),
+                Err(SendErr::Transport(fault)) => {
+                    // Only pre-send connection failures are retried; timeouts and post-send body/close
+                    // faults fall through immediately so requests are never duplicated after transmission.
+                    if attempt < MAX_TRANSIENT_RETRIES && matches!(fault, Fault::Connect) {
+                        let wait = retry_delay(attempt, None);
+                        if wait_for_retry(&mut cancel, deadline, wait).await? {
+                            continue;
+                        }
+                    }
+                    return Err(fault.into_error());
+                }
             }
-            return Err(error);
         }
+        let sent = sent.ok_or_else(|| fail("overloaded", true))?;
         let text = std::str::from_utf8(&sent.body).map_err(|_| wire::invalid())?;
         // Reject the entire response if any resolved credential appears in raw or decoded output.
         let mut needles: Vec<Needles> = sent.key.as_deref().map(Needles::new).into_iter().collect();
@@ -325,11 +365,54 @@ impl ModelRunner for ApiRunner {
     }
 }
 
+enum SendErr {
+    Model(ModelError),
+    Transport(Fault),
+}
+
 struct Sent {
     key: Option<String>,
     scan: Vec<Vec<u8>>,
     status: u16,
     body: Vec<u8>,
+    retry_after: Option<Duration>,
+}
+
+fn is_retryable_status(error: &ModelError) -> bool {
+    matches!(
+        error,
+        ModelError::Failed {
+            transient: true,
+            ..
+        }
+    )
+}
+
+fn retry_delay(attempt: usize, retry_after: Option<Duration>) -> Duration {
+    let base_ms = RETRY_BASE_DELAYS_MS[attempt.min(RETRY_BASE_DELAYS_MS.len() - 1)];
+    let jitter_ms = u64::from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos()),
+    ) % (base_ms / 4 + 1);
+    let backoff = Duration::from_millis(base_ms + jitter_ms);
+    retry_after.map_or(backoff, |ra| ra.max(backoff))
+}
+
+async fn wait_for_retry(
+    cancel: &mut tokio::sync::watch::Receiver<bool>,
+    deadline: Instant,
+    wait: Duration,
+) -> Result<bool, ModelError> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining <= wait + MIN_RETRY_HEADROOM {
+        return Ok(false);
+    }
+    tokio::select! {
+        biased;
+        () = cancelled(cancel) => Err(ModelError::Cancelled),
+        () = tokio::time::sleep(wait) => Ok(true),
+    }
 }
 
 fn status_error(status: u16, body: &[u8]) -> Option<ModelError> {
@@ -346,7 +429,7 @@ fn status_error(status: u16, body: &[u8]) -> Option<ModelError> {
     } else if status == 413 {
         ("context_limit", false)
     } else if status == 429 {
-        if quota_exhausted(body) {
+        if quota_exhausted(body) || credit_balance_exhausted(body) {
             ("quota_exhausted", false)
         } else {
             ("rate_limited", true)
@@ -354,10 +437,14 @@ fn status_error(status: u16, body: &[u8]) -> Option<ModelError> {
     } else if (500..600).contains(&status) {
         ("overloaded", true)
     } else if (400..500).contains(&status) {
-        match known_error_type(body) {
-            "context_length_exceeded" | "request_too_large" => ("context_limit", false),
-            "insufficient_quota" => ("quota_exhausted", false),
-            _ => ("upstream_rejected", false),
+        if credit_balance_exhausted(body) {
+            ("quota_exhausted", false)
+        } else {
+            match known_error_type(body) {
+                "context_length_exceeded" | "request_too_large" => ("context_limit", false),
+                "insufficient_quota" => ("quota_exhausted", false),
+                _ => ("upstream_rejected", false),
+            }
         }
     } else {
         ("invalid_response", false)
@@ -375,6 +462,19 @@ fn quota_exhausted(body: &[u8]) -> bool {
             .and_then(Value::as_str)
             == Some("insufficient_quota")
     })
+}
+
+fn credit_balance_exhausted(body: &[u8]) -> bool {
+    let Ok(value) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    value
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .is_some_and(|msg| {
+            msg.to_ascii_lowercase()
+                .contains("credit balance is too low")
+        })
 }
 
 /// Extracts only allowlisted error codes for logging so raw upstream error bodies are never emitted.
@@ -412,83 +512,5 @@ fn classify_error_type(raw: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{ApiClient, ModelError, known_error_type, status_error};
-    use crate::model::api::transport::ERROR_BODY_MAX;
-    use std::time::Duration;
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
-    };
-
-    #[test]
-    fn known_error_type_only_returns_allowlisted_classifications() {
-        assert_eq!(
-            known_error_type(
-                br#"{"type":"error","error":{"type":"invalid_request_error","message":"secret-body"}}"#
-            ),
-            "invalid_request_error"
-        );
-        assert_eq!(
-            known_error_type(br#"{"error":{"code":"insufficient_quota"}}"#),
-            "insufficient_quota"
-        );
-        assert_eq!(
-            known_error_type(br#"{"error":{"type":"sk-leaked-secret","code":"arbitrary_text"}}"#),
-            "unknown"
-        );
-        assert_eq!(known_error_type(b"not json"), "unknown");
-    }
-
-    async fn serve_once(status: &str, body: Vec<u8>) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let head = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        );
-        tokio::spawn(async move {
-            if let Ok((mut stream, _)) = listener.accept().await {
-                let mut req = [0u8; 1024];
-                let _ = stream.read(&mut req).await;
-                let _ = stream.write_all(head.as_bytes()).await;
-                let _ = stream.write_all(&body).await;
-            }
-        });
-        format!("http://{addr}/v1/messages")
-    }
-
-    #[tokio::test]
-    async fn non_2xx_error_body_is_read_bounded_and_classified() {
-        let client = ApiClient::new(true).unwrap();
-        let url = serve_once(
-            "400 Bad Request",
-            br#"{"type":"error","error":{"type":"invalid_request_error","message":"sensitive-prompt"}}"#.to_vec(),
-        )
-        .await;
-        let answer = client
-            .post(&url, vec![], b"{}".to_vec(), Duration::from_secs(5))
-            .await
-            .unwrap();
-        assert_eq!(answer.status, 400);
-        assert_eq!(
-            status_error(answer.status, &answer.body),
-            Some(ModelError::Failed {
-                code: "upstream_rejected",
-                transient: false,
-            })
-        );
-        assert_eq!(known_error_type(&answer.body), "invalid_request_error");
-
-        let mut big = vec![b' '; ERROR_BODY_MAX + 4096];
-        big.extend_from_slice(br#"{"error":{"type":"invalid_request_error"}}"#);
-        let url = serve_once("400 Bad Request", big).await;
-        let answer = client
-            .post(&url, vec![], b"{}".to_vec(), Duration::from_secs(5))
-            .await
-            .unwrap();
-        assert_eq!(answer.status, 400);
-        assert_eq!(answer.body.len(), ERROR_BODY_MAX);
-        assert_eq!(known_error_type(&answer.body), "unknown");
-    }
-}
+#[path = "runner_tests.rs"]
+mod tests;
