@@ -1,6 +1,7 @@
 //! Effect-journal callbacks (pipe and proxy endpoints) check receipts and hold reasons against declared and proxy credentials.
 
 use super::*;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bot_core::state::EffectState;
 
 const REQUEST: &str =
@@ -89,7 +90,7 @@ fn proxy_client(frames: fn(&str) -> Vec<String>) -> Server {
             let mut seen = Vec::new();
             for frame in frames(&password) {
                 let Ok(mut stream) = TcpStream::connect(addr).await else { seen.push("no proxy".to_owned()); continue };
-                let header = format!("Proxy-Authorization: Basic {}\r\n", crate::proxy::base64_encode(auth.as_bytes()));
+                let header = format!("Proxy-Authorization: Basic {}\r\n", STANDARD.encode(auth.as_bytes()));
                 let request = format!("POST {target} HTTP/1.1\r\nHost: bot-effects.invalid\r\n{header}Content-Length: {}\r\n\r\n{frame}", frame.len());
                 stream.write_all(request.as_bytes()).await.unwrap();
                 let mut all = String::new();

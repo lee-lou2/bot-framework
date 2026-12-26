@@ -47,7 +47,7 @@ async fn rig(
 fn basic(user: &str, pass: &str) -> String {
     format!(
         "Basic {}",
-        base64_encode(format!("{user}:{pass}").as_bytes())
+        STANDARD.encode(format!("{user}:{pass}").as_bytes())
     )
 }
 
@@ -135,7 +135,7 @@ async fn missing_or_wrong_credentials_never_reach_resolution_or_connection() {
         None,
         Some(basic(USER, "wrong")),
         Some(basic("other", PASS)),
-        Some(format!("Basic {}", base64_encode(PASS.as_bytes()))),
+        Some(format!("Basic {}", STANDARD.encode(PASS.as_bytes()))),
         Some("Bearer abc".to_owned()),
         Some("Basic !!!not-base64".to_owned()),
         Some(basic(USER, &format!("{PASS}x"))),
@@ -307,9 +307,9 @@ fn base64_round_trips_and_refuses_malformed_input() {
         let data: Vec<u8> = (0..len as u8)
             .map(|b| b.wrapping_mul(37).wrapping_add(11))
             .collect();
-        assert_eq!(base64_decode(&base64_encode(&data)).unwrap(), data);
+        assert_eq!(base64_decode(&STANDARD.encode(&data)).unwrap(), data);
     }
-    assert_eq!(base64_encode(b"bot:pw"), "Ym90OnB3");
+    assert_eq!(STANDARD.encode(b"bot:pw"), "Ym90OnB3");
     for bad in ["abc", "ab=c", "====", "a===", "Zm9v!A==", "Zg==Zg=="] {
         assert!(base64_decode(bad).is_none(), "{bad}");
     }
