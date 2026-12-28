@@ -306,7 +306,8 @@
               "items": {
                 "enum": [
                   "mention",
-                  "thread_reply"
+                  "thread_reply",
+                  "reaction"
                 ]
               }
             }

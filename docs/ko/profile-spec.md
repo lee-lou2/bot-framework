@@ -310,9 +310,9 @@ bindings:
 |---|---|---|---|
 | `mention` | `message` | 등록된 채널에서의 봇 멘션 | `text` |
 | `thread_reply` | `thread-reply` | 봇 참여가 검증된 스레드의 사람 답글 | `text`, `channel`, `ts`, `thread_ts` |
-| `reaction` | `reaction` | 채널 메시지에 대한 사람의 이모지 리액션 | `reaction`, `channel`, `item_ts`, `item_user` |
+| `reaction` | `reaction` | 채널 메시지에 대한 사람의 이모지 리액션 | `reaction`, `emoji`(`::skin-tone-N` 접미사를 뺀 `reaction`), `channel`, `item_ts`, `item_user` |
 
-워크스페이스 전체 Slack 채널 바인딩(`channels: true`, `host.json`에 `all_channels: true` 필요)은 멘션과 스레드 답글을 허용하며(`events` 생략, `[mention]`, `[mention, thread_reply]`; 리액션 불가), 같은 프로필의 명시적 `channel` 바인딩이 우선하고, 명시적 예약 목적지나 OpenAI `approvers` 전달 바인딩으로는 사용할 수 없으며 Slack Connect(`is_ext_shared`) 채널을 실패 시 차단(fail-closed)합니다([gateway.md](gateway.md)). DM 바인딩은 `events: [dm]`만 허용하며(생략과 동일), CLI와 HTTP 바인딩은 `events`를 금지합니다. 비활성화된 이벤트를 참조하면 `event-not-enabled`, 워크스페이스 전체 바인딩에 `reaction`을, 채널이 아닌 바인딩에 둘 중 하나를 붙이면 `binding-kind-mismatch`로 실패합니다. 이벤트는 행위자가 프로필 멤버일 때만 접수됩니다([gateway.md](gateway.md)).
+워크스페이스 전체 Slack 채널 바인딩(`channels: true`, `host.json`에 `all_channels: true` 필요)은 채널 바인딩과 같은 `events`를 허용하며, 같은 프로필의 명시적 `channel` 바인딩이 우선하고, 명시적 예약 목적지나 OpenAI `approvers` 전달 바인딩으로는 사용할 수 없으며 Slack Connect(`is_ext_shared`) 채널을 실패 시 차단(fail-closed)합니다([gateway.md](gateway.md)). DM 바인딩은 `events: [dm]`만 허용하며(생략과 동일), CLI와 HTTP 바인딩은 `events`를 금지합니다. 비활성화된 이벤트를 참조하면 `event-not-enabled`, 채널이 아닌 바인딩에 `thread_reply`·`reaction` 트리거를 붙이면 `binding-kind-mismatch`로 실패합니다. 이벤트는 행위자가 프로필 멤버일 때만 접수됩니다([gateway.md](gateway.md)).
 
 ```yaml
 triggers:

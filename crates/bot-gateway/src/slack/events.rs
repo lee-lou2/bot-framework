@@ -1,10 +1,9 @@
-//! Slack channel event routing for mentions, verified thread replies, and human reactions.
+//! Slack channel event routing for mentions and verified thread replies; reactions are admitted in `reaction.rs`.
 use super::{
     SlackGateway,
     channel::{self, ChannelVerdict, EXTERNAL_SHARED, NOT_CHANNEL},
-    frame::{FileRef, Forwarded, Message, Post, Reaction},
+    frame::{FileRef, Forwarded, Message, Post},
     handle::mentions_bot,
-    human::{Actor, NOT_HUMAN},
     socket::Installation,
     surroundings::Said,
     ux::{StopWord, TrackedRun},
@@ -16,7 +15,6 @@ use crate::{
     ingress::Admission,
     routes::Routes,
     stop::is_stop_phrase,
-    trigger,
 };
 use bot_core::{
     id::{BindingId, PrincipalId, RequestId},
@@ -90,12 +88,12 @@ enum Pick {
     Reply(String),
 }
 
-struct ChannelRoute<'a> {
-    real: Real,
-    binding: &'a BindingId,
-    events: &'a BTreeSet<SlackEvent>,
-    snapshot: &'a std::sync::Arc<bot_core::profile::Snapshot>,
-    catch_all: bool,
+pub(super) struct ChannelRoute<'a> {
+    pub real: Real,
+    pub binding: &'a BindingId,
+    pub events: &'a BTreeSet<SlackEvent>,
+    pub snapshot: &'a std::sync::Arc<bot_core::profile::Snapshot>,
+    pub catch_all: bool,
 }
 
 impl SlackGateway {
@@ -226,7 +224,7 @@ impl SlackGateway {
     }
 
     /// Explicit channel bindings take precedence over workspace-wide `channels: true` bindings.
-    fn channel_route<'a>(
+    pub(super) fn channel_route<'a>(
         &self,
         install: &Installation,
         routes: &'a Routes,
@@ -291,7 +289,7 @@ impl SlackGateway {
     }
 
     /// Returns `None` on store outage so the caller leaves the event unacked for redelivery.
-    async fn thread_known(
+    pub(super) async fn thread_known(
         &self,
         install: &Installation,
         binding: &BindingId,
@@ -491,93 +489,6 @@ impl SlackGateway {
             .note(thread_key(install, matched.binding, &post.channel, root))
             .await
             .is_ok()
-    }
-
-    /// Admits channel reactions only after verifying trigger match, membership, and live human actor status.
-    pub(super) async fn on_reaction(&self, install: &Installation, reaction: Reaction) -> bool {
-        if reaction.team != install.team || reaction.user == install.bot_user {
-            return true;
-        }
-        let Ok(routes) = self.ingress.routes() else {
-            return false;
-        };
-        let Some(matched) = self.channel_route(install, &routes, &reaction.team, &reaction.channel)
-        else {
-            return true;
-        };
-        if !matched.events.contains(&SlackEvent::Reaction) {
-            return true;
-        }
-        let route = routes.find(&matched.real);
-        let wanted = route.as_ref().is_some_and(|route| {
-            route
-                .triggers
-                .iter()
-                .any(|bound| trigger::applies(&bound.trigger, matched.binding, &Event::Reaction))
-        });
-        let Some(principal) = identity::slack(&install.alias, &reaction.user) else {
-            return true;
-        };
-        if !wanted || !valid_request_id(&reaction.event_id) {
-            return true;
-        }
-        // Skip Slack `users.info` lookup for non-members.
-        if !route.is_some_and(|route| route.snapshot.members.contains_key(&principal)) {
-            return true;
-        }
-        if let Actor::Refused(reason) = self.reaction_actor(install, &reaction.user).await {
-            if reason == NOT_HUMAN {
-                tracing::debug!(workspace = %install.alias, reason, "ignoring reaction from non-human account");
-            } else {
-                tracing::warn!(workspace = %install.alias, reason, "could not verify reacting user — check bot scope `users:read` and Slack connectivity");
-            }
-            return true;
-        }
-        // Only reply in-thread when `item_ts` is a verified bot thread root; otherwise post top-level.
-        let thread = match self
-            .thread_known(
-                install,
-                matched.binding,
-                &reaction.channel,
-                &reaction.item_ts,
-            )
-            .await
-        {
-            Some(true) => Some(reaction.item_ts.clone()),
-            Some(false) => None,
-            None => return false,
-        };
-        let inbound = Inbound {
-            real: matched.real,
-            principal,
-            request: RequestId(reaction.event_id.clone()),
-            conversation: Conversation {
-                kind: ConversationKind::Channel,
-                id: reaction.channel.clone(),
-                thread,
-            },
-            attachments: Vec::new(),
-            body: json!({
-                "reaction": reaction.reaction,
-                "channel": reaction.channel,
-                "item_ts": reaction.item_ts,
-                "item_user": reaction.item_user,
-            }),
-            event: Event::Reaction,
-        };
-        let source = SlackSource {
-            kind: SourceKind::Reaction,
-            team: reaction.team,
-            channel: reaction.channel,
-            ts: reaction.item_ts,
-            thread_ts: None,
-            event_id: reaction.event_id,
-            reaction: Some(reaction.reaction),
-        };
-        self.ingress
-            .admit_sourced(&routes, inbound, Some(source))
-            .await
-            .settled()
     }
 }
 

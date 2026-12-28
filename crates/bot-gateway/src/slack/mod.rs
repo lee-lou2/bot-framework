@@ -15,6 +15,7 @@ mod human;
 mod knock;
 mod media;
 mod people;
+mod reaction;
 pub mod send;
 pub mod socket;
 mod surroundings;

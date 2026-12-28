@@ -219,10 +219,6 @@ fn all_channels_binding_validates_activation_coexistence_and_cross_profile_confl
     assert!(load_with(&on_reply, &allowed).is_ok());
     for (case, decl) in [
         (
-            "reaction on channels:true",
-            "{id: all-ch, adapter: slack, workspace: home, channels: true, agent: main, events: [reaction]}",
-        ),
-        (
             "channel + channels:true",
             "{id: all-ch, adapter: slack, workspace: home, channel: planning, channels: true, agent: main}",
         ),
@@ -245,7 +241,21 @@ fn all_channels_binding_validates_activation_coexistence_and_cross_profile_confl
         );
     }
 
-    // `message` trigger is allowed on `channels: true`; `thread-reply` needs its event, and `reaction` never fits.
+    let reacting = edit(
+        base(),
+        "profile.yaml",
+        DIRECT,
+        &format!(
+            "{DIRECT}\n  - {{id: all-ch, adapter: slack, workspace: home, channels: true, agent: main, events: [mention, reaction]}}"
+        ),
+    );
+    let on_reaction = append(
+        reacting,
+        TRIGGERS,
+        &trigger("{event: reaction, binding: all-ch}"),
+    );
+    assert!(load_with(&on_reaction, &allowed).is_ok());
+    // `message` trigger is allowed on `channels: true`; `thread-reply` and `reaction` need their event.
     let msg_trig = append(
         all_ch.clone(),
         TRIGGERS,
@@ -254,7 +264,7 @@ fn all_channels_binding_validates_activation_coexistence_and_cross_profile_confl
     assert!(load_with(&msg_trig, &allowed).is_ok());
     for (ev, code) in [
         ("thread-reply", "event-not-enabled"),
-        ("reaction", "binding-kind-mismatch"),
+        ("reaction", "event-not-enabled"),
     ] {
         let f = append(
             all_ch.clone(),

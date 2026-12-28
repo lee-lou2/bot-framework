@@ -1,12 +1,17 @@
 //! Slack reaction ingress, live human-account checks (`users.info`), reply threading, and pass-chain construction.
 use crate::support::{events::*, *};
 use bot_core::{
+    command::JsonPayload,
     pass::Candidate,
+    profile::Adapter,
     slack::{SlackEvent, SourceKind},
 };
-use bot_gateway::testing::{
-    slack::{Scripted, mention_frame, reaction_frame},
-    *,
+use bot_gateway::{
+    host::HostConfig,
+    testing::{
+        slack::{Scripted, mention_frame, reaction_frame},
+        *,
+    },
 };
 use serde_json::{Value, json};
 
@@ -47,7 +52,7 @@ async fn a_reaction_by_a_member_reaches_its_trigger_with_fixed_fields_and_the_ac
     let body: Value = serde_json::from_str(&r.body).unwrap();
     assert_eq!(
         body,
-        json!({"reaction": "white_check_mark", "channel": "C1", "item_ts": "100.1", "item_user": "U9"})
+        json!({"reaction": "white_check_mark", "emoji": "white_check_mark", "channel": "C1", "item_ts": "100.1", "item_user": "U9"})
     );
     let source = r.source.clone().unwrap();
     assert_eq!(
@@ -409,4 +414,78 @@ async fn the_reply_thread_of_a_reaction_is_only_a_thread_the_bot_took_part_in() 
     assert_eq!(conversation("Ev-R1"), "channel:C1:200.1");
     assert_eq!(conversation("Ev-R2"), "channel:C1:");
     assert_eq!(conversation("Ev-R3"), "channel:C1:");
+}
+
+#[tokio::test]
+async fn reactions_on_a_workspace_wide_binding_need_an_internal_channel_and_a_member() {
+    let mut trigger = event_trigger_on(
+        "work",
+        "all-ch",
+        "reaction",
+        tool_target("agenda.list", "{}"),
+    );
+    trigger.conditions.insert(
+        "body.emoji".into(),
+        JsonPayload("\"female-astronaut\"".into()),
+    );
+    let profile = personal()
+        .binding(
+            "all-ch",
+            Adapter::SlackChannel {
+                workspace: "home".into(),
+                channel: None,
+                events: [SlackEvent::Mention, SlackEvent::Reaction]
+                    .into_iter()
+                    .collect(),
+            },
+            "main",
+        )
+        .trigger("main", trigger);
+    let host = HostConfig::from_json(
+        r#"{"slack": {"workspaces": {"home": {"team_id": "T1", "app_id": "A1", "dm": true,
+        "all_channels": true, "bot_token": "bot-token", "app_token": "app-token",
+        "channels": {"planning": "C1"}}}}, "admin_url": "https://admin.example/approvals"}"#,
+    )
+    .unwrap();
+    let rig = rig_with(vec![profile], default_secrets(), host, |slack| {
+        slack.set_channel("CEXT", json!({"is_ext_shared": true}));
+    })
+    .await;
+    assert!(rig.slack.connected().await);
+    let react = |envelope: &str, channel: &str, user: &str| {
+        reaction_frame(
+            envelope,
+            ("T1", channel),
+            user,
+            "100.1",
+            "female-astronaut::skin-tone-3",
+            "U9",
+        )
+    };
+    push_all(
+        &rig,
+        vec![
+            react("R1", "C999", "U1"),
+            react("R2", "CEXT", "U1"),
+            react("R3", "C888", "U9"),
+            react("R4", "D1", "U1"),
+        ],
+    )
+    .await;
+
+    let accepted = rig.store.accepted();
+    assert_eq!(accepted.len(), 1, "{accepted:?}");
+    assert_eq!(accepted[0].key.request.0, "Ev-R1");
+    assert_eq!(accepted[0].target, "tool main agenda.list {}");
+    let body: serde_json::Value = serde_json::from_str(&accepted[0].body).unwrap();
+    assert_eq!(body["emoji"], "female-astronaut");
+    assert_eq!(body["reaction"], "female-astronaut::skin-tone-3");
+    // Non-members and 1:1 chats are dropped before `conversations.info`.
+    let looked_up: Vec<String> = rig
+        .slack
+        .calls("conversations.info")
+        .iter()
+        .filter_map(|c| c.body["channel"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(looked_up, ["C999", "CEXT"]);
 }
