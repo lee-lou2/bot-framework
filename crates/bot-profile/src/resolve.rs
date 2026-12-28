@@ -376,15 +376,7 @@ fn binding_of<'a>(
             Adapter::SlackChannel { .. } | Adapter::SlackDm { .. } | Adapter::TelegramDm { .. }
         ),
         Source::ThreadReply { .. } => matches!(binding.kind, Adapter::SlackChannel { .. }),
-        Source::Reaction { .. } => {
-            matches!(
-                binding.kind,
-                Adapter::SlackChannel {
-                    channel: Some(_),
-                    ..
-                }
-            )
-        }
+        Source::Reaction { .. } => matches!(binding.kind, Adapter::SlackChannel { .. }),
         Source::Http { .. } => matches!(binding.kind, Adapter::Http { .. }),
         Source::Cron { .. } => true,
     };

@@ -310,9 +310,9 @@ bindings:
 |---|---|---|---|
 | `mention` | `message` | Bot mention in the registered channel | `text` |
 | `thread_reply` | `thread-reply` | Human reply in a thread with verified bot participation | `text`, `channel`, `ts`, `thread_ts` |
-| `reaction` | `reaction` | Human emoji reaction on a channel message | `reaction`, `channel`, `item_ts`, `item_user` |
+| `reaction` | `reaction` | Human emoji reaction on a channel message | `reaction`, `emoji` (`reaction` without the `::skin-tone-N` suffix), `channel`, `item_ts`, `item_user` |
 
-Workspace-wide Slack channel bindings (`channels: true`, requires `all_channels: true` in `host.json`) accept mentions and thread replies (`events` omitted, `[mention]`, or `[mention, thread_reply]`; no reactions), defer to explicit `channel` bindings in the same profile, cannot be used as explicit schedule destinations or OpenAI `approvers` delivery bindings, and block Slack Connect (`is_ext_shared`) channels fail-closed ([gateway.md](gateway.md)). DM bindings allow only `events: [dm]` (same as omitted); CLI and HTTP bindings forbid `events`. Referencing a disabled event fails with `event-not-enabled`; attaching `reaction` to a workspace-wide binding, or either to a non-channel binding, fails with `binding-kind-mismatch`. Events are accepted only when the actor is a profile member ([gateway.md](gateway.md)).
+Workspace-wide Slack channel bindings (`channels: true`, requires `all_channels: true` in `host.json`) accept the same `events` as channel bindings, defer to explicit `channel` bindings in the same profile, cannot be used as explicit schedule destinations or OpenAI `approvers` delivery bindings, and block Slack Connect (`is_ext_shared`) channels fail-closed ([gateway.md](gateway.md)). DM bindings allow only `events: [dm]` (same as omitted); CLI and HTTP bindings forbid `events`. Referencing a disabled event fails with `event-not-enabled`; attaching `thread_reply` or `reaction` triggers to a non-channel binding fails with `binding-kind-mismatch`. Events are accepted only when the actor is a profile member ([gateway.md](gateway.md)).
 
 ```yaml
 triggers:
