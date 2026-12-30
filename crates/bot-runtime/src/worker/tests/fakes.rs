@@ -44,6 +44,8 @@ fn agent(parent: Option<&str>, skills: bool) -> Agent {
         triggers: vec![],
         tool_exposure: Default::default(),
         context: Default::default(),
+        reply_split: false,
+        parallel_reads: false,
         guard_yaml: None,
     };
     if skills {

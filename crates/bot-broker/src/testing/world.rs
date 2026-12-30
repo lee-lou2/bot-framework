@@ -98,6 +98,8 @@ fn blank_agent(parent: Option<AgentId>) -> Agent {
         triggers: vec![],
         tool_exposure: Default::default(),
         context: Default::default(),
+        reply_split: false,
+        parallel_reads: false,
         guard_yaml: None,
     }
 }

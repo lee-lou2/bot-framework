@@ -138,6 +138,18 @@ impl SlackUx {
         self
     }
 
+    /// Slow-run check-in delay for 1:1 DMs outside threads: workspace `ack_after_secs` when set, else `self.plain_after`.
+    fn plain_after_for(&self, workspace: &str) -> Duration {
+        self.creds
+            .host()
+            .slack
+            .workspaces
+            .get(workspace)
+            .and_then(|ws| ws.ack_after_secs)
+            .map(Duration::from_secs)
+            .unwrap_or(self.plain_after)
+    }
+
     fn key(channel: &str, thread_ts: &str) -> ThreadKey {
         (channel.to_owned(), thread_ts.to_owned())
     }
@@ -334,7 +346,8 @@ impl SlackUx {
             let shown = shown
                 && !info.silent
                 && !self.taken_over(&info.run)
-                && (!info.thread_ts.is_empty() || active.started.elapsed() >= self.plain_after);
+                && (!info.thread_ts.is_empty()
+                    || active.started.elapsed() >= self.plain_after_for(&info.workspace));
             self.update_status(active.seq, info, shown.then_some(doing.as_str()))
                 .await;
         }

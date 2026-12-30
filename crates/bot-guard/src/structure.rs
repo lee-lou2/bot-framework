@@ -46,6 +46,10 @@ pub struct StructureConfig {
     /// (e.g., Hiragana/Katakana/Han/Cyrillic/Arabic in Hangul output) while keeping Latin brand names.
     #[serde(default)]
     pub forbid_foreign_scripts: bool,
+    /// When false, skips near-duplicate scrubbing, `repeat_sentence`, and `near_duplicate_reply`
+    /// checks without enabling JSON-only `structured_output` mode.
+    #[serde(default = "default_true")]
+    pub check_duplicates: bool,
     #[serde(default = "default_jaccard")]
     pub near_dup_jaccard: f64,
     #[serde(default)]
@@ -53,6 +57,10 @@ pub struct StructureConfig {
     /// Regexes representing slots already answered by the user; re-asking triggers `repeat_question`.
     #[serde(default)]
     pub answered_slot_patterns: Vec<String>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_script_ratio() -> f64 {
@@ -74,6 +82,7 @@ impl Default for StructureConfig {
             target_script: None,
             min_target_script_ratio: 0.55,
             forbid_foreign_scripts: false,
+            check_duplicates: true,
             near_dup_jaccard: 0.78,
             recent_bot_turns: Vec::new(),
             answered_slot_patterns: Vec::new(),
@@ -322,7 +331,7 @@ pub(crate) fn scan_structure_for_output(
         }
     }
 
-    if !structured_output {
+    if !structured_output && cfg.check_duplicates {
         // Intra-reply exact sentence repetition.
         let mut seen_sents: BTreeSet<(String, Vec<String>)> = BTreeSet::new();
         for s in &sentences {

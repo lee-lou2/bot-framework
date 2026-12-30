@@ -379,9 +379,16 @@ impl Store {
         let mut replies = Replies::Settled;
         if terminal {
             let outbox = sqlx::query(
-                "select coalesce(bool_or(state in ('pending', 'sending')), false) as sending,
-                        coalesce(bool_or(state in ('rejected', 'held')), false) as lost
-                 from bot_outbox where profile = $1 and run = $2",
+                "select coalesce(bool_or(
+                            o.state = 'sending'
+                            or (o.state = 'pending' and not exists (
+                                select 1 from bot_outbox p
+                                where p.profile = o.profile and p.run = o.run and p.seq < o.seq
+                                  and p.state = 'held' and p.transport <> ''
+                            ))
+                        ), false) as sending,
+                        coalesce(bool_or(o.state in ('rejected', 'held')), false) as lost
+                 from bot_outbox o where o.profile = $1 and o.run = $2",
             )
             .bind(&profile.0)
             .bind(&run.0)

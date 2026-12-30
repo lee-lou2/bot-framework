@@ -75,6 +75,8 @@ mod slack_media;
 mod slack_reactions;
 #[path = "suite/slack_ux.rs"]
 mod slack_ux;
+#[path = "suite/slack_ux_ack.rs"]
+mod slack_ux_ack;
 #[path = "suite/slack_ux_stream.rs"]
 mod slack_ux_stream;
 #[path = "suite/telegram.rs"]

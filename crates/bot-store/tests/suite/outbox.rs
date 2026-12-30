@@ -184,14 +184,18 @@ async fn lost_response_after_begin_is_held_and_late_evidence_confirms_it() {
     let Some(db) = TestDb::new().await else {
         return;
     };
-    two_replies(&db).await;
+    let run = two_replies(&db).await;
     let sent = ob(&db).claim(&SLACK, 1).await.unwrap().remove(0);
     ob(&db).begin(sent.key.clone(), rev("r1")).await.unwrap();
     db.sql("update bot_outbox set lease_until_ms = bot_now_ms() - 1 where seq = 0")
         .await;
-    // Unknown outcomes move to held without auto-resending and do not block seq 1.
-    let next = ob(&db).claim(&SLACK, 10).await.unwrap();
-    assert_eq!(next.iter().map(|o| o.key.seq).collect::<Vec<_>>(), [1]);
+    // Unknown outcomes move to held without auto-resending and hold back seq 1 so bubbles stay in order.
+    let blocked = ob(&db).claim(&SLACK, 10).await.unwrap();
+    assert!(
+        blocked.is_empty(),
+        "bubble 1 must not jump ahead while bubble 0 is held (claimed {})",
+        blocked.len()
+    );
     assert_eq!(state_of(&db, 0).await, "held");
     assert_eq!(
         db.scalar::<String>("select reason from bot_outbox where seq = 0")
@@ -202,6 +206,16 @@ async fn lost_response_after_begin_is_held_and_late_evidence_confirms_it() {
         db.scalar::<i64>("select count(*) from bot_audit where action = 'outbox.held'")
             .await,
         1
+    );
+    let progress = runs(&db)
+        .progress(ProfileId("personal".into()), run.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        progress.replies,
+        Replies::Lost,
+        "run progress must report Lost while bubble 0 holds back bubble 1"
     );
 
     ob(&db)
@@ -214,6 +228,12 @@ async fn lost_response_after_begin_is_held_and_late_evidence_confirms_it() {
         .await
         .unwrap();
     assert_eq!(state_of(&db, 0).await, "confirmed");
+    let next = ob(&db).claim(&SLACK, 10).await.unwrap();
+    assert_eq!(
+        next.iter().map(|o| o.key.seq).collect::<Vec<_>>(),
+        [1],
+        "bubble 1 claims in order once bubble 0 is confirmed"
+    );
 }
 
 #[tokio::test]

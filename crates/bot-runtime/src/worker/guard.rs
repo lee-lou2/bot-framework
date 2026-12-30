@@ -121,7 +121,9 @@ impl Worker {
                 images: Vec::new(),
             })
             .collect();
-        if let Some(tool_evidence) = format_tool_evidence(exchanges) {
+        if let Some(tool_evidence) =
+            format_tool_evidence(exchanges, self.cfg.limits.tool_result_chars)
+        {
             rewrite_conv.push(Message {
                 role: Role::User,
                 speaker: None,

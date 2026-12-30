@@ -1,5 +1,6 @@
 use super::*;
 use bot_core::{
+    command::JsonPayload,
     id::{ProfileId, Revision, ToolId},
     profile::{Agent, Document, Policy, Skill, Tool},
     state::Risk,
@@ -47,6 +48,8 @@ fn snapshot_with_timeout(timeout_secs: Option<u32>) -> Snapshot {
         triggers: vec![],
         tool_exposure: Default::default(),
         context: Default::default(),
+        reply_split: false,
+        parallel_reads: false,
         guard_yaml: None,
     };
     Snapshot {

@@ -65,7 +65,7 @@ impl Store {
                 OwnedEntry::new(profile, "system", "outbox.held", call, "owner_lost")
             })
             .collect();
-        // Preserve per-run reply order by skipping rows whose earlier `seq` is still pending or sending.
+        // Preserve per-run reply order by skipping rows whose earlier `seq` is pending, sending, or held on a live transport.
         let rows = sqlx::query(
             "select o.profile, o.run, o.seq from bot_outbox o
              where o.state = 'pending' and o.transport = $1
@@ -74,7 +74,8 @@ impl Store {
                and (o.lease_until_ms is null or o.lease_until_ms < (select bot_now_ms()))
                and not exists (select 1 from bot_outbox p
                                where p.profile = o.profile and p.run = o.run and p.seq < o.seq
-                                 and p.state in ('pending', 'sending'))
+                                 and (p.state in ('pending', 'sending')
+                                      or (p.state = 'held' and p.transport <> '')))
              order by o.created_ms, o.profile, o.run, o.seq
              limit $2 for update of o skip locked",
         )

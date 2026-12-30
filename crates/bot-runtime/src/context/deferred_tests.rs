@@ -67,6 +67,8 @@ fn make_snapshot(tool_count: usize, exposure: ToolExposure) -> Snapshot {
         triggers: vec![],
         tool_exposure: exposure,
         context: Default::default(),
+        reply_split: false,
+        parallel_reads: false,
         guard_yaml: None,
     };
     Snapshot {

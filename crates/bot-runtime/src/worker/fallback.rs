@@ -1,9 +1,26 @@
-//! Provider fallback dispatch for agent runs, preserving zero-duplicate-effect safety across runners.
+//! Provider fallback dispatch for agent runs, preserving zero-duplicate-effect safety and a shared run deadline across runners.
 
-use super::{Flow, Worker, control::Control, interrupted, span::RunSpan};
-use crate::{context::Assembled, model::RunnerKind};
+use super::{Flow, Worker, agent::loop_limits, control::Control, interrupted, span::RunSpan};
+use crate::{
+    context::Assembled,
+    model::{Limits, RunnerKind},
+};
 use bot_core::{command::Failure, port::Error, profile::Snapshot, state::RunContext};
 use std::sync::Arc;
+use tokio::time::Instant;
+
+/// Clamps `base` total and idle budgets to the time remaining before `deadline` (`None` once expired).
+pub(super) fn remaining_limits(base: Limits, deadline: Instant) -> Option<Limits> {
+    let remaining = deadline.checked_duration_since(Instant::now())?;
+    if remaining.is_zero() {
+        return None;
+    }
+    Some(Limits {
+        total: base.total.min(remaining),
+        idle: base.idle.min(remaining),
+        ..base
+    })
+}
 
 fn failure_code(failure: &Failure) -> &'static str {
     match failure {
@@ -27,7 +44,7 @@ fn non_fallback(code: &str) -> bool {
 }
 
 impl Worker {
-    /// Runs `assembled` across its primary alias and any configured fallback chain.
+    /// Runs `assembled` across its primary alias and any configured fallback chain under one shared deadline.
     ///
     /// Switching across `Loop` runners (or between `Loop` and `Step`) is allowed only when the ledger
     /// holds zero committed steps so an already-executed tool call can never be duplicated.
@@ -46,6 +63,18 @@ impl Worker {
                 .models
                 .fallbacks(&ctx.attempt.profile, &assembled.model),
         );
+        let has_loop = aliases.iter().any(|alias| {
+            self.deps
+                .models
+                .runner(&ctx.attempt.profile, alias)
+                .is_some_and(|r| r.kind() == RunnerKind::Loop)
+        });
+        let total_budget = if has_loop {
+            loop_limits(self.cfg.limits, snapshot, &ctx.agent).total
+        } else {
+            self.cfg.limits.total
+        };
+        let run_deadline = Instant::now() + total_budget;
         let mut active_ctx = ctx.clone();
         for (index, alias) in aliases.iter().enumerate() {
             if let Some(flow) = interrupted(control) {
@@ -68,6 +97,7 @@ impl Worker {
                         req_assembled,
                         index,
                         envelope_nonce,
+                        run_deadline,
                     )
                     .await
                 }
@@ -80,6 +110,7 @@ impl Worker {
                         runner.as_ref(),
                         req_assembled,
                         envelope_nonce,
+                        run_deadline,
                     )
                     .await
                 }
@@ -91,7 +122,7 @@ impl Worker {
             let Some(next_alias) = aliases.get(index + 1) else {
                 return Flow::Fail(failure);
             };
-            if control.stopped() || non_fallback(code) {
+            if control.stopped() || non_fallback(code) || Instant::now() >= run_deadline {
                 return Flow::Fail(failure);
             }
             let Some(next_runner) = self

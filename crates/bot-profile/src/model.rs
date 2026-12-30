@@ -229,6 +229,10 @@ pub struct Agent {
     pub tool_exposure: bot_core::profile::ToolExposure,
     /// `context` declared on this agent (not inherited).
     pub context: bot_core::profile::AgentContext,
+    /// Opt-in multi-part push reply splitting on `<next>` / `<next/>` markers (not inherited).
+    pub reply_split: bool,
+    /// Opt-in bounded parallel execution for read-only tool batches (not inherited).
+    pub parallel_reads: bool,
     /// Ordered instruction parts: `rules.md` -> ancestors -> self.
     pub parts: Vec<String>,
     pub env: BTreeMap<String, String>,

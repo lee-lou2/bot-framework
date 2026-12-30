@@ -393,6 +393,10 @@ mod tests {
                 "note_prefix",
                 changed(|v| v["slack"]["note_prefix"] = json!("Note:")),
             ),
+            (
+                "ack_after_secs",
+                changed(|v| v["slack"]["workspaces"]["home"]["ack_after_secs"] = json!(8)),
+            ),
         ] {
             assert_eq!(print, original, "{name}");
         }

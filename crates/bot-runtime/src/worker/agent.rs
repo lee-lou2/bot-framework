@@ -2,89 +2,39 @@
 
 use super::{
     Flow, Worker,
-    calls::Ran,
     checkpoint::{self, Planned, TurnUsage},
     compact::{compacted_request, has_children, model_error, step_usage},
     control::Control,
+    fallback::remaining_limits,
     interrupted,
+    reply::{AnswerOptions, answer},
     session::RunSession,
     span::RunSpan,
 };
 use crate::{
     context::{self, Assembled, ContextError, ContextInput},
-    model::{DoneCall, Exchange, Limits, ModelError, ModelMeta, ModelRunner, ModelStep, Session},
+    model::{Exchange, Limits, ModelError, ModelMeta, ModelRunner, ModelStep, Session},
 };
 use bot_core::{
-    attachments,
-    command::{Failure, Finish, JsonPayload, RunOutcome, Step},
+    command::{Failure, RunOutcome, Step},
     guard::GuardResultMeta,
     id::{AgentId, Generation},
     port::Error,
     profile::{DEFAULT_TOOL_CALL_SECS, MAX_TOOL_CALL_SECS, Snapshot},
-    state::{ConversationKind, RunContext},
+    state::RunContext,
     trace::{SpanKind, key, now_nano},
 };
-use serde_json::json;
 use std::{
     collections::HashSet,
     sync::Arc,
     time::{Duration, SystemTime},
 };
+use tokio::time::Instant;
 
-const MAX_ANSWER_CHARS: usize = 12_000;
-/// Leaves room for the primary reply within the store's 16-answer cap.
-const MAX_ATTACHMENT_ANSWERS: usize = 15;
 const MAX_STATE_BYTES: usize = 256 * 1024;
 
-/// Only root push conversations (Slack channel/DM) split inline `<attachment>` blocks; child runs and CLI/HTTP preserve raw text.
-fn splits_attachments(ctx: &RunContext) -> bool {
-    ctx.root == ctx.attempt.run
-        && matches!(
-            ctx.conversation.kind,
-            ConversationKind::Channel | ConversationKind::Direct
-        )
-}
-
-fn answer(
-    ctx: &RunContext,
-    text: &str,
-    mut outcome: RunOutcome,
-    usage_whole: bool,
-    guard_meta: Option<GuardResultMeta>,
-) -> Flow {
-    let text = text.trim();
-    if text.is_empty() {
-        return Flow::Fail(Failure::Permanent("empty_answer"));
-    }
-    let (body, files) = if splits_attachments(ctx) {
-        attachments::split(text)
-    } else {
-        (text.to_owned(), Vec::new())
-    };
-    let body = body.trim();
-    if body.is_empty() {
-        return Flow::Fail(Failure::Permanent("empty_answer"));
-    }
-    let clipped: String = body.chars().take(MAX_ANSWER_CHARS).collect();
-    outcome.truncated |= clipped.len() < body.len();
-    let (extra, extra_truncated) = attachments::pack_answers(&files, MAX_ATTACHMENT_ANSWERS);
-    outcome.truncated |= extra_truncated;
-    if !usage_whole {
-        outcome.usage = None;
-    }
-    let answer_body = JsonPayload(json!({ "text": clipped }).to_string());
-    let result = match guard_meta {
-        None => answer_body.clone(),
-        Some(meta) => JsonPayload(json!({ "text": clipped, "guard": meta }).to_string()),
-    };
-    let mut answers = Vec::with_capacity(1 + extra.len());
-    answers.push(answer_body);
-    answers.extend(extra);
-    Flow::Done(Finish { result, answers }, outcome)
-}
-
 /// Stretches CLI loop idle/total budgets when the agent declares tools with `timeout_secs` above the 60s default.
-fn loop_limits(base: Limits, snapshot: &Snapshot, agent: &AgentId) -> Limits {
+pub(super) fn loop_limits(base: Limits, snapshot: &Snapshot, agent: &AgentId) -> Limits {
     let max_tool_secs = snapshot
         .agents
         .get(agent)
@@ -107,6 +57,21 @@ fn loop_limits(base: Limits, snapshot: &Snapshot, agent: &AgentId) -> Limits {
 }
 
 impl Worker {
+    fn answer_options(&self, ctx: &RunContext, snapshot: &Snapshot) -> AnswerOptions {
+        let reply_split = snapshot
+            .agents
+            .get(&ctx.agent)
+            .is_some_and(|a| a.reply_split);
+        let structured_output = self.guard.as_ref().is_some_and(|g| {
+            g.enabled(&ctx.attempt.profile, &ctx.work.revision, &ctx.agent)
+                && g.structured_output(&ctx.attempt.profile, &ctx.work.revision, &ctx.agent)
+        });
+        AnswerOptions {
+            reply_split,
+            structured_output,
+        }
+    }
+
     pub(super) async fn agent(&self, ctx: &RunContext, control: &Control, span: &RunSpan) -> Flow {
         let attempt = &ctx.attempt;
         let Some(snapshot) = self
@@ -146,7 +111,14 @@ impl Worker {
                         route_code: Some(hit.code),
                         ..Default::default()
                     };
-                    return answer(ctx, &clean, RunOutcome::default(), true, Some(meta));
+                    return answer(
+                        ctx,
+                        &clean,
+                        RunOutcome::default(),
+                        true,
+                        Some(meta),
+                        self.answer_options(ctx, &snapshot),
+                    );
                 }
             }
         }
@@ -296,8 +268,15 @@ impl Worker {
         assembled: Assembled,
         attempt_index: usize,
         envelope_nonce: Option<&str>,
+        run_deadline: Instant,
     ) -> Flow {
         let alias = assembled.model.clone();
+        let Some(limits) = remaining_limits(
+            loop_limits(self.cfg.limits, snapshot, &ctx.agent),
+            run_deadline,
+        ) else {
+            return Flow::Fail(Failure::Transient("timeout"));
+        };
         // Dropping `grant` when this function exits revokes only this attempt's relay token.
         let grant = self
             .deps
@@ -311,7 +290,6 @@ impl Worker {
                 &g.channel.name,
             )))
         });
-        let limits = loop_limits(self.cfg.limits, snapshot, &ctx.agent);
         let request = assembled.clone().into_request(
             ctx.attempt.clone(),
             Vec::new(),
@@ -356,6 +334,7 @@ impl Worker {
                     outcome,
                     ctx.attempt.generation == Generation(1),
                     guard_meta,
+                    self.answer_options(ctx, snapshot),
                 )
             }
             Ok(ModelStep::Calls { .. }) => Flow::Fail(Failure::Permanent("invalid_model_output")),
@@ -373,6 +352,7 @@ impl Worker {
         runner: &dyn ModelRunner,
         assembled: Assembled,
         envelope_nonce: Option<&str>,
+        run_deadline: Instant,
     ) -> Flow {
         let Some(restored) = checkpoint::restore(&ctx.work.steps) else {
             return Flow::Fail(Failure::Permanent("corrupt_checkpoint"));
@@ -391,10 +371,13 @@ impl Worker {
             let plan = match planned.take() {
                 Some(plan) => plan,
                 None => {
+                    let Some(limits) = remaining_limits(self.cfg.limits, run_deadline) else {
+                        return Flow::Fail(Failure::Transient("timeout"));
+                    };
                     let request = assembled.clone().into_request(
                         ctx.attempt.clone(),
                         exchanges.clone(),
-                        self.cfg.limits,
+                        limits,
                         control.signal(),
                         None,
                         None,
@@ -408,13 +391,16 @@ impl Worker {
                             code: "context_limit",
                             ..
                         })
-                    ) && let Some(compact_req) = compacted_request(
-                        &assembled,
-                        &exchanges,
-                        ctx.attempt.clone(),
-                        self.cfg.limits,
-                        control.signal(),
-                    ) {
+                    ) && let Some(compact_limits) =
+                        remaining_limits(self.cfg.limits, run_deadline)
+                        && let Some(compact_req) = compacted_request(
+                            &assembled,
+                            &exchanges,
+                            ctx.attempt.clone(),
+                            compact_limits,
+                            control.signal(),
+                        )
+                    {
                         // In-memory projection only: persisted `end-*` checkpoints stay immutable.
                         result = runner.step(compact_req).await;
                     }
@@ -457,6 +443,7 @@ impl Worker {
                                 },
                                 true,
                                 guard_meta,
+                                self.answer_options(ctx, snapshot),
                             );
                         }
                         Ok(ModelStep::Calls {
@@ -501,27 +488,13 @@ impl Worker {
                     }
                 }
             };
-            let mut done = Vec::with_capacity(plan.calls.len());
-            for call in &plan.calls {
-                if let Some(flow) = interrupted(control) {
-                    return flow;
-                }
-                let end = match self
-                    .run_planned_call(ctx, Some(control.released()), snapshot, span, call)
-                    .await
-                {
-                    Ok(Ran::End(end)) => end,
-                    Ok(Ran::Refused(reason)) => crate::model::CallEnd::Failed(reason.word().into()),
-                    Ok(Ran::Parked) => return Flow::Parked,
-                    Err(flow) => return flow,
-                };
-                done.push(DoneCall {
-                    call: call.call.clone(),
-                    tool: call.tool.clone(),
-                    args: call.args.clone(),
-                    end,
-                });
-            }
+            let done = match self
+                .run_call_batch(ctx, control, snapshot, span, &plan.calls)
+                .await
+            {
+                Ok(done) => done,
+                Err(flow) => return flow,
+            };
             let exchange = Exchange {
                 text: plan.text,
                 calls: done,

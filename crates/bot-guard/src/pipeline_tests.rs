@@ -108,3 +108,62 @@ fn salvage_collapses_bubble_overflow_instead_of_blocking() {
     assert!(salvaged.contains("Fifth paragraph here."));
     assert!(pipe.check_draft(&after, &TrustedCorpus::default()).ok);
 }
+
+#[test]
+fn check_duplicates_false_skips_dedup_and_repeat_checks_without_enabling_json_mode() {
+    let default_cfg: GuardConfig = serde_json::from_str("{}").unwrap();
+    assert!(default_cfg.structure.check_duplicates);
+    assert!(!default_cfg.structured_output);
+
+    let cfg: GuardConfig = serde_json::from_str(
+        r#"{
+            "strip_mild_markdown": true,
+            "structured_output": false,
+            "structure": { "check_duplicates": false },
+            "leaks": { "tool_names": ["internal.query"] }
+        }"#,
+    )
+    .unwrap();
+    let pipe = GuardPipeline::compile(cfg).unwrap();
+    assert!(!pipe.structured_output());
+    assert!(!pipe.config().structure.check_duplicates);
+
+    let repeated = "**Summary** — Confirmed today.\nConfirmed today.";
+    let scrubbed = pipe.scrub(repeated, &[]);
+    assert_eq!(
+        scrubbed.text,
+        "Summary — Confirmed today.\nConfirmed today."
+    );
+    assert_eq!(scrubbed.applied_codes, vec!["mild_markdown_stripped"]);
+
+    let recent = vec!["Summary — Confirmed today.\nConfirmed today.".to_owned()];
+    let report =
+        pipe.check_draft_with_context(&[&scrubbed.text], &TrustedCorpus::default(), &recent, &[]);
+    assert!(
+        report.ok,
+        "check_duplicates=false must skip repeat_sentence and near_duplicate_reply: {:?}",
+        report.violations
+    );
+
+    // Non-duplicate L1 checks still run and produce prose repair instructions (never JSON-only).
+    let leaked = "Checked via internal.query.\nChecked via internal.query.";
+    let leaked_report = pipe.check_draft(&[leaked], &TrustedCorpus::default());
+    assert!(!leaked_report.ok);
+    assert!(
+        leaked_report
+            .violations
+            .iter()
+            .any(|v| v.code == "internal_leak_tool")
+    );
+    assert!(
+        !leaked_report
+            .violations
+            .iter()
+            .any(|v| v.code == "repeat_sentence")
+    );
+    let repair = pipe.format_repair(&leaked_report);
+    assert!(
+        !repair.contains("ONLY valid JSON"),
+        "prose bot with check_duplicates=false must not get JSON-only repair prompt: {repair}"
+    );
+}

@@ -282,3 +282,110 @@ async fn multi_hop_fallback_chain_tries_each_provider_in_order() {
             .contains("answered by third hop")
     );
 }
+
+struct TimedStepRunner {
+    delay: std::time::Duration,
+    outcome: Mutex<Option<Result<ModelStep, ModelError>>>,
+    seen_totals: Mutex<Vec<std::time::Duration>>,
+}
+
+impl TimedStepRunner {
+    fn new(delay: std::time::Duration, outcome: Result<ModelStep, ModelError>) -> Arc<Self> {
+        Arc::new(Self {
+            delay,
+            outcome: Mutex::new(Some(outcome)),
+            seen_totals: Mutex::new(Vec::new()),
+        })
+    }
+}
+
+impl ModelRunner for TimedStepRunner {
+    fn kind(&self) -> RunnerKind {
+        RunnerKind::Step
+    }
+    fn step(&self, request: ModelRequest) -> StepFuture<'_> {
+        lock(&self.seen_totals).push(request.limits.total);
+        let delay = self.delay;
+        let next = lock(&self.outcome).take();
+        Box::pin(async move {
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            next.unwrap_or(Err(ModelError::Failed {
+                code: "no_script",
+                transient: false,
+            }))
+        })
+    }
+}
+
+#[tokio::test]
+async fn fallback_candidates_share_one_bounded_run_deadline() {
+    use std::time::Duration;
+
+    // 1) Primary consumes ~160ms of a 450ms total budget -> backup receives strictly reduced remaining budget.
+    let primary = TimedStepRunner::new(
+        Duration::from_millis(160),
+        Err(ModelError::Failed {
+            code: "rate_limited",
+            transient: true,
+        }),
+    );
+    let backup = TimedStepRunner::new(Duration::ZERO, say("backup within shared budget"));
+    let models = Arc::new(ChainModels {
+        runners: BTreeMap::from([
+            (
+                "assistant".to_owned(),
+                primary.clone() as Arc<dyn ModelRunner>,
+            ),
+            ("backup".to_owned(), backup.clone() as Arc<dyn ModelRunner>),
+        ]),
+        chains: BTreeMap::from([("assistant".to_owned(), vec!["backup".to_owned()])]),
+    });
+    let mut cfg = config();
+    cfg.limits.total = Duration::from_millis(450);
+    cfg.limits.idle = Duration::from_millis(450);
+    let rig = rig_models(models, cfg);
+    let ctx = agent_run("r-fb-shared-deadline");
+    *lock(&rig.ledger.ctx) = Some(ctx.clone());
+
+    assert_eq!(rig.worker.execute(ctx).await, Outcome::Succeeded);
+    let primary_total = lock(&primary.seen_totals)[0];
+    let backup_total = lock(&backup.seen_totals)[0];
+    assert!(
+        backup_total < primary_total && backup_total <= Duration::from_millis(320),
+        "backup must inherit remaining deadline, not reset full budget: primary={primary_total:?} backup={backup_total:?}"
+    );
+
+    // 2) Once the primary exhausts the shared deadline, backup is never invoked.
+    let slow_primary = TimedStepRunner::new(Duration::from_millis(120), Err(ModelError::Timeout));
+    let skipped_backup = TimedStepRunner::new(Duration::ZERO, say("must not run"));
+    let models2 = Arc::new(ChainModels {
+        runners: BTreeMap::from([
+            (
+                "assistant".to_owned(),
+                slow_primary.clone() as Arc<dyn ModelRunner>,
+            ),
+            (
+                "backup".to_owned(),
+                skipped_backup.clone() as Arc<dyn ModelRunner>,
+            ),
+        ]),
+        chains: BTreeMap::from([("assistant".to_owned(), vec!["backup".to_owned()])]),
+    });
+    let mut cfg2 = config();
+    cfg2.limits.total = Duration::from_millis(80);
+    cfg2.limits.idle = Duration::from_millis(80);
+    let rig2 = rig_models(models2, cfg2);
+    let ctx2 = agent_run("r-fb-deadline-expired");
+    *lock(&rig2.ledger.ctx) = Some(ctx2.clone());
+
+    assert_eq!(
+        rig2.worker.execute(ctx2).await,
+        Outcome::Failed(Retry::Dead)
+    );
+    assert!(
+        lock(&skipped_backup.seen_totals).is_empty(),
+        "fallback must not launch after shared run_deadline expired"
+    );
+}

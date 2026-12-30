@@ -99,6 +99,10 @@ pub struct Agent {
     pub tool_exposure: ToolExposure,
     /// Declared on this `AGENT.md`; [`Snapshot::is_brief`] also narrows the runs of its delegated children.
     pub context: AgentContext,
+    /// Opt-in multi-part push reply splitting on standalone `<next>` / `<next/>` markers (not inherited; defaults to `false`).
+    pub reply_split: bool,
+    /// Opt-in bounded parallel execution for batches of read-only tool calls (not inherited; defaults to `false`).
+    pub parallel_reads: bool,
     pub parent: Option<AgentId>,
     /// `model`, `instructions`, `env`, `scopes`, `skills`, and `knowledge` include ancestor inheritance.
     pub model: String,

@@ -90,6 +90,8 @@ pub fn assemble(parsed: Parsed, issues: &mut Issues) -> Option<Built> {
                 builtin: src.builtin.clone(),
                 tool_exposure: src.tool_exposure,
                 context: src.context,
+                reply_split: src.reply_split,
+                parallel_reads: src.parallel_reads,
                 parts,
                 env,
                 skills,

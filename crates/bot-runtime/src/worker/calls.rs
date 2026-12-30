@@ -1,14 +1,14 @@
 //! Worker tool-call and delegation dispatch through the broker and delegation store.
 
-use super::{Flow, Worker, span::RunSpan};
-use crate::model::{CallEnd, PendingCall};
+use super::{Flow, Worker, control::Control, interrupted, span::RunSpan};
+use crate::model::{CallEnd, DoneCall, PendingCall};
 use bot_core::{
     cli::CliRefusal,
     command::{CallResult, Delegate, Failure, JsonPayload, ToolCall},
-    id::{Attempt, CallId, ToolId},
+    id::{AgentId, Attempt, CallId, ToolId},
     port::{Error, ModelCall, Reply},
-    profile::Snapshot,
-    state::RunContext,
+    profile::{Destination, Snapshot, Tool},
+    state::{Risk, RunContext},
     trace::key,
 };
 use serde_json::Value;
@@ -16,6 +16,66 @@ use tokio::sync::watch;
 
 /// Retry budget for `Error::Stale` caused by a concurrent revision change (a lost lease exits immediately).
 const STALE_RETRIES: usize = 3;
+/// Bounded read-only concurrency strictly below the broker's default per-principal limit (`4`).
+const MAX_PARALLEL_READS: usize = 2;
+
+fn is_parallel_safe_builtin(id: &str) -> bool {
+    matches!(
+        id,
+        bot_core::builtin::TOOL_SEARCH_TOOL
+            | bot_core::builtin::KNOWLEDGE_SEARCH_TOOL
+            | bot_core::builtin::KNOWLEDGE_READ_TOOL
+            | bot_core::builtin::MATH_EVAL_TOOL
+            | bot_core::builtin::LIST_TOOL
+            | bot_core::builtin::SKILL_INSPECT_TOOL
+            | bot_core::builtin::ACCESS_LIST_TOOL
+    )
+}
+
+fn find_agent_tool<'a>(snapshot: &'a Snapshot, agent: &AgentId, id: &ToolId) -> Option<&'a Tool> {
+    snapshot
+        .agents
+        .get(agent)?
+        .skills
+        .values()
+        .find_map(|skill| skill.tools.get(id))
+}
+
+fn tool_is_safe_read(tool: &Tool) -> bool {
+    tool.class == Risk::Read
+        && !tool.external
+        && !tool.effects
+        && !matches!(tool.destination, Some(Destination::Explicit { .. }))
+}
+
+fn can_parallelize_batch(
+    pinned: &Snapshot,
+    current: Option<&Snapshot>,
+    agent: &AgentId,
+    calls: &[PendingCall],
+) -> bool {
+    if calls.len() < 2 || !pinned.agents.get(agent).is_some_and(|a| a.parallel_reads) {
+        return false;
+    }
+    let Some(current) = current else {
+        return false;
+    };
+    calls.iter().all(|call| {
+        if call.tool.0 == crate::context::DELEGATE_TOOL || call.tool.0.starts_with("memory.") {
+            return false;
+        }
+        if bot_core::builtin::reserved(&call.tool.0) {
+            return is_parallel_safe_builtin(&call.tool.0);
+        }
+        let Some(then) = find_agent_tool(pinned, agent, &call.tool) else {
+            return false;
+        };
+        let Some(now) = find_agent_tool(current, agent, &call.tool) else {
+            return false;
+        };
+        tool_is_safe_read(then) && tool_is_safe_read(now)
+    })
+}
 
 pub(super) enum Called {
     Done(JsonPayload),
@@ -141,6 +201,94 @@ impl Worker {
             Ok(Some(end)) => end.word(),
             _ => "denied",
         }
+    }
+
+    /// Executes a turn's planned tool calls, running in chunks of at most 2 concurrent calls only when
+    /// the agent opts into `parallel_reads` and every call in the batch is a verified non-external read.
+    pub(super) async fn run_call_batch(
+        &self,
+        ctx: &RunContext,
+        control: &Control,
+        snapshot: &Snapshot,
+        span: &RunSpan,
+        calls: &[PendingCall],
+    ) -> Result<Vec<DoneCall>, Flow> {
+        let current = self.deps.catalog.current(&ctx.attempt.profile);
+        let parallel = can_parallelize_batch(snapshot, current.as_deref(), &ctx.agent, calls);
+        let mut done = Vec::with_capacity(calls.len());
+        if !parallel {
+            for call in calls {
+                if let Some(flow) = interrupted(control) {
+                    return Err(flow);
+                }
+                let end = match self
+                    .run_planned_call(ctx, Some(control.released()), snapshot, span, call)
+                    .await?
+                {
+                    Ran::End(end) => end,
+                    Ran::Refused(reason) => CallEnd::Failed(reason.word().into()),
+                    Ran::Parked => return Err(Flow::Parked),
+                };
+                done.push(DoneCall {
+                    call: call.call.clone(),
+                    tool: call.tool.clone(),
+                    args: call.args.clone(),
+                    end,
+                });
+            }
+            return Ok(done);
+        }
+
+        for chunk in calls.chunks(MAX_PARALLEL_READS) {
+            if let Some(flow) = interrupted(control) {
+                return Err(flow);
+            }
+            let results: Vec<Result<Ran, Flow>> = match chunk {
+                [c0, c1] => {
+                    let (r0, r1) = tokio::join!(
+                        self.run_planned_call(ctx, Some(control.released()), snapshot, span, c0),
+                        self.run_planned_call(ctx, Some(control.released()), snapshot, span, c1),
+                    );
+                    vec![r0, r1]
+                }
+                [c0] => vec![
+                    self.run_planned_call(ctx, Some(control.released()), snapshot, span, c0)
+                        .await,
+                ],
+                _ => unreachable!("chunks(2) yields 1 or 2 calls"),
+            };
+            let mut first_stop: Option<Flow> = None;
+            for (call, res) in chunk.iter().zip(results) {
+                match res {
+                    Ok(Ran::End(end)) if first_stop.is_none() => done.push(DoneCall {
+                        call: call.call.clone(),
+                        tool: call.tool.clone(),
+                        args: call.args.clone(),
+                        end,
+                    }),
+                    Ok(Ran::Refused(reason)) if first_stop.is_none() => done.push(DoneCall {
+                        call: call.call.clone(),
+                        tool: call.tool.clone(),
+                        args: call.args.clone(),
+                        end: CallEnd::Failed(reason.word().into()),
+                    }),
+                    Ok(Ran::End(_) | Ran::Refused(_)) => {}
+                    Ok(Ran::Parked) => {
+                        first_stop.get_or_insert(Flow::Parked);
+                    }
+                    Err(flow) => match (&first_stop, &flow) {
+                        (None, _) | (Some(Flow::Parked), _) | (_, Flow::Lost | Flow::Release) => {
+                            first_stop = Some(flow)
+                        }
+                        _ => {}
+                    },
+                }
+            }
+            if let Some(flow) = first_stop {
+                return Err(flow);
+            }
+        }
+        Ok(done)
     }
 
     pub(super) async fn run_planned_call(

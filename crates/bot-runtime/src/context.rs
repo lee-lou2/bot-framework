@@ -311,6 +311,7 @@ fn delegate_tool(children: &[(AgentId, String)]) -> ToolSpec {
 pub(crate) fn split_system_prefix(system: &str) -> (&str, Option<&str>) {
     let mut split = system.len();
     for marker in [
+        "\n\n## Saved Preferences\n",
         "\n\n## Untrusted Reference Data\n",
         "\n\n## Current Time\n",
         "\n\n## Request Context\n",
@@ -463,9 +464,6 @@ pub fn assemble_with_knowledge(
     };
     let saved = |at| saved_date(at, input.now, &snapshot.timezone);
     let preferences = memory::preferences(standing, &saved);
-    if preferences.is_some() {
-        sections.push(memory::PREFERENCES_NOTICE.to_owned());
-    }
     if let Some(kctx) = knowledge_ctx {
         if let Some(guide) = kctx
             .guide
@@ -511,6 +509,9 @@ pub fn assemble_with_knowledge(
     ];
     if references.iter().any(Option::is_some) {
         sections.push(memory::SYSTEM_NOTICE.to_owned());
+    }
+    if preferences.is_some() {
+        sections.push(memory::PREFERENCES_NOTICE.to_owned());
     }
 
     let mut conversation = match &chat {

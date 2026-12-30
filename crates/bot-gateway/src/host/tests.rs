@@ -235,3 +235,30 @@ fn telegram_group_context_is_off_by_default_and_capped_at_fifty_messages() {
         assert!(HostConfig::from_json(&bot(&format!(r#","group_context":{bad}"#))).is_err());
     }
 }
+
+#[test]
+fn slack_ack_after_secs_is_optional_and_bounded_to_1_through_60() {
+    let ws = |extra: &str| {
+        format!(
+            r#"{{"slack":{{"workspaces":{{"home":{{"team_id":"T1","bot_token":"b","app_token":"a"{extra}}}}}}}}}"#
+        )
+    };
+    for (extra, want) in [
+        ("", None),
+        (r#","ack_after_secs":1"#, Some(1)),
+        (r#","ack_after_secs":8"#, Some(8)),
+        (r#","ack_after_secs":60"#, Some(60)),
+    ] {
+        let host = HostConfig::from_json(&ws(extra)).unwrap();
+        assert_eq!(host.slack.workspaces["home"].ack_after_secs, want);
+    }
+    for bad in [r#","ack_after_secs":0"#, r#","ack_after_secs":61"#] {
+        assert!(
+            rejects(&ws(bad)).contains("ack_after_secs must be between 1 and 60"),
+            "{bad}"
+        );
+    }
+    for bad in ["-1", "1.5", "\"8\"", "true"] {
+        assert!(HostConfig::from_json(&ws(&format!(r#","ack_after_secs":{bad}"#))).is_err());
+    }
+}
