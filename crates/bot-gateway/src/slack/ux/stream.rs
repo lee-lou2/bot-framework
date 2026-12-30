@@ -5,9 +5,12 @@
 //! or posts a reply, while other concurrent runs record their latest status in arrival order and take over once
 //! the owner retires. Lock order: `ThreadStream` slot mutex → `SlackUx::active` leaf mutex.
 use super::{SlackUx, TrackedRun};
-use crate::slack::{
-    api::{Body, Raw},
-    channel::check_channel_passive,
+use crate::{
+    copy::Copy,
+    slack::{
+        api::{Body, Raw},
+        channel::check_channel_passive,
+    },
 };
 use bot_core::id::{ProfileId, RunId};
 use serde_json::json;
@@ -119,8 +122,8 @@ fn log_passive_failure(method: &str, raw: &Raw) {
     }
 }
 
-fn plain_status(title: &str) -> String {
-    format!("⏳ {title}")
+fn plain_status(title: &str, copy: &Copy) -> String {
+    copy.fill("⏳ {doing}", &[("doing", title)])
 }
 
 fn task_chunk(title: &str, status: &str) -> serde_json::Value {
@@ -264,14 +267,22 @@ impl SlackUx {
         allow_open: bool,
     ) {
         if let Some(open) = guard.open.as_ref() {
+            let copy = &self.creds.host().copy;
             let desired = guard
                 .queue
                 .iter()
                 .find(|q| q.run == open.run)
-                .and_then(|q| q.status.clone());
+                .and_then(|q| q.status.as_deref())
+                .map(|title| {
+                    if open.plain {
+                        plain_status(title, copy)
+                    } else {
+                        title.to_owned()
+                    }
+                });
             match desired {
-                Some(title) if title == open.title => return,
-                Some(title) => {
+                Some(rendered) if rendered == open.title => return,
+                Some(rendered) => {
                     let Some(token) = self.creds.bot_token(&open.profile, &open.workspace).await
                     else {
                         return;
@@ -286,11 +297,11 @@ impl SlackUx {
                     }
                     let ts = open.ts.clone();
                     let mut body = json!({"channel": channel, "ts": ts});
-                    let method = if thread_ts.is_empty() {
-                        body["text"] = json!(plain_status(&title));
+                    let method = if open.plain {
+                        body["text"] = json!(&rendered);
                         "chat.update"
                     } else {
-                        body["chunks"] = json!([task_chunk(&title, "in_progress")]);
+                        body["chunks"] = json!([task_chunk(&rendered, "in_progress")]);
                         "chat.appendStream"
                     };
                     let raw = self
@@ -300,7 +311,7 @@ impl SlackUx {
                     match raw {
                         Raw::Ok(_) => {
                             if let Some(open) = guard.open.as_mut() {
-                                open.title = title;
+                                open.title = rendered;
                             }
                         }
                         Raw::Error(_) => {
@@ -359,13 +370,19 @@ impl SlackUx {
         if catch_all && !check_channel_passive(&self.creds, &token, channel, &team_id).await {
             return;
         }
+        let plain = thread_ts.is_empty();
+        let rendered = if plain {
+            plain_status(&title, &self.creds.host().copy)
+        } else {
+            title
+        };
         let mut body = json!({"channel": channel});
-        let method = if thread_ts.is_empty() {
-            body["text"] = json!(plain_status(&title));
+        let method = if plain {
+            body["text"] = json!(&rendered);
             "chat.postMessage"
         } else {
             body["thread_ts"] = json!(thread_ts);
-            body["chunks"] = json!([task_chunk(&title, "in_progress")]);
+            body["chunks"] = json!([task_chunk(&rendered, "in_progress")]);
             if !team_id.is_empty() {
                 body["recipient_team_id"] = json!(team_id);
             }
@@ -383,9 +400,9 @@ impl SlackUx {
                 if let Some(ts) = val["ts"].as_str() {
                     guard.open = Some(OpenStream {
                         run,
-                        plain: thread_ts.is_empty(),
+                        plain,
                         ts: ts.to_owned(),
-                        title,
+                        title: rendered,
                         profile,
                         workspace,
                         team_id,

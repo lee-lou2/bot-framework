@@ -39,6 +39,8 @@ fn single_agent_snapshot(id: &str, rev: &str, guard_yaml: &str) -> Snapshot {
                 triggers: vec![],
                 tool_exposure: Default::default(),
                 context: Default::default(),
+                reply_split: false,
+                parallel_reads: false,
                 guard_yaml: None,
             },
         )]),
@@ -285,4 +287,44 @@ reviewer:
                 .iter()
                 .any(|c| c == "foreign_script_leak")
     );
+}
+
+#[test]
+fn host_guard_check_duplicates_false_keeps_prose_mode_without_structured_output() {
+    let snap = Arc::new(single_agent_snapshot(
+        "prose",
+        "r1",
+        r#"strip_mild_markdown: false
+structured_output: false
+structure:
+  check_duplicates: false
+leaks:
+  tool_names:
+    - secret.tool
+"#,
+    ));
+    let catalog = Arc::new(OneProfile(BTreeMap::from([(
+        ProfileId("prose".into()),
+        snap.clone(),
+    )])));
+    let guard = HostGuard::from_catalog_and_snapshots(catalog, &[snap]).unwrap();
+    let (pid, rev, aid) = (
+        ProfileId("prose".into()),
+        Revision("r1".into()),
+        AgentId("main".into()),
+    );
+    assert!(!guard.structured_output(&pid, &rev, &aid));
+
+    let repeated = "안내드립니다.\n안내드립니다.";
+    let scrubbed = guard.scrub(&pid, &rev, &aid, repeated);
+    assert_eq!(scrubbed.text, repeated);
+    let ev = GuardEvidence {
+        recent_bot_turns: vec![repeated.to_owned()],
+        ..Default::default()
+    };
+    assert!(guard.check_draft(&pid, &rev, &aid, &scrubbed.text, &ev).ok);
+
+    let bad = guard.check_draft(&pid, &rev, &aid, "secret.tool 결과입니다.", &ev);
+    assert!(!bad.ok);
+    assert!(!bad.repair_prompt.contains("ONLY valid JSON"));
 }

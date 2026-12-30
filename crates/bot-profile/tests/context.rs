@@ -89,3 +89,30 @@ fn other_values_are_rejected() {
         assert_eq!(codes(&research(bad)), ["schema"], "{bad}");
     }
 }
+
+#[test]
+fn reply_split_and_parallel_reads_are_non_inherited_and_bundle_round_trip() {
+    let files = edit(
+        research("reply_split: true\nparallel_reads: true\n"),
+        "agents/main/agents/research/agents/deep/AGENT.md",
+        "",
+        "Look deeper.\n",
+    );
+    let set = ok(&files);
+    let profile = ProfileId("personal".into());
+    let snap = set.profile(&profile).unwrap();
+    let res = &snap.agents[&id("main/research")];
+    assert!(res.reply_split && res.parallel_reads);
+    assert!(!snap.agents[&id("main")].reply_split && !snap.agents[&id("main")].parallel_reads);
+    let deep = &snap.agents[&id("main/research/deep")];
+    assert!(
+        !deep.reply_split && !deep.parallel_reads,
+        "reply_split and parallel_reads must not inherit to children"
+    );
+    assert_eq!(snap.policy_revision.0, PLAIN_POLICY);
+
+    let bundle = set.bundle(&profile).unwrap();
+    let restored = from_bundle(bundle, &profile, &snap.revision, &Limits::default()).unwrap();
+    assert!(restored.agents[&id("main/research")].reply_split);
+    assert!(restored.agents[&id("main/research")].parallel_reads);
+}

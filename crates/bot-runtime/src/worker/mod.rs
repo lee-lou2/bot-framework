@@ -11,6 +11,7 @@ mod fallback;
 mod guard;
 mod guard_evidence;
 mod memory;
+mod reply;
 mod session;
 mod span;
 #[cfg(test)]

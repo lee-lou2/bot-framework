@@ -15,6 +15,7 @@ mod lifecycle;
 mod memory_judge;
 mod outcome;
 mod recall;
+mod reply_and_parallel;
 mod session;
 mod shutdown;
 mod step_usage;

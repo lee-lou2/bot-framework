@@ -139,4 +139,24 @@ mod tests {
             assert!(answer(payload).is_ok());
         }
     }
+
+    #[test]
+    fn approval_cards_always_canonicalize_with_approval_prefix() {
+        let raw = JsonPayload(
+            serde_json::json!({
+                "text": "Approve action?",
+                "approval": {
+                    "nonce": "n1",
+                    "title": "Confirm delete",
+                    "lines": ["target: item-1"]
+                }
+            })
+            .to_string(),
+        );
+        let canonical = card(&raw, "n1").expect("valid approval card");
+        assert!(
+            canonical.starts_with(r#"{"approval":{"#),
+            "outbox held-blocking exemption relies on canonical approval prefix: {canonical}"
+        );
+    }
 }

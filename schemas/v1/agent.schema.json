@@ -42,6 +42,14 @@
       ],
       "default": "conversation"
     },
+    "reply_split": {
+      "type": "boolean",
+      "default": false
+    },
+    "parallel_reads": {
+      "type": "boolean",
+      "default": false
+    },
     "parent": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",

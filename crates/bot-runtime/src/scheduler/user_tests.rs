@@ -244,6 +244,8 @@ pub(super) fn snapshot(members: &[&str], with_binding: bool) -> Arc<Snapshot> {
         triggers: vec![],
         tool_exposure: Default::default(),
         context: Default::default(),
+        reply_split: false,
+        parallel_reads: false,
         guard_yaml: None,
     };
     Arc::new(Snapshot {

@@ -184,14 +184,18 @@ async fn lost_response_after_begin_is_held_and_late_evidence_confirms_it() {
     let Some(db) = TestDb::new().await else {
         return;
     };
-    two_replies(&db).await;
+    let run = two_replies(&db).await;
     let sent = ob(&db).claim(&SLACK, 1).await.unwrap().remove(0);
     ob(&db).begin(sent.key.clone(), rev("r1")).await.unwrap();
     db.sql("update bot_outbox set lease_until_ms = bot_now_ms() - 1 where seq = 0")
         .await;
-    // Unknown outcomes move to held without auto-resending and do not block seq 1.
-    let next = ob(&db).claim(&SLACK, 10).await.unwrap();
-    assert_eq!(next.iter().map(|o| o.key.seq).collect::<Vec<_>>(), [1]);
+    // Unknown outcomes move to held without auto-resending and hold back seq 1 so bubbles stay in order.
+    let blocked = ob(&db).claim(&SLACK, 10).await.unwrap();
+    assert!(
+        blocked.is_empty(),
+        "bubble 1 must not jump ahead while bubble 0 is held (claimed {})",
+        blocked.len()
+    );
     assert_eq!(state_of(&db, 0).await, "held");
     assert_eq!(
         db.scalar::<String>("select reason from bot_outbox where seq = 0")
@@ -202,6 +206,16 @@ async fn lost_response_after_begin_is_held_and_late_evidence_confirms_it() {
         db.scalar::<i64>("select count(*) from bot_audit where action = 'outbox.held'")
             .await,
         1
+    );
+    let progress = runs(&db)
+        .progress(ProfileId("personal".into()), run.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        progress.replies,
+        Replies::Lost,
+        "run progress must report Lost while bubble 0 holds back bubble 1"
     );
 
     ob(&db)
@@ -214,6 +228,12 @@ async fn lost_response_after_begin_is_held_and_late_evidence_confirms_it() {
         .await
         .unwrap();
     assert_eq!(state_of(&db, 0).await, "confirmed");
+    let next = ob(&db).claim(&SLACK, 10).await.unwrap();
+    assert_eq!(
+        next.iter().map(|o| o.key.seq).collect::<Vec<_>>(),
+        [1],
+        "bubble 1 claims in order once bubble 0 is confirmed"
+    );
 }
 
 #[tokio::test]
@@ -390,4 +410,130 @@ async fn progress_tells_whether_the_replies_arrived() {
     }
     db.sql("update bot_outbox set state = 'confirmed'").await;
     assert_eq!(replies().await, (Replies::Settled, true));
+}
+
+#[tokio::test]
+async fn a_held_reply_blocks_later_text_bubbles_but_never_blocks_approval_cards() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    // (a) A held earlier live-transport text bubble STILL blocks text bubble 2 and reports Lost.
+    let text_run = two_replies(&db).await;
+    let first = ob(&db).claim(&SLACK, 1).await.unwrap().remove(0);
+    ob(&db).begin(first.key.clone(), rev("r1")).await.unwrap();
+    ob(&db)
+        .settle(first.key, DeliveryOutcome::Held)
+        .await
+        .unwrap();
+    assert!(
+        ob(&db).claim(&SLACK, 10).await.unwrap().is_empty(),
+        "held bubble 0 must block bubble 1"
+    );
+    let text_progress = runs(&db)
+        .progress(ProfileId("personal".into()), text_run.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(text_progress.replies, Replies::Lost);
+
+    // (b) A held earlier row (even non-JSON) MUST NOT block a later approval card for the same run.
+    let run = runs(&db)
+        .accept(accept_as(
+            "personal",
+            "r-card",
+            "slack:home/U1",
+            ConversationKind::Direct,
+            "D1",
+            "hi",
+        ))
+        .await
+        .unwrap();
+    let got = runs(&db).claim().await.unwrap().unwrap();
+    db.sql(&format!(
+        "insert into bot_outbox (profile, run, seq, call, binding, principal, conv_kind, conv_id, body, state, reason, transport) \
+         values ('personal', '{}', 0, 'reply:{}:0', 'desk', 'slack:home/U1', 'direct', 'D1', 'not-json-held', 'held', 'owner_lost', 'slack')",
+        run.0, run.0
+    ))
+    .await;
+    begin_call(&db, &got.attempt, "c1").await;
+    calls(&db)
+        .open_approval(open_approval(binding(&got.attempt, "c1", "n1")))
+        .await
+        .unwrap();
+    let claimed = ob(&db).claim(&SLACK, 10).await.unwrap();
+    assert_eq!(
+        claimed.len(),
+        1,
+        "approval card at seq=1 must be claimed even when seq=0 is held (and text_run seq=1 stays blocked)"
+    );
+    assert_eq!(claimed[0].key.run, run);
+    assert_eq!(claimed[0].key.seq, 1);
+    assert!(
+        claimed[0].body.0.starts_with(r#"{"approval":{"#),
+        "claimed row must be the canonical approval card: {}",
+        claimed[0].body.0
+    );
+
+    // Confirm a held approval card does not block a later reply after the run finishes.
+    ob(&db)
+        .begin(claimed[0].key.clone(), rev("r1"))
+        .await
+        .unwrap();
+    ob(&db)
+        .settle(claimed[0].key.clone(), DeliveryOutcome::Held)
+        .await
+        .unwrap();
+    assert_eq!(
+        db.scalar::<String>(&format!(
+            "select state from bot_outbox where run = '{}' and seq = 1",
+            run.0
+        ))
+        .await,
+        "held"
+    );
+    // Clear the earlier held row so only the held approval card remains ahead of the final reply.
+    db.sql(&format!(
+        "update bot_outbox set state = 'confirmed', reason = null where run = '{}' and seq = 0",
+        run.0
+    ))
+    .await;
+    calls(&db)
+        .decide(bot_core::ledger::Decision {
+            nonce: ApprovalId("n1".into()),
+            actor: PrincipalId("local:owner".into()),
+            allow: true,
+        })
+        .await
+        .unwrap();
+    let resumed = runs(&db).claim().await.unwrap().unwrap();
+    runs(&db)
+        .finish_with(
+            resumed.attempt,
+            Finish {
+                result: JsonPayload(r#"{"text":"done"}"#.into()),
+                answers: vec![JsonPayload(r#"{"text":"done"}"#.into())],
+            },
+            RunOutcome::default(),
+        )
+        .await
+        .unwrap();
+    let progress = runs(&db)
+        .progress(ProfileId("personal".into()), run.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        progress.replies,
+        Replies::Sending,
+        "pending final reply behind a held approval card must report Sending, not Lost"
+    );
+    let final_reply = ob(&db).claim(&SLACK, 10).await.unwrap();
+    assert_eq!(
+        final_reply
+            .iter()
+            .map(|o| (&o.key.run, o.key.seq))
+            .collect::<Vec<_>>(),
+        vec![(&run, 2)],
+        "held approval card at seq=1 must not block final text reply at seq=2"
+    );
 }

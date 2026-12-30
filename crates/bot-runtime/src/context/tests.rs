@@ -80,6 +80,8 @@ fn agent(parent: Option<&str>, instructions: &str) -> Agent {
         triggers: vec![],
         tool_exposure: Default::default(),
         context: Default::default(),
+        reply_split: false,
+        parallel_reads: false,
         guard_yaml: None,
     }
 }

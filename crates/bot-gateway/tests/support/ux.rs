@@ -296,17 +296,42 @@ pub async fn ux_rig(
     active: Option<Arc<dyn ActiveCheck>>,
     timing: Option<(Duration, Duration)>,
 ) -> UxRig {
-    rig_of(profiles, active, timing, MemoryThreads::new(), false).await
+    rig_of(
+        profiles,
+        host(""),
+        active,
+        timing,
+        MemoryThreads::new(),
+        false,
+    )
+    .await
+}
+
+pub async fn ux_rig_with_host(
+    profiles: Vec<Fixture>,
+    host_cfg: bot_gateway::host::HostConfig,
+    timing: Option<(Duration, Duration)>,
+) -> UxRig {
+    rig_of(
+        profiles,
+        host_cfg,
+        None,
+        timing,
+        MemoryThreads::new(),
+        false,
+    )
+    .await
 }
 
 /// A fast-polling rig in which follow-ups take over the request before them.
 pub async fn joining_rig(profile: Fixture, threads: Arc<MemoryThreads>) -> UxRig {
     let timing = (Duration::from_millis(20), Duration::from_secs(30));
-    rig_of(vec![profile], None, Some(timing), threads, true).await
+    rig_of(vec![profile], host(""), None, Some(timing), threads, true).await
 }
 
 async fn rig_of(
     profiles: Vec<Fixture>,
+    host_cfg: bot_gateway::host::HostConfig,
     active: Option<Arc<dyn ActiveCheck>>,
     timing: Option<(Duration, Duration)>,
     threads: Arc<MemoryThreads>,
@@ -318,7 +343,7 @@ async fn rig_of(
     let catalog = TestCatalog::new(profiles.into_iter().map(Fixture::build));
     let mut ingress = Ingress::new(
         catalog.clone(),
-        Arc::new(host("")),
+        Arc::new(host_cfg),
         store.clone(),
         MemoryPrivate::new(),
     );

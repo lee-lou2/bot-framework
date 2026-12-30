@@ -282,5 +282,21 @@ mod tests {
             run("---\ntool_exposure: lazy\n---\nbody", &Kind::Agent).1,
             ["schema"]
         );
+        let (meta, codes) = run(
+            "---\nreply_split: true\nparallel_reads: true\n---\nbody",
+            &Kind::Agent,
+        );
+        assert!(codes.is_empty(), "{codes:?}");
+        let meta = meta.unwrap();
+        assert_eq!(meta["reply_split"].as_bool(), Some(true));
+        assert_eq!(meta["parallel_reads"].as_bool(), Some(true));
+        assert_eq!(
+            run("---\nreply_split: \"yes\"\n---\nbody", &Kind::Agent).1,
+            ["schema"]
+        );
+        assert_eq!(
+            run("---\nparallel_reads: 2\n---\nbody", &Kind::Agent).1,
+            ["schema"]
+        );
     }
 }

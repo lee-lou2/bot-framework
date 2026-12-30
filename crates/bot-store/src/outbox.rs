@@ -65,7 +65,10 @@ impl Store {
                 OwnedEntry::new(profile, "system", "outbox.held", call, "owner_lost")
             })
             .collect();
-        // Preserve per-run reply order by skipping rows whose earlier `seq` is still pending or sending.
+        // Preserve per-run reply order by skipping rows whose earlier `seq` is pending or sending,
+        // or held on a live transport for normal reply bubbles. Approval cards (`replies::card`,
+        // canonicalized as `{"approval":{...}`) are exempt from held blocking so an earlier held
+        // row can never stall a parked approval and a held card never stalls subsequent replies.
         let rows = sqlx::query(
             "select o.profile, o.run, o.seq from bot_outbox o
              where o.state = 'pending' and o.transport = $1
@@ -74,7 +77,11 @@ impl Store {
                and (o.lease_until_ms is null or o.lease_until_ms < (select bot_now_ms()))
                and not exists (select 1 from bot_outbox p
                                where p.profile = o.profile and p.run = o.run and p.seq < o.seq
-                                 and p.state in ('pending', 'sending'))
+                                 and (p.state in ('pending', 'sending')
+                                      or (p.state = 'held'
+                                          and p.transport <> ''
+                                          and p.body not like '{\"approval\":{%'
+                                          and o.body not like '{\"approval\":{%')))
              order by o.created_ms, o.profile, o.run, o.seq
              limit $2 for update of o skip locked",
         )

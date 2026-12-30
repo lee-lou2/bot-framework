@@ -90,6 +90,8 @@ pub struct SlackWorkspace {
     pub context_messages: usize,
     /// Optional single-line copy replacing the default notice sent when a run started by a message dies.
     pub failure_notice: Option<String>,
+    /// Optional slow-run delay in seconds (`1..=60`, default unset = 20s) before posting a 1:1 DM check-in message.
+    pub ack_after_secs: Option<u64>,
     #[serde(default)]
     receive: Receive,
 }
@@ -285,6 +287,12 @@ impl HostConfig {
             }
             if let Some(notice) = &ws.failure_notice {
                 single_line(&format!("{path}.failure_notice"), notice, 300)?;
+            }
+            if ws
+                .ack_after_secs
+                .is_some_and(|secs| !(1..=60).contains(&secs))
+            {
+                return Err(bad(&path, "ack_after_secs must be between 1 and 60"));
             }
             for (channel_alias, id) in &ws.channels {
                 let channel_path = format!("{path}.channels.{channel_alias}");

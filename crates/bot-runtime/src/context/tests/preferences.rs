@@ -71,3 +71,52 @@ fn a_preference_is_not_repeated_among_recalled_notes_and_without_any_nothing_cha
     assert_eq!(blank.conversation.len(), 1);
     assert!(!plain.system.contains("Saved Preferences"));
 }
+
+#[test]
+fn preferences_notice_lives_in_dynamic_tail_so_static_knowledge_prefix_is_cache_invariant() {
+    let snap = snapshot();
+    let run = run_context("main", &FULL, "Show today's agenda");
+    let kctx = bot_core::knowledge::KnowledgeContext {
+        guide: Some("Follow policy rules.".into()),
+        inline_sections: vec!["Shared knowledge body.".into()],
+        searchable: false,
+        trusted_texts: vec!["Shared knowledge body.".into()],
+    };
+    let without = assemble_with_knowledge(
+        &ContextInput {
+            snapshot: &snap,
+            run: &run,
+            history: &[],
+            history_cut: false,
+            memory: &[],
+            preferences: &[],
+            now: now(),
+        },
+        Some(&kctx),
+    )
+    .unwrap();
+    let with_pref = assemble_with_knowledge(
+        &ContextInput {
+            snapshot: &snap,
+            run: &run,
+            history: &[],
+            history_cut: false,
+            memory: &[],
+            preferences: &[pref("m1", "Keep answers concise.")],
+            now: now(),
+        },
+        Some(&kctx),
+    )
+    .unwrap();
+    let (static_without, dyn_without) = split_system_prefix(&without.system);
+    let (static_with, dyn_with) = split_system_prefix(&with_pref.system);
+    assert_eq!(
+        static_without, static_with,
+        "preferences must not invalidate the shared static Knowledge KV-cache prefix"
+    );
+    assert!(static_without.contains("## Knowledge Guide"));
+    assert!(static_without.contains("## Knowledge\nShared knowledge body."));
+    assert!(!static_with.contains("## Saved Preferences"));
+    assert!(dyn_with.unwrap().contains("## Saved Preferences"));
+    assert!(!dyn_without.unwrap().contains("## Saved Preferences"));
+}

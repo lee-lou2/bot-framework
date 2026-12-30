@@ -173,6 +173,8 @@ mod tests {
             triggers: Vec::new(),
             tool_exposure: Default::default(),
             context: Default::default(),
+            reply_split: false,
+            parallel_reads: false,
             guard_yaml: None,
         }
     }

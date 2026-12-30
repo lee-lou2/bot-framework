@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 /// Every replaceable text; words in braces are filled in when the text is posted.
 pub const TEXTS: &[&str] = &[
     // Progress
+    "⏳ {doing}",
     "Waiting in queue",
     "Drafting reply",
     "Thinking deeply",

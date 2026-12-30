@@ -262,13 +262,20 @@ impl GuardPipeline {
         };
 
         // Preserve blank-line (`\n\n`) bubble breaks and single-line (`\n`) breaks while deduplicating prose units.
-        let normalized_nl = cleaned.replace("\r\n", "\n");
-        let mut seen_all: Vec<Wording> = Vec::new();
+        let check_dups = self.cfg.structure.check_duplicates;
         let cards: Vec<Wording> = card_texts
             .iter()
             .filter(|card| !card.is_empty())
             .map(|card| Wording::new(card))
             .collect();
+        if !check_dups && cards.is_empty() {
+            return ScrubResult {
+                text: cleaned,
+                applied_codes: applied,
+            };
+        }
+        let normalized_nl = cleaned.replace("\r\n", "\n");
+        let mut seen_all: Vec<Wording> = Vec::new();
         let mut kept_paragraphs: Vec<String> = Vec::new();
         for para in normalized_nl.split("\n\n") {
             if para.trim().is_empty() {
@@ -297,13 +304,15 @@ impl GuardPipeline {
                     }
                     let wording = Wording::new(&unit.text);
                     if !unit.is_list_block {
-                        let dup_of_prev = seen_all.iter().any(|seen| {
-                            seen.near_duplicate(&wording, self.cfg.structure.near_dup_jaccard)
-                        });
-                        if dup_of_prev {
-                            applied.push("near_duplicate".to_owned());
-                            *keep = false;
-                            continue;
+                        if check_dups {
+                            let dup_of_prev = seen_all.iter().any(|seen| {
+                                seen.near_duplicate(&wording, self.cfg.structure.near_dup_jaccard)
+                            });
+                            if dup_of_prev {
+                                applied.push("near_duplicate".to_owned());
+                                *keep = false;
+                                continue;
+                            }
                         }
                         let card_echo =
                             cards.iter().any(|card| card.near_duplicate(&wording, 0.72));
@@ -313,7 +322,9 @@ impl GuardPipeline {
                             continue;
                         }
                     }
-                    seen_all.push(wording);
+                    if check_dups {
+                        seen_all.push(wording);
+                    }
                 }
                 let kept_line = join_kept(line, &units, &keep);
                 if !kept_line.is_empty() {
