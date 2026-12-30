@@ -384,7 +384,10 @@ impl Store {
                             or (o.state = 'pending' and not exists (
                                 select 1 from bot_outbox p
                                 where p.profile = o.profile and p.run = o.run and p.seq < o.seq
-                                  and p.state = 'held' and p.transport <> ''
+                                  and p.state = 'held'
+                                  and p.transport <> ''
+                                  and p.body not like '{\"approval\":{%'
+                                  and o.body not like '{\"approval\":{%'
                             ))
                         ), false) as sending,
                         coalesce(bool_or(o.state in ('rejected', 'held')), false) as lost

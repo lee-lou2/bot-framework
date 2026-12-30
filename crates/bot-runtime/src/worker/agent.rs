@@ -268,12 +268,12 @@ impl Worker {
         assembled: Assembled,
         attempt_index: usize,
         envelope_nonce: Option<&str>,
-        run_deadline: Instant,
+        fallback_deadline: Option<Instant>,
     ) -> Flow {
         let alias = assembled.model.clone();
         let Some(limits) = remaining_limits(
             loop_limits(self.cfg.limits, snapshot, &ctx.agent),
-            run_deadline,
+            fallback_deadline,
         ) else {
             return Flow::Fail(Failure::Transient("timeout"));
         };
@@ -352,7 +352,7 @@ impl Worker {
         runner: &dyn ModelRunner,
         assembled: Assembled,
         envelope_nonce: Option<&str>,
-        run_deadline: Instant,
+        fallback_deadline: Option<Instant>,
     ) -> Flow {
         let Some(restored) = checkpoint::restore(&ctx.work.steps) else {
             return Flow::Fail(Failure::Permanent("corrupt_checkpoint"));
@@ -371,7 +371,7 @@ impl Worker {
             let plan = match planned.take() {
                 Some(plan) => plan,
                 None => {
-                    let Some(limits) = remaining_limits(self.cfg.limits, run_deadline) else {
+                    let Some(limits) = remaining_limits(self.cfg.limits, fallback_deadline) else {
                         return Flow::Fail(Failure::Transient("timeout"));
                     };
                     let request = assembled.clone().into_request(
@@ -392,7 +392,7 @@ impl Worker {
                             ..
                         })
                     ) && let Some(compact_limits) =
-                        remaining_limits(self.cfg.limits, run_deadline)
+                        remaining_limits(self.cfg.limits, fallback_deadline)
                         && let Some(compact_req) = compacted_request(
                             &assembled,
                             &exchanges,
